@@ -122,8 +122,10 @@ pub struct Sidebar {
     pub discovered: bool,
     pub collapsed: HashSet<Section>,
     pub busy: HashSet<PathBuf>,
+    pub missing: HashSet<PathBuf>,
     pub tree_open: HashSet<PathBuf>,
     pub tree: HashMap<PathBuf, Vec<(PathBuf, String)>>,
+    pub followed: Option<PathBuf>,
 }
 
 pub struct App {
@@ -450,8 +452,11 @@ impl App {
             Message::Focused(focused) => {
                 self.focused = focused;
                 if focused {
-                    self.effects.push(Effect::LoadDevices);
-                    self.effects.push(Effect::LoadShares);
+                    self.effects.extend([
+                        Effect::LoadPlaces,
+                        Effect::LoadDevices,
+                        Effect::LoadShares,
+                    ]);
                 } else {
                     self.modifiers = Modifiers::empty();
                 }
@@ -566,6 +571,9 @@ impl App {
                 self.effects.push(Effect::Scroll(pane.id, pane.offset));
                 self.thumbs_stale = true;
             }
+        }
+        if self.follow_in_tree() {
+            self.effects.push(Effect::Watch(self.watched()));
         }
         if std::mem::take(&mut self.thumbs_stale) {
             self.request_thumbnails();
@@ -709,8 +717,8 @@ impl App {
                     .push(Effect::Tree(folder, config.view.show_hidden));
             }
         }
-        if old.interface.tree != config.interface.tree && config.interface.tree {
-            self.reveal_in_tree();
+        if old.interface.hidden_places != config.interface.hidden_places {
+            self.sidebar.followed = None;
         }
         if !old.view.thumbnails && config.view.thumbnails {
             self.thumbs
@@ -781,6 +789,7 @@ impl App {
             SidebarItem::Share(share) => current.path() == Some(&share.path),
             SidebarItem::Host(_) => false,
             SidebarItem::Tag(tag) => *current == Location::Tag(tag.clone()),
+            SidebarItem::Folder(folder) => current.path() == Some(folder),
         }
     }
 }

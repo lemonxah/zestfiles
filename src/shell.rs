@@ -55,9 +55,11 @@ pub fn located(
 ) -> Vec<(DropZone, Rectangle)> {
     zones
         .into_iter()
-        .filter_map(|(id, zone)| {
-            let bounds = found.iter().find(|(known, _)| *known == id)?.1;
-            Some((zone, bounds))
+        .flat_map(|(id, zone)| {
+            found
+                .iter()
+                .filter(move |(known, _)| *known == id)
+                .map(move |(_, bounds)| (zone.clone(), *bounds))
         })
         .collect()
 }

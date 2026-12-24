@@ -333,6 +333,8 @@ impl App {
                 );
             }
         }
+        zones.push(DropZone::Folder(self.env.home.clone()));
+        zones.push(DropZone::Folder("/".into()));
         zones.extend(
             self.sidebar
                 .places
@@ -344,6 +346,7 @@ impl App {
                 .bookmarks
                 .iter()
                 .filter_map(|bookmark| bookmark.path())
+                .filter(|path| !self.sidebar.missing.contains(path))
                 .map(DropZone::Folder),
         );
         zones.extend(
@@ -560,9 +563,15 @@ impl App {
         }
         let action = target.as_ref().and_then(|target| match &target.zone {
             DropZone::Trash => Some(DropAction::Move),
-            DropZone::Bookmarks => (drag.paths.is_empty()
-                || drag.paths.iter().any(|path| path.is_dir()))
-            .then_some(DropAction::Link),
+            DropZone::Bookmarks => match &drag.over {
+                Some(over) if over.zone == DropZone::Bookmarks => drag.action,
+                _ if drag.paths.is_empty() => Some(DropAction::Link),
+                _ => drag
+                    .paths
+                    .iter()
+                    .any(|path| path.is_dir())
+                    .then_some(DropAction::Link),
+            },
             _ => {
                 let folder = target.folder.as_deref()?;
                 if drag.paths.iter().any(|path| folder.starts_with(path)) {

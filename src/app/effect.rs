@@ -291,6 +291,18 @@ struct Settings {
     unsaved: Mutex<Option<Box<Config>>>,
 }
 
+#[derive(Default)]
+struct Watches {
+    waiting: Mutex<Option<Vec<PathBuf>>>,
+    turn: Mutex<()>,
+}
+
+#[derive(Default)]
+struct Queue {
+    waiting: Mutex<VecDeque<Effect>>,
+    turn: Mutex<()>,
+}
+
 pub struct Runtime {
     pub env: Arc<Env>,
     pub emit: Emit,
@@ -298,6 +310,8 @@ pub struct Runtime {
     watcher: Arc<Mutex<Option<Watcher>>>,
     thumbs: Arc<ThumbQueue>,
     settings: Arc<Settings>,
+    saves: Arc<Queue>,
+    watches: Arc<Watches>,
 }
 
 struct Pending(Arc<(Mutex<usize>, Condvar)>);
@@ -335,6 +349,8 @@ impl Runtime {
             watcher: Arc::new(Mutex::new(watcher)),
             thumbs: Arc::default(),
             settings: Arc::default(),
+            saves: Arc::default(),
+            watches: Arc::default(),
         }
     }
 
@@ -369,7 +385,15 @@ impl Runtime {
             Effect::Thumbnails(wanted) => self.thumbnails(wanted),
             Effect::Watch(paths) => {
                 let watcher = self.watcher.clone();
-                self.background(move || watch(&watcher, &paths));
+                let watches = self.watches.clone();
+                *lock(&watches.waiting) = Some(paths);
+                self.background(move || {
+                    let _turn = lock(&watches.turn);
+                    let newest = lock(&watches.waiting).take();
+                    if let Some(paths) = newest {
+                        watch(&watcher, &paths);
+                    }
+                });
             }
             Effect::SaveConfig(config) => {
                 *self
@@ -380,6 +404,20 @@ impl Runtime {
                 self.sync_settings(None);
             }
             Effect::LoadConfig(version) => self.sync_settings(Some(version)),
+            save @ (Effect::SaveBookmarks(_) | Effect::SaveSession(_)) => {
+                let env = self.env.clone();
+                let emit = self.emit.clone();
+                let watcher = self.watcher.clone();
+                let saves = self.saves.clone();
+                lock(&saves.waiting).push_back(save);
+                self.background(move || {
+                    let _turn = lock(&saves.turn);
+                    let next = lock(&saves.waiting).pop_front();
+                    if let Some(save) = next {
+                        work(save, &env, &emit, &watcher);
+                    }
+                });
+            }
             effect => {
                 let env = self.env.clone();
                 let emit = self.emit.clone();
@@ -1111,10 +1149,20 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
                 loaded(Loaded::Apps(Arc::new(Apps::system())));
             }
         }
-        Effect::LoadPlaces => loaded(Loaded::Places {
-            bookmarks: places::read_bookmarks(&env.bookmarks_file).unwrap_or_default(),
-            trash_empty: env.trash.is_empty(),
-        }),
+        Effect::LoadPlaces => {
+            let bookmarks = places::read_bookmarks(&env.bookmarks_file).unwrap_or_default();
+            let folders: Vec<PathBuf> = bookmarks.iter().filter_map(Bookmark::path).collect();
+            loaded(Loaded::Places {
+                bookmarks,
+                trash_empty: env.trash.is_empty(),
+            });
+            loaded(Loaded::MissingPlaces(
+                folders
+                    .into_iter()
+                    .filter(|folder| !network::is_remote(folder) && !folder.is_dir())
+                    .collect(),
+            ));
+        }
         Effect::LoadDevices => {
             if env.system {
                 let devices = devices::list(&Control::default()).unwrap_or_default();

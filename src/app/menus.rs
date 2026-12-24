@@ -771,7 +771,7 @@ impl App {
                         "media-eject",
                         SidebarMessage::Unmount(device.clone()),
                     )
-                    .when(mounted && !device.system),
+                    .when(self.can_unmount(device)),
                 );
                 if device.ejectable {
                     entries.push(sidebar(
@@ -814,6 +814,18 @@ impl App {
                 ));
             }
             SidebarItem::Tag(_) => {}
+            SidebarItem::Folder(folder) => {
+                let uri = places::Bookmark::for_path(folder).uri;
+                let known = self.sidebar.bookmarks.iter().any(|known| known.uri == uri);
+                entries.push(
+                    sidebar(
+                        "Add bookmark",
+                        "bookmark-new",
+                        SidebarMessage::AddBookmark(folder.clone()),
+                    )
+                    .when(!known),
+                );
+            }
         }
         entries
     }

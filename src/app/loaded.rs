@@ -211,8 +211,8 @@ impl App {
             } else if *path == self.env.bookmarks_file {
                 self.effects.push(Effect::LoadPlaces);
             } else if path.as_path() == Path::new(MOUNTS) || path.starts_with(DISKS) {
-                self.effects.push(Effect::LoadDevices);
-                self.effects.push(Effect::LoadShares);
+                self.effects
+                    .extend([Effect::LoadPlaces, Effect::LoadDevices, Effect::LoadShares]);
             } else if trash.iter().any(|trash| path.starts_with(trash)) {
                 self.effects.push(Effect::LoadPlaces);
                 folders.push(path.clone());
@@ -231,6 +231,15 @@ impl App {
         }
         if folders.is_empty() {
             return;
+        }
+        if self
+            .sidebar
+            .bookmarks
+            .iter()
+            .filter_map(|bookmark| bookmark.path())
+            .any(|path| folders.contains(&path))
+        {
+            self.effects.push(Effect::LoadPlaces);
         }
         let panes: Vec<PaneId> = self
             .tabs
@@ -293,10 +302,8 @@ impl App {
                 self.sidebar.bookmarks = bookmarks;
                 self.sidebar.trash_empty = trash_empty;
             }
-            Loaded::Devices(devices) => {
-                self.sidebar.devices = devices;
-                self.sidebar.busy.clear();
-            }
+            Loaded::MissingPlaces(missing) => self.sidebar.missing = missing,
+            Loaded::Devices(devices) => self.sidebar.devices = devices,
             Loaded::Shares(shares) => self.sidebar.shares = shares,
             Loaded::Hosts(hosts) => {
                 self.sidebar.hosts = hosts;
@@ -342,6 +349,7 @@ impl App {
             },
             Loaded::ClipboardChanged => self.clipboard = None,
             Loaded::Arrived(open, result) => {
+                self.sidebar.busy.clear();
                 self.effects.push(Effect::LoadDevices);
                 self.effects.push(Effect::LoadShares);
                 match result {

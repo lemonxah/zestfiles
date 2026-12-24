@@ -3,6 +3,7 @@ use crate::app::menu::MenuMessage;
 use crate::ui::pointer::Pointer;
 use iced::keyboard::{Key, Modifiers};
 use iced::{Point, Rectangle, Size};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use zestfiles_core::apps::Apps;
@@ -178,11 +179,13 @@ pub enum SidebarItem {
     Share(Share),
     Host(Host),
     Tag(String),
+    Folder(PathBuf),
 }
 
 #[derive(Clone, Debug)]
 pub enum SidebarMessage {
     Open(OpenIn, SidebarItem),
+    OpenBehind(SidebarItem),
     Menu(SidebarItem, Point),
     ToggleSection(Section),
     HidePlace(String),
@@ -202,7 +205,6 @@ pub enum SidebarMessage {
     ResizeDone,
     PreviewResized(f32),
     TreeToggle(PathBuf),
-    TreeOpen(PathBuf),
 }
 
 #[derive(Clone, Debug)]
@@ -292,6 +294,7 @@ pub enum Loaded {
         bookmarks: Vec<Bookmark>,
         trash_empty: bool,
     },
+    MissingPlaces(HashSet<PathBuf>),
     Devices(Vec<(Device, Option<Usage>)>),
     Shares(Vec<Share>),
     Hosts(Vec<Host>),
