@@ -5,8 +5,8 @@ use crate::app::menu::{
 };
 use crate::app::message::Message;
 use crate::ui::kit::{Element, fade, label, line, nothing, panel, rounded, symbol, themed};
-use crate::ui::measure;
 use crate::ui::pointer::area;
+use crate::ui::shorten;
 use iced::mouse::ScrollDelta;
 use iced::widget::{column, container, mouse_area, opaque, pin, row, space, stack};
 use iced::{Alignment, Color, Length};
@@ -58,10 +58,10 @@ fn level<'a>(app: &'a App, menu: &'a Menu, depth: usize, shown: &Level) -> Eleme
     } else {
         nothing()
     });
-    for (index, bounds) in &shown.rows {
+    for (index, _) in &shown.rows {
         if let Some(entry) = entries.get(*index) {
             let marked = menu.open.get(depth) == Some(index);
-            rows = rows.push(entry_row(app, entry, marked, bounds.width));
+            rows = rows.push(entry_row(app, entry, marked));
         }
     }
     rows = rows.push(if shown.below.is_some() {
@@ -77,7 +77,7 @@ fn level<'a>(app: &'a App, menu: &'a Menu, depth: usize, shown: &Level) -> Eleme
         .into()
 }
 
-fn entry_row<'a>(app: &'a App, entry: &'a MenuEntry, marked: bool, width: f32) -> Element<'a> {
+fn entry_row<'a>(app: &'a App, entry: &'a MenuEntry, marked: bool) -> Element<'a> {
     let style = app.style;
     let side = icon_size(style.size);
     let (title, enabled, danger) = match entry {
@@ -138,24 +138,20 @@ fn entry_row<'a>(app: &'a App, entry: &'a MenuEntry, marked: bool, width: f32) -
         MenuEntry::Separator => nothing(),
     };
     let small = shortcut_size(style.size);
-    let (end, taken): (Element<'a>, f32) = match entry {
-        MenuEntry::Item { shortcut, .. } if !shortcut.is_empty() => (
-            label(style, shortcut.as_str())
-                .size(small)
-                .color(quiet)
-                .into(),
-            measure::width(style, shortcut, small) + 2.0 * SPACE,
-        ),
-        MenuEntry::Submenu { .. } => (symbol("chevron-right", side, quiet), side + SPACE),
-        _ => (nothing(), 0.0),
+    let end: Element<'a> = match entry {
+        MenuEntry::Item { shortcut, .. } if !shortcut.is_empty() => label(style, shortcut.as_str())
+            .size(small)
+            .color(quiet)
+            .into(),
+        MenuEntry::Submenu { .. } => symbol("chevron-right", side, quiet),
+        _ => nothing(),
     };
-    let room = width - side - 3.0 * SPACE - taken;
-    let title = measure::shorten(style, title, style.size, room.max(0.0) + 1.0);
-
     container(
         row![
             picture,
-            label(style, title).color(colour).width(Length::Fill),
+            shorten::name(style, title.as_str())
+                .colour(colour)
+                .width(Length::Fill),
             end,
         ]
         .spacing(SPACE)

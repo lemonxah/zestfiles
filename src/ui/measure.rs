@@ -39,32 +39,6 @@ pub fn width(style: Style, content: &str, size: f32) -> f32 {
     width
 }
 
-pub fn shorten(style: Style, content: &str, size: f32, room: f32) -> String {
-    if width(style, content, size) <= room {
-        return content.to_owned();
-    }
-    let letters: Vec<char> = content.chars().take(2000).collect();
-    let cut = |keep: usize| -> String {
-        let front = keep.div_ceil(2);
-        let back = keep - front;
-        letters[..front]
-            .iter()
-            .chain(std::iter::once(&'…'))
-            .chain(&letters[letters.len() - back..])
-            .collect()
-    };
-    let (mut low, mut high) = (0, letters.len().saturating_sub(1));
-    while low < high {
-        let middle = (low + high).div_ceil(2);
-        if shape(&cut(middle), style.font, size) <= room {
-            low = middle;
-        } else {
-            high = middle - 1;
-        }
-    }
-    cut(low)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,18 +55,5 @@ mod tests {
         assert!(width(style, "wide text", 14.0) > width(style, "text", 14.0));
         assert!(width(style, "text", 20.0) > width(style, "text", 14.0));
         assert_eq!(width(style, "", 14.0), 0.0);
-    }
-
-    #[test]
-    fn text_is_cut_in_the_middle_to_fit() {
-        let style = style();
-        let long = "a very long name of an archive.tar.gz";
-        let room = width(style, long, 14.0) / 2.0;
-        let short = shorten(style, long, 14.0, room);
-        assert!(short.contains('…'), "{short}");
-        assert!(short.starts_with('a') && short.ends_with("gz"), "{short}");
-        assert!(width(style, &short, 14.0) <= room);
-        assert_eq!(shorten(style, "short", 14.0, 400.0), "short");
-        assert_eq!(shorten(style, long, 14.0, 0.0), "…");
     }
 }
