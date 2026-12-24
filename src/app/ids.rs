@@ -57,6 +57,30 @@ pub fn dialog_secret() -> Id {
     Id::new("dialog-secret")
 }
 
+pub fn dialog_layer() -> Id {
+    Id::new("dialog-layer")
+}
+
+pub fn dialog_frame() -> Id {
+    Id::new("dialog-frame")
+}
+
+pub fn dialog_body() -> Id {
+    Id::new("dialog-body")
+}
+
+pub fn dialog_list() -> Id {
+    Id::new("dialog-list")
+}
+
+pub fn dialog_part(name: &'static str) -> Id {
+    Id::from(format!("dialog:{name}"))
+}
+
+pub fn nothing() -> Id {
+    Id::new("nothing")
+}
+
 pub fn zone(zone: &DropZone) -> Id {
     Id::from(match zone {
         DropZone::Pane(pane) => format!("zone:pane:{pane}"),

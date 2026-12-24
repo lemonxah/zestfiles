@@ -1,11 +1,12 @@
 use crate::app::message::{DropAction, Failure, JobId, PaneId};
 use std::path::PathBuf;
+use std::time::Instant;
 use zestfiles_core::Entry;
 use zestfiles_core::actions::Action;
 use zestfiles_core::archive::{Destination, Format};
 use zestfiles_core::devices::Device;
 use zestfiles_core::keymap::Command;
-use zestfiles_core::network::{Credentials, Host};
+use zestfiles_core::network::{Credentials, Host, Protocol};
 use zestfiles_core::ops::{Conflict, OnFailure, Resolution};
 use zestfiles_core::properties::{Checksums, Totals};
 use zestfiles_core::rename::{Case, DateSource, Part, Place, Preview, Rule};
@@ -32,6 +33,34 @@ pub struct ChooseFolder {
     pub purpose: ChooseFor,
     pub folder: PathBuf,
     pub folders: Vec<(PathBuf, String)>,
+    pub address: Option<String>,
+    pub listing: bool,
+    pub writable: bool,
+    pub problem: Option<String>,
+}
+
+impl ChooseFolder {
+    pub fn new(purpose: ChooseFor, folder: PathBuf) -> Self {
+        Self {
+            purpose,
+            folder,
+            folders: Vec::new(),
+            address: None,
+            listing: true,
+            writable: true,
+            problem: None,
+        }
+    }
+
+    pub fn ready(&self) -> bool {
+        self.address.is_some() || (self.writable && !self.listing)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Folders {
+    pub list: Vec<(PathBuf, String)>,
+    pub writable: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +78,7 @@ pub struct NewItem {
     pub name: String,
     pub sources: Vec<PathBuf>,
     pub problem: Option<String>,
+    pub busy: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -187,6 +217,26 @@ pub struct BulkRename {
     pub problem: Option<String>,
 }
 
+impl BulkRename {
+    pub fn changes(&self) -> usize {
+        self.previews
+            .iter()
+            .filter(|preview| preview.changed())
+            .count()
+    }
+
+    pub fn problems(&self) -> usize {
+        self.previews
+            .iter()
+            .filter(|preview| preview.problem.is_some())
+            .count()
+    }
+
+    pub fn ready(&self) -> bool {
+        self.problem.is_none() && self.changes() > 0 && self.problems() == 0
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Compress {
     pub sources: Vec<PathBuf>,
@@ -228,6 +278,41 @@ pub struct Connect {
     pub problem: Option<String>,
 }
 
+pub const PROTOCOLS: [(Protocol, &str, &str); 8] = [
+    (Protocol::Smb, "smb", "Windows share"),
+    (Protocol::Sftp, "sftp", "SFTP"),
+    (Protocol::Nfs, "nfs", "NFS"),
+    (Protocol::Ftp, "ftp", "FTP"),
+    (Protocol::Ftps, "ftps", "FTPS"),
+    (Protocol::Dav, "dav", "WebDAV"),
+    (Protocol::Davs, "davs", "WebDAV over HTTPS"),
+    (Protocol::Afp, "afp", "Apple share"),
+];
+
+impl Connect {
+    pub fn protocol(&self) -> Option<Protocol> {
+        let normal = zestfiles_core::network::normalise_uri(&self.uri).ok();
+        let address = normal.as_deref().unwrap_or(&self.uri);
+        let (scheme, _) = address.split_once("://")?;
+        PROTOCOLS
+            .iter()
+            .find(|(_, name, _)| name.eq_ignore_ascii_case(scheme.trim()))
+            .map(|(protocol, _, _)| *protocol)
+    }
+
+    pub fn set_protocol(&mut self, protocol: Protocol) {
+        let Some((_, scheme, _)) = PROTOCOLS.iter().find(|(known, _, _)| *known == protocol) else {
+            return;
+        };
+        let address = self.uri.trim().replace('\\', "/");
+        let rest = address
+            .split_once("://")
+            .map_or(address.as_str(), |(_, rest)| rest)
+            .trim_start_matches('/');
+        self.uri = format!("{scheme}://{rest}");
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct OpenWithDialog {
     pub paths: Vec<PathBuf>,
@@ -236,6 +321,23 @@ pub struct OpenWithDialog {
     pub selected: Option<String>,
     pub make_default: bool,
     pub command: String,
+    pub clicked: Option<(String, Instant)>,
+}
+
+pub fn list_row(font_size: f32) -> f32 {
+    (font_size * 2.3).round()
+}
+
+pub fn conflict_name(conflict: &Conflict, name: &str) -> Result<Option<String>, String> {
+    if name.is_empty() || name == conflict.suggested_name {
+        return Ok(None);
+    }
+    if name == conflict.target.name {
+        return Err("This name is already taken".into());
+    }
+    zestfiles_core::ops::check_name(name)
+        .map(|()| Some(name.to_string()))
+        .map_err(|error| error.to_string())
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -359,14 +461,17 @@ pub enum DialogMessage {
     CompressLevel(u32),
     CompressPassword(String),
     ConnectEdited(Box<Connect>),
+    ConnectProtocol(Protocol),
     ConnectShare(Host),
     OpenWithFilter(String),
     OpenWithSelect(String),
     OpenWithDefault(bool),
     OpenWithCommand(String),
+    Step(i32),
     Execute(RunChoice),
     ChooseFolder(PathBuf),
-    ChooseListed(PathBuf, Vec<(PathBuf, String)>),
+    ChooseListed(PathBuf, Result<Folders, Failure>),
+    ChooseNewFolder,
     PropertiesPage(PropertiesPage),
     Totals(Totals, bool),
     Mode(u32),

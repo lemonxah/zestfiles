@@ -311,6 +311,7 @@ pub enum Loaded {
         contents: Result<Option<Contents>, Failure>,
     },
     ClipboardChanged,
+    TrashCounted(usize),
     Arrived(OpenIn, Result<Location, Failure>),
     ConnectFailed {
         uri: String,

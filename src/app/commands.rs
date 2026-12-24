@@ -151,7 +151,11 @@ impl App {
                     self.start_job(JobSpec::Restore(items));
                 }
             }
-            Command::EmptyTrash => self.dialogs.push(Dialog::Confirm(Confirm::EmptyTrash)),
+            Command::EmptyTrash => {
+                self.sidebar.trash_items = None;
+                self.effects.push(Effect::CountTrash);
+                self.dialogs.push(Dialog::Confirm(Confirm::EmptyTrash));
+            }
             Command::Undo => match self.journal.take_undo() {
                 Some(record) => {
                     self.withdraw_undo();
@@ -417,6 +421,8 @@ impl App {
                 Key::Named(Named::Tab) => {
                     self.effects.push(Effect::FocusNext(!modifiers.shift()));
                 }
+                Key::Named(Named::ArrowUp) => self.dialog_message(DialogMessage::Step(-1)),
+                Key::Named(Named::ArrowDown) => self.dialog_message(DialogMessage::Step(1)),
                 _ => {}
             }
             return;

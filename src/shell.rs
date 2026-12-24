@@ -4,7 +4,7 @@ use crate::app::{App, Start, ids};
 use crate::drag_icon;
 use crate::native_drag::NativeDrag;
 use crate::ui;
-use iced::advanced::widget::operation::scrollable::AbsoluteOffset;
+use iced::advanced::widget::{self, operation::scrollable::AbsoluteOffset};
 use iced::futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key};
@@ -118,8 +118,7 @@ impl Shell {
     fn perform_one(&mut self, effect: Effect) -> Task<Message> {
         match effect {
             Effect::Focus(id) => operation::focus(id),
-            Effect::FocusNext(true) => operation::focus_next(),
-            Effect::FocusNext(false) => operation::focus_previous(),
+            Effect::FocusNext(forward) => widget::operate(ui::focus::step(forward)),
             Effect::SelectText(id, usize::MAX) => {
                 operation::focus(id.clone()).chain(operation::select_all(id))
             }
@@ -128,6 +127,13 @@ impl Shell {
             }
             Effect::Scroll(pane, offset) => operation::scroll_to(
                 ids::files(pane),
+                AbsoluteOffset {
+                    x: None,
+                    y: Some(offset),
+                },
+            ),
+            Effect::ScrollTo(id, offset) => operation::scroll_to(
+                id,
                 AbsoluteOffset {
                     x: None,
                     y: Some(offset),
