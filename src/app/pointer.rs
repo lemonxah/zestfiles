@@ -24,6 +24,7 @@ impl App {
         if pane.viewport.width != pointer.bounds.width {
             pane.viewport = pointer.bounds;
         }
+        pane.pointer = (pointer.kind != Kind::Leave).then_some(pointer.window);
         let geometry = pane.geometry(&config);
         let content = Point::new(pointer.point.x, pointer.point.y + pane.offset);
         let index = geometry.item(content);
@@ -116,23 +117,13 @@ impl App {
             Kind::Press(Button::Back) => self.step_history(id, false),
             Kind::Press(Button::Forward) => self.step_history(id, true),
             Kind::Press(Button::Other(_)) | Kind::Release(_) if !left_release(pointer.kind) => {}
-            Kind::Move => self.pointer_moved(id, pointer, content, index),
-            Kind::Leave => {
-                if let Some(pane) = self.find_pane_mut(id) {
-                    pane.hovered = None;
-                }
-            }
+            Kind::Move => self.pointer_moved(id, pointer, content),
+            Kind::Leave => {}
             _ => self.pointer_released(id, pointer),
         }
     }
 
-    fn pointer_moved(
-        &mut self,
-        id: PaneId,
-        pointer: Pointer,
-        content: Point,
-        index: Option<usize>,
-    ) {
+    fn pointer_moved(&mut self, id: PaneId, pointer: Pointer, content: Point) {
         let config = self.config.clone();
         if self.drag.as_ref().is_some_and(|drag| !drag.native) {
             self.drag_message(DragMessage::Motion(pointer.window));
@@ -152,7 +143,6 @@ impl App {
             return;
         }
         let Some(mut band) = pane.band.take() else {
-            pane.hovered = index;
             return;
         };
         let geometry = pane.geometry(&config);
@@ -376,7 +366,7 @@ impl App {
     }
 
     pub fn target(&self, point: Point, zones: &[(DropZone, Rectangle)]) -> Option<DropTarget> {
-        let (zone, bounds) = zones
+        let (zone, _) = zones
             .iter()
             .filter(|(_, bounds)| bounds.contains(point))
             .min_by(|(_, a), (_, b)| a.area().total_cmp(&b.area()))?;
@@ -394,8 +384,7 @@ impl App {
             }
             DropZone::Pane(id) => {
                 let pane = self.find_pane(*id)?;
-                let content = Point::new(point.x - bounds.x, point.y - bounds.y + pane.offset);
-                let index = pane.geometry(&self.config).item(content);
+                let index = pane.item_at(&pane.geometry(&self.config), point);
                 let over = index.and_then(|index| pane.entry(index)).filter(|entry| {
                     entry.is_dir()
                         && !self

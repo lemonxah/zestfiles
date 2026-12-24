@@ -1,3 +1,4 @@
+use crate::ui::kit::SMALL;
 use iced::{Point, Rectangle, Size};
 use std::ops::Range;
 use zestfiles_core::config::ViewMode;
@@ -47,13 +48,26 @@ pub fn cell_size(mode: ViewMode, icon: f32, font: f32, compact_rows: bool) -> Si
         ),
         ViewMode::Compact => Size::new(
             (icon + font * 15.0).max(180.0),
-            icon.max(font * 1.4) + if compact_rows { 4.0 } else { 10.0 },
+            icon.max((font * 1.4).ceil()) + if compact_rows { 4.0 } else { 10.0 },
         ),
         ViewMode::Details => Size::new(
             0.0,
-            icon.max(font * 1.4) + if compact_rows { 2.0 } else { 8.0 },
+            icon.max((font * 1.4).ceil()) + if compact_rows { 2.0 } else { 8.0 },
         ),
     }
+}
+
+pub fn with_details(mode: ViewMode, cell: Size, icon: f32, font: f32, lines: usize) -> Size {
+    let line = (font * SMALL * 1.3).ceil();
+    let height = match mode {
+        ViewMode::Icons => cell.height + line * lines as f32,
+        _ if lines == 0 => cell.height,
+        _ => {
+            let spare = cell.height - icon.max((font * 1.4).ceil());
+            icon.max((font * 1.3).ceil() + line) + spare
+        }
+    };
+    Size::new(cell.width, height)
 }
 
 impl Geometry {

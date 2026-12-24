@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+mod files;
 mod navigation;
 mod operations;
 mod reload;

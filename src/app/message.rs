@@ -124,6 +124,8 @@ pub enum PaneMessage {
     Tags(Generation, Vec<(PathBuf, Vec<String>)>),
     Pointer(Pointer),
     Scrolled { offset: f32, viewport: Size },
+    Placed(Rectangle),
+    Slow(Generation),
     Zoom(i32),
     SetZoom(u32),
     SetMode(ViewMode),
