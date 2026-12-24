@@ -1,4 +1,4 @@
-use crate::app::dialog::DialogMessage;
+use crate::app::dialog::{DialogMessage, Folders};
 use crate::app::message::{
     DropAction, DropZone, Failure, Generation, JobDone, JobId, JobMessage, Listing, Loaded,
     Message, OpenIn, PaneId, PaneMessage,
@@ -99,6 +99,7 @@ pub enum Effect {
     SelectText(Id, usize),
     FocusNext(bool),
     Scroll(PaneId, f32),
+    ScrollTo(Id, f32),
     Locate {
         point: Point,
         zones: Vec<(Id, DropZone)>,
@@ -219,7 +220,9 @@ pub enum Effect {
         credentials: Option<Credentials>,
         accept_host: bool,
         open: OpenIn,
+        control: Control,
     },
+    CountTrash,
     MountShare(Share, OpenIn),
     LoadSupport,
     Disconnect(Share),
@@ -543,15 +546,15 @@ fn connect(
     credentials: Option<&Credentials>,
     accept_host: bool,
     open: OpenIn,
+    control: &Control,
 ) -> Loaded {
-    let control = Control::default();
     let result = if network::needs_share(&uri) {
-        network::server_shares(&uri, credentials, &control).map(|shares| Loaded::ServerShares {
+        network::server_shares(&uri, credentials, control).map(|shares| Loaded::ServerShares {
             uri: uri.clone(),
             shares,
         })
     } else {
-        network::attempt(&uri, credentials, accept_host, &control).map(|attempt| match attempt {
+        network::attempt(&uri, credentials, accept_host, control).map(|attempt| match attempt {
             Attempt::Mounted(path) => Loaded::Arrived(open, Ok(Location::Path(path))),
             Attempt::UnknownHost(question) => Loaded::UnknownHost {
                 uri: uri.clone(),
@@ -735,15 +738,14 @@ fn list(location: &Location, control: &Control, env: &Env) -> Result<Listing, Er
     }
 }
 
-fn subfolders(folder: &Path, hidden: bool) -> Vec<(PathBuf, String)> {
-    let mut folders: Vec<(PathBuf, String)> = entry::list(folder, &Control::default())
-        .unwrap_or_default()
+fn subfolders(folder: &Path, hidden: bool) -> Result<Vec<(PathBuf, String)>, Error> {
+    let mut folders: Vec<(PathBuf, String)> = entry::list(folder, &Control::default())?
         .into_iter()
         .filter(|entry| entry.is_dir() && (hidden || !entry.hidden))
         .map(|entry| (entry.path, entry.name))
         .collect();
     folders.sort_by(|a, b| zestfiles_core::view::natural_cmp(&a.1, &b.1, false));
-    folders
+    Ok(folders)
 }
 
 fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>) {
@@ -763,6 +765,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         | Effect::FocusNext(_)
         | Effect::SelectText(..)
         | Effect::Scroll(..)
+        | Effect::ScrollTo(..)
         | Effect::Locate { .. }
         | Effect::StartDrag(_)
         | Effect::AcceptDrop(_)
@@ -1100,7 +1103,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         Effect::SaveSession(session) => saved(session::save(&env.session_file, &session)),
         Effect::ClearRecent => saved(places::clear_recent(&env.recent_file)),
         Effect::Tree(folder, hidden) => {
-            let folders = subfolders(&folder, hidden);
+            let folders = subfolders(&folder, hidden).unwrap_or_default();
             loaded(Loaded::Tree(folder, folders));
         }
         Effect::Mount(device, open) => {
@@ -1146,9 +1149,21 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
             credentials,
             accept_host,
             open,
+            control,
         } => {
             if env.system {
-                loaded(connect(uri, credentials.as_ref(), accept_host, open));
+                loaded(connect(
+                    uri,
+                    credentials.as_ref(),
+                    accept_host,
+                    open,
+                    &control,
+                ));
+            }
+        }
+        Effect::CountTrash => {
+            if let Ok(items) = env.trash.list() {
+                loaded(Loaded::TrashCounted(items.len()));
             }
         }
         Effect::MountShare(share, open) => {
@@ -1176,7 +1191,12 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
             }
         }
         Effect::ListFolders(folder, hidden) => {
-            let folders = subfolders(&folder, hidden);
+            let folders = subfolders(&folder, hidden)
+                .map(|list| Folders {
+                    writable: zestfiles_core::common::is_writable(&folder),
+                    list,
+                })
+                .map_err(Failure::from);
             emit(Message::Dialog(DialogMessage::ChooseListed(
                 folder, folders,
             )));

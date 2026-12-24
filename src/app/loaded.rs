@@ -1,4 +1,4 @@
-use super::dialog::{Connect, Dialog, Password, PasswordFor};
+use super::dialog::{Connect, Dialog, DialogMessage, Password, PasswordFor};
 use super::effect::{DISKS, Effect, JobSpec, MOUNTS};
 use super::jobs::Job;
 use super::message::{Failure, FailureKind, JobDone, Loaded, Message, PaneId};
@@ -329,22 +329,28 @@ impl App {
                 Err(failure) => self.toast(ToastKind::Error, failure.text),
             },
             Loaded::ClipboardChanged => self.clipboard = None,
+            Loaded::TrashCounted(items) => self.sidebar.trash_items = Some(items),
             Loaded::Arrived(open, result) => {
                 self.effects.push(Effect::LoadDevices);
                 self.effects.push(Effect::LoadShares);
                 match result {
                     Ok(location) => {
-                        if matches!(
-                            self.dialogs.last(),
-                            Some(
-                                Dialog::Connect(_)
+                        let waiting = self.dialogs.iter().rposition(|dialog| {
+                            matches!(
+                                dialog,
+                                Dialog::Connect(Connect { busy: true, .. })
                                     | Dialog::Password(Password {
                                         purpose: PasswordFor::Unlock(_),
+                                        busy: true,
                                         ..
                                     })
                             )
-                        ) {
-                            self.dialogs.pop();
+                        });
+                        if let Some(waiting) = waiting
+                            && let Dialog::Connect(connect) = self.dialogs.remove(waiting)
+                            && connect.remember
+                        {
+                            self.remember_server(&connect);
                         }
                         self.forget_connecting();
                         self.go(open, location);
@@ -370,6 +376,8 @@ impl App {
                     password.busy = false;
                     password.wrong = failure.kind == FailureKind::WrongPassword;
                     told = password.wrong;
+                    self.effects
+                        .push(Effect::SelectText(ids::dialog(), usize::MAX));
                 }
                 if !told {
                     self.toast(ToastKind::Error, failure.text);
@@ -377,16 +385,32 @@ impl App {
             }
             Loaded::Created { pane, result, .. } => match result {
                 Ok((path, change)) => {
-                    if matches!(self.dialogs.last(), Some(Dialog::New(_))) {
-                        self.dialogs.pop();
-                    }
                     self.record(format!("create “{}”", display_name(&path)), vec![change]);
+                    if let Some(waiting) = self.waiting_new() {
+                        self.dialogs.remove(waiting);
+                        if let Some(Dialog::Choose(_)) =
+                            waiting.checked_sub(1).and_then(|at| self.dialogs.get(at))
+                        {
+                            if let Some(parent) = path.parent() {
+                                self.reload_showing(&[parent.to_path_buf()], &[]);
+                            }
+                            self.dialog_message(DialogMessage::ChooseFolder(path));
+                            return;
+                        }
+                    }
                     self.show_new(pane, &path);
                 }
-                Err(failure) => match self.dialogs.last_mut() {
-                    Some(Dialog::New(new)) => new.problem = Some(failure.text),
-                    _ => self.toast(ToastKind::Error, failure.text),
-                },
+                Err(failure) => {
+                    let waiting = self.waiting_new();
+                    match waiting.and_then(|waiting| self.dialogs.get_mut(waiting)) {
+                        Some(Dialog::New(new)) => {
+                            new.busy = false;
+                            new.problem = Some(failure.text);
+                            self.effects.push(Effect::Focus(ids::dialog()));
+                        }
+                        _ => self.toast(ToastKind::Error, failure.text),
+                    }
+                }
             },
             Loaded::Renamed(pane, result) => match result {
                 Ok((path, change)) => {
@@ -436,7 +460,17 @@ impl App {
         }
     }
 
+    fn waiting_new(&self) -> Option<usize> {
+        self.dialogs
+            .iter()
+            .rposition(|dialog| matches!(dialog, Dialog::New(new) if new.busy))
+    }
+
     fn connect_failed(&mut self, uri: String, failure: Failure) {
+        if failure.kind == FailureKind::Cancelled {
+            self.forget_connecting();
+            return;
+        }
         let asks = matches!(
             failure.kind,
             FailureKind::PasswordNeeded | FailureKind::WrongPassword
@@ -449,8 +483,12 @@ impl App {
         let connect = self.connect_dialog(uri);
         if asks {
             connect.ask_credentials = true;
-            connect.problem = (failure.kind == FailureKind::WrongPassword)
-                .then(|| "The user name or password is wrong".to_string());
+            connect.problem = if std::mem::take(&mut connect.credentials.anonymous) {
+                Some("This server does not accept guests".to_string())
+            } else {
+                (failure.kind == FailureKind::WrongPassword)
+                    .then(|| "The user name or password is wrong".to_string())
+            };
             self.effects.push(Effect::Focus(ids::dialog_secret()));
         } else {
             connect.problem = Some(failure.text);

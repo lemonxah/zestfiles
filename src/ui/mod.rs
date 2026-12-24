@@ -1,6 +1,8 @@
+mod choice;
 pub mod dialogs;
 pub mod drag;
 pub mod files;
+pub mod focus;
 pub mod icons;
 pub mod jobs;
 pub mod kit;
@@ -97,8 +99,9 @@ pub fn view(app: &App) -> Element<'_> {
                             .style(|_| filled(Color::from_rgba(0.0, 0.0, 0.0, 0.45)))
                     ),
                     container(opaque(dialogs::view(app, dialog)))
+                        .id(ids::dialog_layer())
                         .center(Length::Fill)
-                        .padding(24),
+                        .padding(dialogs::margin(app)),
                 ]
                 .width(Length::Fill)
                 .height(Length::Fill),

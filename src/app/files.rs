@@ -1,12 +1,13 @@
 use super::dialog::{
     BulkRename, ChooseFolder, ChooseFor, Compress, Confirm, Dialog, NewItem, NewKind,
-    OpenWithDialog, RenameForm,
+    OpenWithDialog, RenameForm, list_row,
 };
 use super::effect::{Effect, JobSpec};
 use super::message::{DropAction, OpenIn, PaneId};
 use super::pane::InlineRename;
 use super::{App, Drag, Thumb, ToastKind, ids};
 use std::path::{Path, PathBuf};
+use zestfiles_core::apps::App as Program;
 use zestfiles_core::archive::{self, Destination, Format};
 use zestfiles_core::clipboard::{Contents, Files};
 use zestfiles_core::config::Executables;
@@ -23,6 +24,8 @@ pub fn runnable(entry: &Entry) -> bool {
                 | "application/x-sharedlib"
                 | "application/x-pie-executable"
                 | "application/x-shellscript"
+                | "text/x-shellscript"
+                | "text/x-csh"
                 | "application/vnd.appimage"
                 | "application/x-iso9660-appimage"
                 | "text/x-python"
@@ -188,6 +191,10 @@ impl App {
         if kind == NewKind::FolderWithSelection && sources.is_empty() {
             return;
         }
+        self.new_item_in(parent, kind, sources);
+    }
+
+    pub(super) fn new_item_in(&mut self, parent: PathBuf, kind: NewKind, sources: Vec<PathBuf>) {
         let name = match kind {
             NewKind::File => "New file.txt",
             _ => "New folder",
@@ -204,6 +211,7 @@ impl App {
             name,
             sources,
             problem: None,
+            busy: false,
         }));
         self.effects.push(Effect::SelectText(ids::dialog(), length));
     }
@@ -390,11 +398,8 @@ impl App {
             folder.clone(),
             self.config.view.show_hidden,
         ));
-        self.dialogs.push(Dialog::Choose(ChooseFolder {
-            purpose,
-            folder,
-            folders: Vec::new(),
-        }));
+        self.dialogs
+            .push(Dialog::Choose(ChooseFolder::new(purpose, folder)));
     }
 
     pub fn open_with(&mut self) {
@@ -416,8 +421,89 @@ impl App {
             filter: String::new(),
             make_default: false,
             command: String::new(),
+            clicked: None,
         }));
         self.effects.push(Effect::Focus(ids::dialog()));
+    }
+
+    pub fn offered_apps(&self, dialog: &OpenWithDialog) -> (Vec<&Program>, Vec<&Program>) {
+        let filter = dialog.filter.to_lowercase();
+        let words: Vec<&str> = filter.split_whitespace().collect();
+        let wanted = |app: &&Program| {
+            let text = format!("{}\n{}\n{}", app.name, app.comment, app.exec).to_lowercase();
+            words.iter().all(|word| text.contains(word))
+        };
+        let known: Vec<&Program> = self
+            .apps
+            .for_mime(&dialog.mime)
+            .into_iter()
+            .enumerate()
+            .filter(|(index, app)| *index == 0 || !app.no_display)
+            .map(|(_, app)| app)
+            .collect();
+        let others = self
+            .apps
+            .visible()
+            .into_iter()
+            .filter(|app| known.iter().all(|other| other.id != app.id))
+            .filter(wanted)
+            .collect();
+        (known.into_iter().filter(wanted).collect(), others)
+    }
+
+    fn offered_rows(&self, dialog: &OpenWithDialog) -> Vec<Option<String>> {
+        let (known, others) = self.offered_apps(dialog);
+        let mut rows = Vec::new();
+        for apps in [known, others] {
+            if !apps.is_empty() {
+                rows.push(None);
+                rows.extend(apps.iter().map(|app| Some(app.id.clone())));
+            }
+        }
+        rows
+    }
+
+    pub(super) fn step_app(&mut self, by: i32) {
+        let Some(Dialog::OpenWith(open)) = self.dialogs.last() else {
+            return;
+        };
+        let rows = self.offered_rows(open);
+        let places: Vec<usize> = (0..rows.len())
+            .filter(|index| rows[*index].is_some())
+            .collect();
+        let current = places
+            .iter()
+            .position(|index| rows[*index].is_some() && rows[*index] == open.selected);
+        let last = places.len().saturating_sub(1) as i32;
+        let next = current.map_or(0, |current| (current as i32 + by).clamp(0, last)) as usize;
+        let Some(row) = places.get(next).copied() else {
+            return;
+        };
+        let above = row.saturating_sub(2) as f32;
+        self.effects.push(Effect::ScrollTo(
+            ids::dialog_list(),
+            above * list_row(self.style.size),
+        ));
+        if let Some(Dialog::OpenWith(open)) = self.dialogs.last_mut() {
+            open.selected.clone_from(&rows[row]);
+            open.command.clear();
+        }
+    }
+
+    pub(super) fn filter_apps(&mut self, filter: String) {
+        let Some(Dialog::OpenWith(open)) = self.dialogs.last_mut() else {
+            return;
+        };
+        open.filter = filter;
+        let open = open.clone();
+        let mut rows = self.offered_rows(&open);
+        if !rows.contains(&open.selected) || open.selected.is_none() {
+            let first = rows.iter_mut().find_map(Option::take);
+            if let Some(Dialog::OpenWith(open)) = self.dialogs.last_mut() {
+                open.selected = first;
+            }
+        }
+        self.effects.push(Effect::ScrollTo(ids::dialog_list(), 0.0));
     }
 
     pub fn run_action(&mut self, index: usize) {
@@ -506,6 +592,23 @@ impl App {
                     continue;
                 }
                 wanted.push((entry.clone(), size));
+            }
+        }
+        if let Some(Dialog::Conflict { conflict, .. }) = self.dialogs.last() {
+            for entry in [&conflict.source, &conflict.target] {
+                let known = matches!(
+                    self.thumbs.get(&entry.path),
+                    Some(Thumb::Ready(..) | Thumb::Missing)
+                );
+                if !known
+                    && !entry.is_dir()
+                    && (1..=limit).contains(&entry.size)
+                    && (self.config.view.remote_thumbnails
+                        || !zestfiles_core::network::is_remote(&entry.path))
+                    && self.env.thumbnailer.supports(&entry.mime)
+                {
+                    wanted.push((entry.clone(), thumbs::Size::Normal));
+                }
             }
         }
         for (entry, _) in &wanted {

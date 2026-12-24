@@ -179,13 +179,18 @@ impl Screen {
             self.performed.push(effect.clone());
             match effect {
                 Effect::Focus(id) => self.operate(operation::focusable::focus::<()>(id)),
-                Effect::FocusNext(true) => {
-                    let mut first = operation::focusable::focus_next::<()>();
-                    self.operate_chain(&mut first);
+                Effect::FocusNext(forward) => {
+                    let mut first = ui::focus::step::<()>(forward);
+                    self.operate_chain(first.as_mut());
                 }
-                Effect::FocusNext(false) => {
-                    let mut first = operation::focusable::focus_previous::<()>();
-                    self.operate_chain(&mut first);
+                Effect::ScrollTo(id, offset) => {
+                    self.operate(operation::scrollable::scroll_to::<()>(
+                        id,
+                        operation::scrollable::AbsoluteOffset {
+                            x: None,
+                            y: Some(offset),
+                        },
+                    ));
                 }
                 Effect::SelectText(id, length) => {
                     self.operate(operation::focusable::focus::<()>(id.clone()));

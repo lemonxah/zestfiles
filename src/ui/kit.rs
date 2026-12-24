@@ -19,7 +19,7 @@ pub const SMALL: f32 = 0.86;
 pub const CONTROL_HEIGHT: f32 = 32.0;
 
 pub fn nothing<'a>() -> Element<'a> {
-    space().width(0).height(0).into()
+    space().into()
 }
 
 pub fn fade(colour: Color, amount: f32) -> Color {
@@ -451,7 +451,8 @@ pub fn choice<'a, T>(
 where
     T: ToString + PartialEq + Clone + 'a,
 {
-    pick_list(options, selected, change)
+    let label = selected.as_ref().map(ToString::to_string);
+    let list = pick_list(options, selected, change)
         .text_size(style.size)
         .font(style.font)
         .padding([6, 10])
@@ -481,8 +482,8 @@ where
                 offset: Vector::new(0.0, 4.0),
                 blur_radius: 16.0,
             },
-        })
-        .into()
+        });
+    Element::new(super::choice::Choice::new(list, label))
 }
 
 pub fn range<'a>(

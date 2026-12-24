@@ -112,6 +112,7 @@ pub struct Sidebar {
     pub places: Vec<Place>,
     pub bookmarks: Vec<Bookmark>,
     pub trash_empty: bool,
+    pub trash_items: Option<usize>,
     pub devices: Vec<(Device, Option<Usage>)>,
     pub shares: Vec<Share>,
     pub hosts: Vec<Host>,
@@ -399,6 +400,7 @@ impl App {
     }
 
     pub fn handle(&mut self, message: Message) {
+        let dialogs = self.dialogs.len();
         match message {
             Message::Nothing => {}
             Message::Command(command) => {
@@ -518,7 +520,24 @@ impl App {
             Message::Configure(config) => self.configure(*config, true),
             Message::Loaded(loaded) => self.loaded(loaded),
         }
+        self.refocus(dialogs);
         self.settle();
+    }
+
+    fn refocus(&mut self, dialogs: usize) {
+        let focused = self
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Focus(_) | Effect::SelectText(..)));
+        if focused || self.dialogs.is_empty() || self.dialogs.len() == dialogs {
+            return;
+        }
+        self.effects
+            .push(Effect::Focus(if self.dialogs.len() > dialogs {
+                ids::nothing()
+            } else {
+                ids::dialog()
+            }));
     }
 
     fn settle(&mut self) {

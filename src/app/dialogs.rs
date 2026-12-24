@@ -1,19 +1,23 @@
 use super::dialog::{
-    ChooseFor, Confirm, Connect, Dialog, DialogMessage, NewKind, PasswordFor, Preferences,
-    PropertiesPage, RunChoice,
+    ChooseFolder, ChooseFor, Confirm, Connect, Dialog, DialogMessage, NewKind, PasswordFor,
+    Preferences, PropertiesPage, RunChoice, conflict_name,
 };
 use super::effect::{Answer, Effect, JobSpec};
 use super::files::refresh_rename;
-use super::message::{JobMessage, Message, OpenIn};
+use super::message::{DropAction, JobId, JobMessage, Message, OpenIn};
 use super::{App, ToastKind, ids, keys};
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+use zestfiles_core::Control;
 use zestfiles_core::archive::{Compression, Destination};
 use zestfiles_core::keymap::Command;
-use zestfiles_core::nav::Location;
+use zestfiles_core::nav::{self, Input, Location};
 use zestfiles_core::network::{Credentials, Server};
-use zestfiles_core::ops::{Decision, OnFailure, Resolution};
+use zestfiles_core::ops::{Conflict, Decision, OnFailure, Resolution};
+
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
 impl App {
     fn dismiss(&mut self) {
@@ -28,7 +32,7 @@ impl App {
             Some(Dialog::Failure { job, .. }) => {
                 self.answer(job, Answer::Recovery(OnFailure::Cancel));
             }
-            Some(Dialog::Properties(_)) => self.dialog_control.cancel(),
+            Some(Dialog::Properties(_) | Dialog::Connect(_)) => self.dialog_control.cancel(),
             Some(Dialog::Preferences(mut preferences)) => {
                 if preferences.recording.take().is_some() || preferences.action.take().is_some() {
                     self.dialogs.push(Dialog::Preferences(preferences));
@@ -165,7 +169,9 @@ impl App {
                 return;
             }
             DialogMessage::ConnectShare(share) => {
-                if let Some(Dialog::Connect(connect)) = self.dialogs.last_mut() {
+                if let Some(Dialog::Connect(connect)) = self.dialogs.last_mut()
+                    && !connect.busy
+                {
                     connect.uri.clone_from(&share.uri);
                     let credentials = connect.ask_credentials.then(|| connect.credentials.clone());
                     self.connect(share.uri, credentials, OpenIn::Here);
@@ -189,10 +195,67 @@ impl App {
             DialogMessage::ChooseFolder(folder) => {
                 let hidden = self.config.view.show_hidden;
                 if let Some(Dialog::Choose(choose)) = self.dialogs.last_mut() {
-                    choose.folder = folder.clone();
-                    choose.folders.clear();
+                    *choose = ChooseFolder::new(choose.purpose.clone(), folder.clone());
                     self.effects.push(Effect::ListFolders(folder, hidden));
+                    self.effects.push(Effect::ScrollTo(ids::dialog_list(), 0.0));
                 }
+                return;
+            }
+            DialogMessage::ChooseListed(folder, result) => {
+                let choose = self
+                    .dialogs
+                    .iter_mut()
+                    .rev()
+                    .find_map(|dialog| match dialog {
+                        Dialog::Choose(choose) if choose.folder == folder => Some(choose),
+                        _ => None,
+                    });
+                if let Some(choose) = choose {
+                    choose.listing = false;
+                    match result {
+                        Ok(found) => {
+                            choose.folders = found.list;
+                            choose.writable = found.writable;
+                        }
+                        Err(failure) => {
+                            choose.writable = false;
+                            choose.problem = Some(failure.text);
+                        }
+                    }
+                }
+                return;
+            }
+            DialogMessage::ChooseNewFolder => {
+                if let Some(Dialog::Choose(choose)) = self.dialogs.last()
+                    && choose.writable
+                {
+                    let parent = choose.folder.clone();
+                    self.new_item_in(parent, NewKind::Folder, Vec::new());
+                }
+                return;
+            }
+            DialogMessage::OpenWithFilter(filter) => {
+                self.filter_apps(filter);
+                return;
+            }
+            DialogMessage::OpenWithSelect(id) => {
+                let now = self.now;
+                let mut twice = false;
+                if let Some(Dialog::OpenWith(open)) = self.dialogs.last_mut() {
+                    twice = open.clicked.as_ref().is_some_and(|(last, at)| {
+                        *last == id && now.duration_since(*at) < DOUBLE_CLICK
+                    });
+                    open.clicked = Some((id.clone(), now));
+                    open.selected = Some(id);
+                    open.command.clear();
+                }
+                if twice {
+                    self.submit();
+                }
+                return;
+            }
+            DialogMessage::Step(by) => {
+                self.step_app(by);
                 return;
             }
             DialogMessage::ComputeChecksums => {
@@ -221,13 +284,25 @@ impl App {
             (Dialog::Conflict { for_all, .. }, DialogMessage::ForAll(all)) => *for_all = all,
             (Dialog::Conflict { name, .. }, DialogMessage::Text(text)) => *name = text,
             (Dialog::New(new), DialogMessage::Text(text)) => {
+                let path = new.parent.join(&text);
+                let taken = self
+                    .tabs
+                    .iter()
+                    .flat_map(|tab| &tab.panes)
+                    .any(|pane| pane.find(&path).is_some());
                 new.problem = zestfiles_core::ops::check_name(&text)
                     .err()
                     .filter(|_| !text.is_empty())
                     .map(|error| error.to_string());
+                if new.problem.is_none() && !text.is_empty() && taken {
+                    new.problem = Some(format!("“{text}” already exists"));
+                }
                 new.name = text;
             }
             (Dialog::BulkRename(rename), DialogMessage::Rename(form)) => {
+                if rename.form.mode != form.mode {
+                    self.effects.push(Effect::Focus(ids::dialog()));
+                }
                 rename.form = *form;
                 refresh_rename(rename);
             }
@@ -248,11 +323,10 @@ impl App {
                 password.password = text;
                 password.wrong = false;
             }
-            (Dialog::Connect(connect), DialogMessage::ConnectEdited(edited)) => {
+            (Dialog::Connect(connect), DialogMessage::ConnectEdited(edited)) if !connect.busy => {
                 let moved = connect.uri != edited.uri;
                 *connect = Connect {
                     problem: None,
-                    busy: false,
                     question: None,
                     ..*edited
                 };
@@ -260,20 +334,24 @@ impl App {
                     connect.shares.clear();
                 }
             }
+            (Dialog::Connect(connect), DialogMessage::ConnectProtocol(protocol))
+                if !connect.busy =>
+            {
+                connect.set_protocol(protocol);
+                connect.shares.clear();
+                connect.problem = None;
+                connect.question = None;
+                self.effects.push(Effect::Focus(ids::dialog()));
+            }
             (Dialog::OpenWith(open), message) => match message {
-                DialogMessage::OpenWithFilter(filter) => open.filter = filter,
-                DialogMessage::OpenWithSelect(id) => {
-                    open.selected = Some(id);
-                    open.command.clear();
-                }
                 DialogMessage::OpenWithDefault(default) => open.make_default = default,
                 DialogMessage::OpenWithCommand(command) => open.command = command,
                 _ => {}
             },
-            (Dialog::Choose(choose), DialogMessage::ChooseListed(folder, folders)) => {
-                if choose.folder == folder {
-                    choose.folders = folders;
-                }
+            (Dialog::Choose(choose), DialogMessage::Text(text)) => {
+                let current = Location::Path(choose.folder.clone()).to_text();
+                choose.address = (text != current).then_some(text);
+                choose.problem = None;
             }
             (Dialog::Pattern(pattern), DialogMessage::Text(text)) => *pattern = text,
             (Dialog::BookmarkName { name, .. }, DialogMessage::Text(text)) => *name = text,
@@ -301,10 +379,10 @@ impl App {
                     }
                 }
                 DialogMessage::Expected(expected) => properties.expected = expected,
-                DialogMessage::Details(path, details) => {
-                    if properties.entries.iter().any(|entry| entry.path == path) {
-                        properties.details = details;
-                    }
+                DialogMessage::Details(path, details)
+                    if properties.entries.iter().any(|entry| entry.path == path) =>
+                {
+                    properties.details = details;
                 }
                 _ => {}
             },
@@ -402,22 +480,20 @@ impl App {
                 name,
                 for_all,
             } => {
-                let renamed = !name.is_empty() && name != conflict.target.name;
-                let resolution = if renamed {
-                    if zestfiles_core::ops::check_name(&name).is_err() {
-                        return;
-                    }
-                    Resolution::Rename(name)
-                } else if conflict.source.is_dir() && conflict.target.is_dir() {
-                    Resolution::Merge
-                } else {
-                    Resolution::KeepBoth
+                let Ok(renamed) = conflict_name(&conflict, &name) else {
+                    return;
+                };
+                let for_all = for_all && renamed.is_none();
+                let resolution = match renamed {
+                    Some(name) => Resolution::Rename(name),
+                    None if self.can_merge(job, &conflict) => Resolution::Merge,
+                    None => Resolution::KeepBoth,
                 };
                 self.dialogs.pop();
                 self.answer(
                     job,
                     Answer::Decision(Decision {
-                        for_all: for_all && !renamed,
+                        for_all,
                         resolution,
                     }),
                 );
@@ -440,8 +516,11 @@ impl App {
                 }
             }
             Dialog::New(new) => {
-                if new.problem.is_some() || new.name.is_empty() {
+                if new.problem.is_some() || new.name.is_empty() || new.busy {
                     return;
+                }
+                if let Some(Dialog::New(open)) = self.dialogs.last_mut() {
+                    open.busy = true;
                 }
                 match new.kind {
                     NewKind::Folder => self.effects.push(Effect::NewFolder {
@@ -467,13 +546,7 @@ impl App {
                 }
             }
             Dialog::BulkRename(rename) => {
-                let ready = rename.problem.is_none()
-                    && rename.previews.iter().any(|preview| preview.changed())
-                    && rename
-                        .previews
-                        .iter()
-                        .all(|preview| preview.problem.is_none());
-                if ready {
+                if rename.ready() {
                     self.dialogs.pop();
                     self.effects.push(Effect::BulkRename(rename.previews));
                 }
@@ -534,9 +607,6 @@ impl App {
                 match zestfiles_core::network::normalise_uri(&connect.uri) {
                     Ok(uri) => {
                         let credentials = connect.ask_credentials.then_some(connect.credentials);
-                        if connect.remember {
-                            self.remember_server(&uri, &connect.name);
-                        }
                         self.connect_with(
                             uri,
                             credentials,
@@ -581,6 +651,13 @@ impl App {
                 self.dialog_message(DialogMessage::Execute(RunChoice::Run));
             }
             Dialog::Choose(choose) => {
+                if let Some(address) = &choose.address {
+                    self.choose_address(address, &choose.folder);
+                    return;
+                }
+                if !choose.ready() {
+                    return;
+                }
                 self.dialogs.pop();
                 match choose.purpose {
                     ChooseFor::Transfer { action, paths } => {
@@ -654,10 +731,58 @@ impl App {
         }
     }
 
-    fn remember_server(&mut self, uri: &str, name: &str) {
+    fn choose_address(&mut self, address: &str, folder: &Path) {
+        let problem = match nav::parse_input(address, folder, &self.env.home) {
+            Input::Location(Location::Path(path)) => {
+                self.dialog_message(DialogMessage::ChooseFolder(path));
+                return;
+            }
+            Input::Location(_) => format!("{address} is not a folder"),
+            Input::File(path) => format!("{} is not a folder", path.display()),
+            Input::Missing(path) => format!("{} does not exist", path.display()),
+            Input::Remote(uri) => format!("{uri} is not connected"),
+        };
+        if let Some(Dialog::Choose(open)) = self.dialogs.last_mut() {
+            open.problem = Some(problem);
+        }
+    }
+
+    pub fn can_merge(&self, job: JobId, conflict: &Conflict) -> bool {
+        let links = self.jobs.iter().any(|known| {
+            known.id == job
+                && matches!(
+                    known.spec,
+                    JobSpec::Transfer {
+                        action: DropAction::Link,
+                        ..
+                    }
+                )
+        });
+        conflict.can_merge() && !links
+    }
+
+    pub fn may_ask_again(&self, job: JobId, conflict: &Conflict) -> bool {
+        let sources = self
+            .jobs
+            .iter()
+            .find(|known| known.id == job)
+            .and_then(|known| match &known.spec {
+                JobSpec::Transfer { sources, .. } | JobSpec::Gather { sources, .. } => {
+                    Some(sources.as_slice())
+                }
+                _ => None,
+            });
+        match sources {
+            Some([only]) => *only != conflict.source.path || self.can_merge(job, conflict),
+            _ => true,
+        }
+    }
+
+    pub(super) fn remember_server(&mut self, connect: &Connect) {
         let server = Server {
-            name: name.trim().to_string(),
-            uri: uri.to_string(),
+            name: connect.name.trim().to_string(),
+            uri: zestfiles_core::network::normalise_uri(&connect.uri)
+                .unwrap_or_else(|_| connect.uri.clone()),
         };
         self.change_config(|config| {
             config.servers.retain(|known| known.uri != server.uri);
@@ -676,10 +801,12 @@ impl App {
         accept_host: bool,
         open: OpenIn,
     ) {
+        let control = Control::default();
         match self.dialogs.last_mut() {
             Some(Dialog::Connect(connect)) => {
                 connect.busy = true;
                 connect.problem = None;
+                self.dialog_control = control.clone();
             }
             _ => self.toast(ToastKind::Info, format!("Connecting to {uri}")),
         }
@@ -688,6 +815,7 @@ impl App {
             credentials,
             accept_host,
             open,
+            control,
         });
     }
 
@@ -701,6 +829,7 @@ impl App {
             JobMessage::Progress(progress) => job.update(progress, now),
             JobMessage::Conflict(conflict) => {
                 job.waiting = true;
+                self.thumbs_stale = true;
                 self.dialogs.push(Dialog::Conflict {
                     job: id,
                     name: conflict.suggested_name.clone(),
