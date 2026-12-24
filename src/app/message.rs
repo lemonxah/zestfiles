@@ -314,6 +314,7 @@ pub enum Loaded {
     },
     Renamed(PaneId, Result<(PathBuf, Change), Failure>),
     BulkRenamed(Result<Vec<Change>, Failure>),
+    NoApplication(Vec<PathBuf>),
     Launched(Result<(), Failure>),
     Saved(Result<(), Failure>),
     Notice(String),

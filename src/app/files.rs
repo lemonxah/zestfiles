@@ -397,21 +397,14 @@ impl App {
         }));
     }
 
-    pub fn open_with(&mut self) {
-        let entries: Vec<Entry> = self
-            .pane()
-            .selected()
-            .into_iter()
-            .filter(|entry| !entry.is_dir())
-            .cloned()
-            .collect();
-        let Some(first) = entries.first() else {
+    pub fn open_with(&mut self, paths: Vec<PathBuf>) {
+        let Some(first) = paths.first() else {
             return;
         };
-        let mime = zestfiles_core::mime::for_path(&first.path).to_string();
+        let mime = zestfiles_core::mime::for_path(first).to_string();
         self.dialogs.push(Dialog::OpenWith(OpenWithDialog {
-            paths: entries.iter().map(|entry| entry.path.clone()).collect(),
             selected: self.apps.default_for(&mime).map(|app| app.id.clone()),
+            paths,
             mime,
             filter: String::new(),
             make_default: false,

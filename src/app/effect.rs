@@ -915,7 +915,12 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         )),
         Effect::Open(files, installed, terminal) => {
             if env.system {
-                launched(open(&files, &installed, &terminal, env));
+                match open(&files, &installed, &terminal, env) {
+                    Ok(unknown) if !unknown.is_empty() => {
+                        loaded(Loaded::NoApplication(unknown));
+                    }
+                    result => launched(result.map(|_| ())),
+                }
             }
         }
         Effect::OpenWith(app, paths, terminal) => {
@@ -1252,9 +1257,9 @@ fn open(
     installed: &Apps,
     terminal: &str,
     env: &Env,
-) -> Result<(), Error> {
+) -> Result<Vec<PathBuf>, Error> {
     let mut groups: Vec<(&apps::App, Vec<PathBuf>)> = Vec::new();
-    let mut unknown = None;
+    let mut unknown = Vec::new();
     for (path, mime) in files {
         let exact = zestfiles_core::mime::for_path(path);
         let app = installed
@@ -1268,20 +1273,14 @@ fn open(
                     None => groups.push((app, vec![path.clone()])),
                 }
             }
-            None => unknown = Some(path),
+            None => unknown.push(path.clone()),
         }
     }
     let terminal = apps::detect_terminal(terminal);
     for (app, paths) in groups {
         apps::launch(app, &paths, &terminal)?;
     }
-    match unknown {
-        Some(path) => Err(Error::Invalid(format!(
-            "No application opens {}",
-            entry::display_name(path)
-        ))),
-        None => Ok(()),
-    }
+    Ok(unknown)
 }
 
 pub fn next_id() -> u64 {

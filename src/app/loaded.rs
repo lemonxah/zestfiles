@@ -411,6 +411,7 @@ impl App {
                 }
                 Err(failure) => self.toast(ToastKind::Error, failure.text),
             },
+            Loaded::NoApplication(paths) => self.open_with(paths),
             Loaded::Launched(result) => {
                 if result.is_err() {
                     self.sidebar.busy.clear();

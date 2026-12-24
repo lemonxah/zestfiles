@@ -286,3 +286,19 @@ fn a_fresh_window_ignores_the_session() {
     assert_eq!(screen.app.tabs.len(), 1);
     assert_eq!(here(&screen), "~/Music");
 }
+
+#[test]
+fn a_file_without_an_application_asks_for_one() {
+    use zestfiles::app::dialog::Dialog;
+    use zestfiles::app::message::Loaded;
+    let mut screen = Screen::new();
+    let path = screen.path("alpha.txt");
+    screen.send(Message::Loaded(Loaded::NoApplication(vec![path.clone()])));
+    match screen.app.dialogs.last() {
+        Some(Dialog::OpenWith(dialog)) => {
+            assert_eq!(dialog.paths, [path]);
+            assert_eq!(dialog.mime, "text/plain");
+        }
+        other => panic!("{other:?}"),
+    }
+}

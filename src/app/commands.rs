@@ -26,7 +26,16 @@ impl App {
             Command::OpenInNewTab => self.open_selected(OpenIn::NewTab),
             Command::OpenInNewWindow => self.open_selected(OpenIn::NewWindow),
             Command::OpenInOtherPane => self.open_selected(OpenIn::OtherPane),
-            Command::OpenWith => self.open_with(),
+            Command::OpenWith => {
+                let paths = self
+                    .pane()
+                    .selected()
+                    .into_iter()
+                    .filter(|entry| !entry.is_dir())
+                    .map(|entry| entry.path.clone())
+                    .collect();
+                self.open_with(paths);
+            }
             Command::OpenTerminal => {
                 let folder = self.terminal_folder();
                 self.effects.push(Effect::Terminal(
