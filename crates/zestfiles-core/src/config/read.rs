@@ -468,6 +468,7 @@ fn behaviour(behaviour: &mut Behaviour) -> impl FnOnce(&mut Fields) {
             flag,
         );
         fields.read("open-extracted", &mut behaviour.open_extracted, flag);
+        fields.read("ask-on-drop", &mut behaviour.ask_on_drop, flag);
         fields.read(
             "notify-after-seconds",
             &mut behaviour.notify_after_seconds,

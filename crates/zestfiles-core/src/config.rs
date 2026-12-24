@@ -565,6 +565,7 @@ uri = "sftp://web"
                 remember_folders: false,
                 middle_click_opens_tab: false,
                 open_extracted: true,
+                ask_on_drop: true,
                 notify_after_seconds: 3,
             },
             view: View {
