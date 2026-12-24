@@ -55,6 +55,7 @@ pub struct Band {
     pub start: Point,
     pub end: Point,
     pub base: Vec<PathBuf>,
+    pub pull: f32,
 }
 
 impl Band {

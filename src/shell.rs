@@ -10,7 +10,7 @@ use iced::keyboard::{self, Key};
 use iced::widget::{Id, operation, selector};
 use iced::{Event, Rectangle, Size, Subscription, Task, event, window};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use zestfiles_core::config::Config;
 use zestfiles_core::session::Session;
 
@@ -151,13 +151,11 @@ impl Shell {
 
     pub fn subscription(&self) -> Subscription<Message> {
         let events = event::listen_with(|event, status, _| translate(&event, status));
-        if self.app.needs_tick() {
-            Subscription::batch([
-                events,
-                iced::time::every(Duration::from_millis(250)).map(|_| Message::Tick),
-            ])
-        } else {
-            events
+        match self.app.tick_every() {
+            Some(every) => {
+                Subscription::batch([events, iced::time::every(every).map(|_| Message::Tick)])
+            }
+            None => events,
         }
     }
 }

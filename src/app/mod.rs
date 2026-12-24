@@ -98,6 +98,8 @@ pub struct Drag {
     pub point: Point,
     pub over: Option<DropTarget>,
     pub action: Option<DropAction>,
+    pub since: Instant,
+    pub edge: Option<(PaneId, f32)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -390,8 +392,20 @@ impl App {
         id
     }
 
-    pub fn needs_tick(&self) -> bool {
-        !self.jobs.is_empty() || !self.toasts.is_empty()
+    pub fn tick_every(&self) -> Option<Duration> {
+        let scrolls = self.drag.as_ref().is_some_and(|drag| drag.edge.is_some())
+            || self
+                .tab()
+                .panes
+                .iter()
+                .any(|pane| pane.band.as_ref().is_some_and(|band| band.pull != 0.0));
+        if scrolls {
+            Some(Duration::from_millis(16))
+        } else if self.drag.is_some() || !self.jobs.is_empty() || !self.toasts.is_empty() {
+            Some(Duration::from_millis(250))
+        } else {
+            None
+        }
     }
 
     pub fn take_effects(&mut self) -> Vec<Effect> {
@@ -452,6 +466,8 @@ impl App {
             Message::Tick => {
                 let now = self.now;
                 self.toasts.retain(|toast| toast.expires > now);
+                self.drag_waits();
+                self.pull_bands();
             }
             Message::Go(open, location) => {
                 self.menu = None;

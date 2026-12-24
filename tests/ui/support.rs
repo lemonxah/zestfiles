@@ -297,6 +297,13 @@ impl Screen {
         }
     }
 
+    pub fn later(&mut self, by: Duration) {
+        self.app.now = Instant::now() + by;
+        self.app.handle(Message::Tick);
+        self.perform();
+        self.settle();
+    }
+
     pub fn wait(&mut self, what: &str, check: impl Fn(&App) -> bool) {
         let started = Instant::now();
         loop {

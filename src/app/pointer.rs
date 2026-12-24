@@ -1,7 +1,7 @@
 use super::effect::{Effect, JobSpec};
 use super::menu::Menu;
 use super::message::{DragMessage, DropAction, DropZone, Message, OpenIn, PaneId, SidebarMessage};
-use super::pane::{Band, Press};
+use super::pane::{Band, Pane, Press};
 use super::{App, Drag, DropTarget, ids};
 use crate::ui::pointer::{Kind, Pointer};
 use iced::keyboard::Modifiers;
@@ -9,9 +9,14 @@ use iced::mouse::Button;
 use iced::{Point, Rectangle};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+use zestfiles_core::config::{Config, ViewMode};
 use zestfiles_core::nav::Location;
 
 const DRAG_DISTANCE: f32 = 6.0;
+const PULL_LIMIT: f32 = 60.0;
+const EDGE: f32 = 28.0;
+pub const OPEN_AFTER: Duration = Duration::from_millis(900);
 
 impl App {
     pub(super) fn pointer(&mut self, id: PaneId, pointer: Pointer) {
@@ -67,6 +72,7 @@ impl App {
                             start: content,
                             end: content,
                             base: pane.selected_paths(),
+                            pull: 0.0,
                         });
                     }
                 }
@@ -155,27 +161,27 @@ impl App {
             pane.hovered = index;
             return;
         };
-        let geometry = pane.geometry(&config);
-        let limit = (geometry.height - pane.viewport.height).max(0.0);
         let below = pointer.point.y - pane.viewport.height;
-        let scroll = if pointer.point.y < 0.0 {
+        band.pull = if pointer.point.y < 0.0 {
             pointer.point.y
-        } else if below > 0.0 {
-            below
         } else {
-            0.0
-        };
-        let offset = (pane.offset + scroll.clamp(-60.0, 60.0)).clamp(0.0, limit);
-        if offset != pane.offset {
-            pane.offset = offset;
-            self.effects.push(Effect::Scroll(id, offset));
-            self.thumbs_stale = true;
+            below.max(0.0)
         }
+        .clamp(-PULL_LIMIT, PULL_LIMIT);
+        band.end = content;
+        pane.band = Some(band);
+        self.select_band(id, &config);
+    }
+
+    fn select_band(&mut self, id: PaneId, config: &Config) {
         let Some(pane) = self.find_pane_mut(id) else {
             return;
         };
-        band.end = content;
-        let mut paths: Vec<PathBuf> = geometry
+        let Some(band) = &pane.band else {
+            return;
+        };
+        let mut paths: Vec<PathBuf> = pane
+            .geometry(config)
             .within(band.area())
             .into_iter()
             .filter_map(|index| pane.entry(index).map(|entry| entry.path.clone()))
@@ -186,7 +192,83 @@ impl App {
         } else {
             pane.selection.set_many(paths);
         }
-        pane.band = Some(band);
+    }
+
+    fn scroll_by(&mut self, id: PaneId, by: f32) -> f32 {
+        let config = self.config.clone();
+        let Some(pane) = self.find_pane_mut(id) else {
+            return 0.0;
+        };
+        let limit = (pane.geometry(&config).height - pane.viewport.height).max(0.0);
+        let offset = (pane.offset + by).clamp(0.0, limit);
+        let moved = offset - pane.offset;
+        if moved != 0.0 {
+            pane.offset = offset;
+            self.effects.push(Effect::Scroll(id, offset));
+            self.thumbs_stale = true;
+        }
+        moved
+    }
+
+    pub(super) fn pull_bands(&mut self) {
+        let config = self.config.clone();
+        let pulled: Vec<(PaneId, f32)> = self
+            .tab()
+            .panes
+            .iter()
+            .filter_map(|pane| Some((pane.id, pane.band.as_ref()?.pull)))
+            .filter(|(_, pull)| *pull != 0.0)
+            .collect();
+        for (id, pull) in pulled {
+            let moved = self.scroll_by(id, pull / 4.0);
+            if let Some(band) = self
+                .find_pane_mut(id)
+                .and_then(|pane| pane.band.as_mut())
+                .filter(|_| moved != 0.0)
+            {
+                band.end.y += moved;
+                self.select_band(id, &config);
+            }
+        }
+    }
+
+    pub(super) fn drag_waits(&mut self) {
+        let now = self.now;
+        let Some(drag) = &self.drag else {
+            return;
+        };
+        let point = drag.point;
+        if let Some((id, pull)) = drag.edge {
+            if self.scroll_by(id, pull) != 0.0 {
+                self.effects.push(Effect::Locate {
+                    point,
+                    zones: self.zones(),
+                    dropped: None,
+                });
+            }
+            return;
+        }
+        if drag.action.is_none() || now.duration_since(drag.since) < OPEN_AFTER {
+            return;
+        }
+        let Some(target) = &drag.over else {
+            return;
+        };
+        let id = match (&target.zone, target.item) {
+            (DropZone::Pane(id), Some(_)) => *id,
+            (DropZone::Folder(_), _) => self.pane().id,
+            _ => return,
+        };
+        if let Some(folder) = target.folder.clone()
+            && self.find_pane(id).and_then(|pane| pane.folder()) != Some(folder.as_path())
+        {
+            if let Some(drag) = &mut self.drag {
+                drag.over = None;
+                drag.action = None;
+                drag.since = now;
+            }
+            self.navigate(id, Location::Path(folder));
+        }
     }
 
     fn pointer_released(&mut self, id: PaneId, pointer: Pointer) {
@@ -234,6 +316,8 @@ impl App {
             point,
             over: None,
             action: None,
+            since: self.now,
+            edge: None,
         });
         if self.native_drag {
             self.effects.push(Effect::StartDrag(paths));
@@ -314,6 +398,8 @@ impl App {
                         point,
                         over: None,
                         action: None,
+                        since: self.now,
+                        edge: None,
                     });
                 }
                 if let Some(drag) = &mut self.drag {
@@ -329,6 +415,7 @@ impl App {
                 Some(drag) if drag.own => {
                     drag.over = None;
                     drag.action = None;
+                    drag.edge = None;
                 }
                 _ => self.drag = None,
             },
@@ -351,7 +438,13 @@ impl App {
             } => {
                 let target = self.target(point, &zones);
                 match dropped {
-                    None => self.drag_over(target),
+                    None => {
+                        let edge = self.edge(point, &zones);
+                        if let Some(drag) = &mut self.drag {
+                            drag.edge = edge;
+                        }
+                        self.drag_over(target);
+                    }
                     Some((paths, action)) => {
                         let own = self.drop_drag().is_some_and(|drag| drag.own);
                         if let Some(target) = target {
@@ -375,6 +468,24 @@ impl App {
         }
     }
 
+    fn edge(&self, point: Point, zones: &[(DropZone, Rectangle)]) -> Option<(PaneId, f32)> {
+        let (id, bounds) = zones.iter().find_map(|(zone, bounds)| match zone {
+            DropZone::Pane(id) if bounds.contains(point) => Some((*id, *bounds)),
+            _ => None,
+        })?;
+        let pane = self.find_pane(id)?;
+        let above = point.y - bounds.y - header(pane);
+        let below = bounds.y + bounds.height - point.y;
+        let limit = pane.geometry(&self.config).height - pane.viewport.height;
+        if above < EDGE && pane.offset > 0.0 {
+            Some((id, (above.max(0.0) - EDGE) / 3.0))
+        } else if below < EDGE && pane.offset < limit {
+            Some((id, (EDGE - below.max(0.0)) / 3.0))
+        } else {
+            None
+        }
+    }
+
     pub fn target(&self, point: Point, zones: &[(DropZone, Rectangle)]) -> Option<DropTarget> {
         let (zone, bounds) = zones
             .iter()
@@ -394,7 +505,10 @@ impl App {
             }
             DropZone::Pane(id) => {
                 let pane = self.find_pane(*id)?;
-                let content = Point::new(point.x - bounds.x, point.y - bounds.y + pane.offset);
+                let content = Point::new(
+                    point.x - bounds.x,
+                    point.y - bounds.y - header(pane) + pane.offset,
+                );
                 let index = pane.geometry(&self.config).item(content);
                 let over = index.and_then(|index| pane.entry(index)).filter(|entry| {
                     entry.is_dir()
@@ -421,6 +535,7 @@ impl App {
 
     fn drag_over(&mut self, target: Option<DropTarget>) {
         let modifiers = self.modifiers;
+        let now = self.now;
         let Some(drag) = &mut self.drag else {
             return;
         };
@@ -448,6 +563,9 @@ impl App {
             }
         });
         let changed = drag.action != action;
+        if drag.over != target {
+            drag.since = now;
+        }
         drag.over = target;
         drag.action = action;
         if drag.native && (changed || !drag.own) {
@@ -501,6 +619,14 @@ impl App {
                 });
             }
         }
+    }
+}
+
+fn header(pane: &Pane) -> f32 {
+    if pane.mode == ViewMode::Details {
+        super::DETAILS_HEADER
+    } else {
+        0.0
     }
 }
 
