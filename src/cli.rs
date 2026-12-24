@@ -1,6 +1,9 @@
 use crate::app::Start;
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use zestfiles_core::places::uri_to_path;
+use zestfiles_core::nav::normalise;
+use zestfiles_core::places::{path_to_uri, uri_to_path};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Run {
@@ -27,7 +30,23 @@ Options:
 ";
 
 fn absolute(text: &str, current: &Path) -> PathBuf {
-    uri_to_path(text).unwrap_or_else(|| current.join(text))
+    normalise(&uri_to_path(text).unwrap_or_else(|| current.join(text)))
+}
+
+pub fn text(argument: OsString, current: &Path) -> String {
+    argument.into_string().unwrap_or_else(|argument| {
+        let bytes = argument.as_bytes();
+        let start = match bytes.iter().position(|byte| *byte == b'=') {
+            Some(at) if bytes.starts_with(b"--") => at + 1,
+            _ => 0,
+        };
+        let (option, path) = bytes.split_at(start);
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(option),
+            path_to_uri(&current.join(OsStr::from_bytes(path)))
+        )
+    })
 }
 
 pub fn parse(arguments: impl IntoIterator<Item = String>, current: &Path) -> Run {
@@ -134,6 +153,41 @@ mod tests {
             assert!(start.properties);
             assert_eq!(start.select, [PathBuf::from("/x")]);
         }
+    }
+
+    #[test]
+    fn selected_paths_have_no_dots() {
+        let start = start(&["-s", "../a", "-s", "./b/../c", "-s", "file:///x/../y"]);
+        assert_eq!(
+            start.select,
+            [
+                PathBuf::from("/a"),
+                PathBuf::from("/work/c"),
+                PathBuf::from("/y")
+            ]
+        );
+    }
+
+    #[test]
+    fn names_that_are_not_text_are_kept() {
+        let argument = |bytes: &[u8]| {
+            text(
+                OsStr::from_bytes(bytes).to_os_string(),
+                Path::new("/work a"),
+            )
+        };
+        assert_eq!(argument(b"plain"), "plain");
+        assert_eq!(argument(b"\xff=b"), "file:///work%20a/%FF=b");
+        let option = argument(b"--select=\xff");
+        assert_eq!(option, "--select=file:///work%20a/%FF");
+        assert_eq!(
+            start(&[&option]).select,
+            [Path::new(OsStr::from_bytes(b"/work a/\xff"))]
+        );
+        assert_eq!(
+            start(&["-s", &argument(b"/tmp/\xfe")]).select,
+            [Path::new(OsStr::from_bytes(b"/tmp/\xfe"))]
+        );
     }
 
     #[test]
