@@ -103,6 +103,7 @@ pub enum Message {
     Job(JobId, JobMessage),
     Drag(DragMessage),
     CloseToast(u64),
+    ToastAction(u64),
     Configure(Box<Config>),
     Loaded(Loaded),
 }
@@ -269,7 +270,7 @@ pub enum DragMessage {
 #[derive(Clone, Debug)]
 pub enum Loaded {
     Changed(Vec<PathBuf>),
-    Config(Result<(Box<Config>, Vec<String>), Failure>),
+    Config(u64, Result<(Box<Config>, Vec<String>), Failure>),
     Theme(Box<Theme>, Option<String>),
     Icons(Arc<IconTheme>),
     Apps(Arc<Apps>),
@@ -286,6 +287,7 @@ pub enum Loaded {
         thumbnail: Option<PathBuf>,
     },
     Preview(PathBuf, Box<Preview>),
+    PreviewPicture(PathBuf, iced::widget::image::Handle),
     Clipboard {
         pane: PaneId,
         link: bool,

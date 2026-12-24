@@ -44,11 +44,17 @@ fn touched(changes: &[Change]) -> HashSet<PathBuf> {
 impl App {
     fn record(&mut self, label: impl Into<String>, changes: Vec<Change>) {
         if !changes.is_empty() {
+            self.withdraw_undo();
             self.journal.push(Record {
                 label: label.into(),
                 changes,
             });
         }
+    }
+
+    pub(super) fn withdraw_undo(&mut self) {
+        self.toasts
+            .retain(|toast| !matches!(toast.action, Some((_, Message::Command(Command::Undo)))));
     }
 
     pub(super) fn job_done(&mut self, job: Job, done: JobDone) {
@@ -198,7 +204,7 @@ impl App {
         let mut folders = Vec::new();
         for path in paths {
             if *path == self.env.config_file {
-                self.effects.push(Effect::LoadConfig);
+                self.effects.push(Effect::LoadConfig(self.config_version));
             } else if *path == theme_file {
                 self.effects
                     .push(Effect::LoadTheme(self.config.appearance.theme.clone()));
@@ -260,13 +266,14 @@ impl App {
     pub(super) fn loaded(&mut self, loaded: Loaded) {
         match loaded {
             Loaded::Changed(paths) => self.changed(&paths),
-            Loaded::Config(Ok((config, warnings))) => {
+            Loaded::Config(version, _) if version != self.config_version => {}
+            Loaded::Config(_, Ok((config, warnings))) => {
                 self.configure(*config, false);
                 for warning in warnings {
                     self.toast(ToastKind::Error, warning);
                 }
             }
-            Loaded::Config(Err(failure)) => self.toast(ToastKind::Error, failure.text),
+            Loaded::Config(_, Err(failure)) => self.toast(ToastKind::Error, failure.text),
             Loaded::Theme(theme, warning) => {
                 self.theme = *theme;
                 self.style = Style::new(&self.theme, &self.config);
@@ -316,8 +323,13 @@ impl App {
                 }
             },
             Loaded::Preview(path, preview) => {
-                if self.preview_path.as_ref() == Some(&path) {
+                if self.previews(&path) {
                     self.preview = Some((path, *preview));
+                }
+            }
+            Loaded::PreviewPicture(path, picture) => {
+                if self.previews(&path) {
+                    self.preview_picture = Some((path, picture));
                 }
             }
             Loaded::Clipboard {

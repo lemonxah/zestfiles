@@ -1,6 +1,285 @@
-use crate::app::App;
-use crate::ui::kit::{Element, nothing};
+use crate::app::message::{Message, PaneMessage};
+use crate::app::pane::{Pane, Status, ZOOM_STEPS};
+use crate::app::{App, STATUS_HEIGHT, pane_message};
+use crate::ui::kit::{self, Element, SMALL, filled, nothing};
+use crate::ui::shorten;
+use iced::widget::{Id, container, row, tooltip};
+use iced::{Alignment, Length, Padding};
+use zestfiles_core::entry::Kind;
+use zestfiles_core::format::{count, size};
+use zestfiles_core::keymap::Command;
 
-pub fn view(_app: &App) -> Element<'_> {
-    nothing()
+const FULL: f32 = 0.95;
+
+pub fn zoom_id() -> Id {
+    Id::new("status:zoom")
+}
+
+pub fn hidden_id() -> Id {
+    Id::new("status:hidden")
+}
+
+pub fn filter_id() -> Id {
+    Id::new("status:filter")
+}
+
+pub fn locked_id() -> Id {
+    Id::new("status:locked")
+}
+
+pub fn space_id() -> Id {
+    Id::new("status:space")
+}
+
+pub fn view(app: &App) -> Element<'_> {
+    let style = app.style;
+    let pane = app.pane();
+    let room = app.window.width / style.size;
+    let (name, tail) = summary(app, pane);
+    let text = if name.is_empty() {
+        shorten::line(style, tail)
+    } else {
+        shorten::name(style, name).tail(tail)
+    };
+    container(
+        row![
+            text.size(style.size * SMALL)
+                .colour(if pane.selection.is_empty() {
+                    style.muted
+                } else {
+                    style.text
+                })
+                .width(Length::Fill),
+            marks(app, pane),
+            zoom(app, pane, room),
+            space(app, pane, room),
+        ]
+        .align_y(Alignment::Center),
+    )
+    .width(Length::Fill)
+    .height(STATUS_HEIGHT)
+    .padding([0, 12])
+    .align_y(Alignment::Center)
+    .clip(true)
+    .style(move |_| filled(style.toolbar))
+    .into()
+}
+
+pub fn numbers(folders: usize, files: usize) -> String {
+    match (folders, files) {
+        (0, 0) => "No items".into(),
+        (0, files) => count(files, "file", "files"),
+        (folders, 0) => count(folders, "folder", "folders"),
+        (folders, files) => format!(
+            "{}, {}",
+            count(folders, "folder", "folders"),
+            count(files, "file", "files")
+        ),
+    }
+}
+
+pub fn hidden(app: &App, pane: &Pane) -> usize {
+    if shows_hidden(app, pane) {
+        0
+    } else {
+        pane.entries.iter().filter(|entry| entry.hidden).count()
+    }
+}
+
+fn shows_hidden(app: &App, pane: &Pane) -> bool {
+    app.config.view.show_hidden
+        || pane
+            .search
+            .as_ref()
+            .is_some_and(|search| search.query.hidden)
+}
+
+fn is_filtered(pane: &Pane) -> bool {
+    pane.filter
+        .as_ref()
+        .is_some_and(|pattern| !pattern.is_empty())
+}
+
+fn summary(app: &App, pane: &Pane) -> (String, String) {
+    match pane.status {
+        Status::Loading if pane.entries.is_empty() => return (String::new(), "Loading".into()),
+        Status::Failed(_) => return (String::new(), String::new()),
+        _ => {}
+    }
+    let units = app.config.view.units;
+    match pane.selected().as_slice() {
+        [] => {}
+        [entry] => {
+            let tail = match entry.kind {
+                Kind::Directory => pane
+                    .counts
+                    .get(&entry.path)
+                    .map(|items| format!(", {}", count(*items, "item", "items"))),
+                Kind::File => Some(format!(", {}", size(entry.size, units))),
+                _ => None,
+            };
+            return (entry.name.clone(), tail.unwrap_or_default());
+        }
+        many => {
+            let folders = many.iter().filter(|entry| entry.is_dir()).count();
+            let files = many.len() - folders;
+            let bytes = many.iter().map(|entry| entry.size).sum();
+            let files = match files {
+                0 => String::new(),
+                files => format!("{} ({})", count(files, "file", "files"), size(bytes, units)),
+            };
+            let folders = match folders {
+                0 => String::new(),
+                folders => count(folders, "folder", "folders"),
+            };
+            let both = if files.is_empty() || folders.is_empty() {
+                ""
+            } else {
+                " and "
+            };
+            return (String::new(), format!("{folders}{both}{files} selected"));
+        }
+    }
+    if let Some(search) = pane.search.as_ref().filter(|search| search.running) {
+        return (
+            String::new(),
+            format!("Searching, {}", count(search.found, "found", "found")),
+        );
+    }
+    let folders = (0..pane.len())
+        .filter_map(|index| pane.entry(index))
+        .filter(|entry| entry.is_dir())
+        .count();
+    let hidden = hidden(app, pane);
+    let filtered = pane.entries.len().saturating_sub(pane.len() + hidden);
+    let mut text = numbers(folders, pane.len() - folders);
+    if filtered > 0 {
+        text.push_str(", ");
+        text.push_str(&count(filtered, "filtered out", "filtered out"));
+    }
+    if hidden > 0 {
+        text.push_str(", ");
+        text.push_str(&count(hidden, "hidden", "hidden"));
+    }
+    (String::new(), text)
+}
+
+fn marks<'a>(app: &App, pane: &Pane) -> Element<'a> {
+    let style = app.style;
+    let symbol = (style.size * 0.95).min(STATUS_HEIGHT - 13.0);
+    let mark = |shown: bool, id: Id, name: &str, hint: &'static str, message: Option<Message>| {
+        if !shown {
+            return nothing();
+        }
+        let content: Element<'a> = match message {
+            Some(_) => kit::symbol_button(style, name, symbol, true, message).into(),
+            None => container(kit::symbol(name, symbol, style.muted))
+                .padding(6)
+                .into(),
+        };
+        container(kit::hint(style, content, hint, tooltip::Position::Top))
+            .id(id)
+            .padding(Padding::ZERO.left(4))
+            .into()
+    };
+    let everywhere = app.config.view.show_hidden;
+    row![
+        mark(
+            is_filtered(pane),
+            filter_id(),
+            "view-filter",
+            "Only names that match the filter are shown. Click to clear it",
+            Some(pane_message(pane.id, PaneMessage::FilterClosed)),
+        ),
+        mark(
+            shows_hidden(app, pane),
+            hidden_id(),
+            "eye",
+            if everywhere {
+                "Hidden files are shown. Click to hide them"
+            } else {
+                "The search includes hidden files"
+            },
+            everywhere.then_some(Message::Command(Command::ToggleHidden)),
+        ),
+        mark(
+            pane.folder().is_some() && !pane.writable && pane.status == Status::Ready,
+            locked_id(),
+            "lock",
+            "This folder is read-only",
+            None,
+        ),
+    ]
+    .align_y(Alignment::Center)
+    .into()
+}
+
+fn zoom<'a>(app: &App, pane: &Pane, room: f32) -> Element<'a> {
+    if room < 40.0 {
+        return nothing();
+    }
+    let style = app.style;
+    let id = pane.id;
+    let step = ZOOM_STEPS
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, step)| step.abs_diff(pane.zoom))
+        .map_or(0, |(index, _)| index);
+    let last = ZOOM_STEPS.len() - 1;
+    container(kit::hint(
+        style,
+        container(kit::range(
+            style,
+            0.0..=last as f32,
+            step as f32,
+            1.0,
+            move |value| {
+                let step = (value.round() as usize).min(last);
+                pane_message(id, PaneMessage::SetZoom(ZOOM_STEPS[step]))
+            },
+        ))
+        .id(zoom_id())
+        .width(96),
+        format!("Icon size: {}", pane.zoom),
+        tooltip::Position::Top,
+    ))
+    .padding(Padding::ZERO.left(12))
+    .into()
+}
+
+fn space<'a>(app: &App, pane: &Pane, room: f32) -> Element<'a> {
+    let Some(usage) = pane.usage.filter(|usage| usage.total > 0 && room >= 20.0) else {
+        return nothing();
+    };
+    let style = app.style;
+    let units = app.config.view.units;
+    let colour = if usage.fraction() >= FULL {
+        style.danger
+    } else {
+        style.muted
+    };
+    container(kit::hint(
+        style,
+        row![
+            kit::small(style, format!("{} free", size(usage.available, units))),
+            if room >= 34.0 {
+                container(kit::bar(style, usage.fraction(), colour, 4.0))
+                    .width(64)
+                    .padding(Padding::ZERO.left(8))
+                    .into()
+            } else {
+                nothing()
+            },
+        ]
+        .align_y(Alignment::Center),
+        format!(
+            "{} of {} used",
+            size(usage.used(), units),
+            size(usage.total, units)
+        ),
+        tooltip::Position::Top,
+    ))
+    .id(space_id())
+    .padding(Padding::ZERO.left(16))
+    .into()
 }

@@ -30,7 +30,7 @@ use pane::Pane;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use zestfiles_core::Control;
 use zestfiles_core::apps::Apps;
 use zestfiles_core::clipboard::Files;
@@ -149,7 +149,9 @@ pub struct App {
     pub drag: Option<Drag>,
     pub native_drag: bool,
     pub preview: Option<(PathBuf, Preview)>,
-    preview_path: Option<PathBuf>,
+    pub preview_picture: Option<(PathBuf, iced::widget::image::Handle)>,
+    pub preview_since: Instant,
+    preview_of: Option<(PathBuf, Option<SystemTime>, u64)>,
     preview_control: Control,
     dialog_control: Control,
     pub window: Size,
@@ -157,6 +159,7 @@ pub struct App {
     pub modifiers: Modifiers,
     pub cursor: Point,
     pub now: Instant,
+    config_version: u64,
     thumbs_stale: bool,
     scroll_stale: bool,
     session_stale: bool,
@@ -204,13 +207,16 @@ impl App {
             drag: None,
             native_drag: false,
             preview: None,
-            preview_path: None,
+            preview_picture: None,
+            preview_since: Instant::now(),
+            preview_of: None,
             preview_control: Control::default(),
             dialog_control: Control::default(),
             focused: true,
             modifiers: Modifiers::empty(),
             cursor: Point::ORIGIN,
             now: Instant::now(),
+            config_version: 0,
             thumbs_stale: true,
             scroll_stale: false,
             session_stale: false,
@@ -401,7 +407,11 @@ impl App {
                 .any(|pane| pane.band.as_ref().is_some_and(|band| band.pull != 0.0));
         if scrolls {
             Some(Duration::from_millis(16))
-        } else if self.drag.is_some() || !self.jobs.is_empty() || !self.toasts.is_empty() {
+        } else if self.drag.is_some()
+            || !self.jobs.is_empty()
+            || !self.toasts.is_empty()
+            || self.awaits_preview()
+        {
             Some(Duration::from_millis(250))
         } else {
             None
@@ -531,6 +541,13 @@ impl App {
             Message::Job(id, message) => self.job_message(id, message),
             Message::Drag(message) => self.drag_message(message),
             Message::CloseToast(id) => self.toasts.retain(|toast| toast.id != id),
+            Message::ToastAction(id) => {
+                if let Some(position) = self.toasts.iter().position(|toast| toast.id == id)
+                    && let Some((_, message)) = self.toasts.remove(position).action
+                {
+                    self.handle(message);
+                }
+            }
             Message::Configure(config) => self.configure(*config, true),
             Message::Loaded(loaded) => self.loaded(loaded),
         }
@@ -669,6 +686,7 @@ impl App {
         }
         self.thumbs_stale = true;
         if save {
+            self.config_version += 1;
             self.effects.push(Effect::SaveConfig(Box::new(config)));
         }
     }

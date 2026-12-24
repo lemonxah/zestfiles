@@ -148,7 +148,7 @@ pub enum Effect {
         folder: PathBuf,
     },
     Thumbnails(Vec<(Entry, thumbs::Size)>),
-    Preview(Box<Entry>, Control),
+    Preview(Box<Entry>, Option<thumbs::Size>, Control),
     Job {
         id: JobId,
         spec: JobSpec,
@@ -197,7 +197,7 @@ pub enum Effect {
         link: bool,
     },
     ClearClipboard,
-    LoadConfig,
+    LoadConfig(u64),
     SaveConfig(Box<Config>),
     LoadTheme(String),
     LoadIcons(String),
@@ -285,12 +285,19 @@ struct ThumbQueue {
     waiting: Mutex<(VecDeque<(Entry, thumbs::Size)>, usize)>,
 }
 
+#[derive(Default)]
+struct Settings {
+    file: Mutex<()>,
+    unsaved: Mutex<Option<Box<Config>>>,
+}
+
 pub struct Runtime {
     pub env: Arc<Env>,
     pub emit: Emit,
     pending: Arc<(Mutex<usize>, Condvar)>,
     watcher: Arc<Mutex<Option<Watcher>>>,
     thumbs: Arc<ThumbQueue>,
+    settings: Arc<Settings>,
 }
 
 struct Pending(Arc<(Mutex<usize>, Condvar)>);
@@ -327,6 +334,7 @@ impl Runtime {
             pending: Arc::default(),
             watcher: Arc::new(Mutex::new(watcher)),
             thumbs: Arc::default(),
+            settings: Arc::default(),
         }
     }
 
@@ -363,6 +371,15 @@ impl Runtime {
                 let watcher = self.watcher.clone();
                 self.background(move || watch(&watcher, &paths));
             }
+            Effect::SaveConfig(config) => {
+                *self
+                    .settings
+                    .unsaved
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = Some(config);
+                self.sync_settings(None);
+            }
+            Effect::LoadConfig(version) => self.sync_settings(Some(version)),
             effect => {
                 let env = self.env.clone();
                 let emit = self.emit.clone();
@@ -370,6 +387,30 @@ impl Runtime {
                 self.background(move || work(effect, &env, &emit, &watcher));
             }
         }
+    }
+
+    fn sync_settings(&self, load: Option<u64>) {
+        let env = self.env.clone();
+        let emit = self.emit.clone();
+        let settings = self.settings.clone();
+        self.background(move || {
+            let _file = settings.file.lock().unwrap_or_else(PoisonError::into_inner);
+            let unsaved = settings
+                .unsaved
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            if let Some(config) = unsaved {
+                let result = config::save(&env.config_file, &config).map_err(Failure::from);
+                emit(Message::Loaded(Loaded::Saved(result)));
+            }
+            if let Some(version) = load {
+                let result = config::load(&env.config_file)
+                    .map(|(config, warnings)| (Box::new(config), warnings))
+                    .map_err(Failure::from);
+                emit(Message::Loaded(Loaded::Config(version, result)));
+            }
+        });
     }
 
     fn thumbnails(&self, wanted: Vec<(Entry, thumbs::Size)>) {
@@ -768,6 +809,8 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         | Effect::AcceptDrop(_)
         | Effect::Exit
         | Effect::Watch(_)
+        | Effect::LoadConfig(_)
+        | Effect::SaveConfig(_)
         | Effect::Thumbnails(_) => {}
         Effect::List {
             pane,
@@ -873,11 +916,32 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
                 PaneMessage::Completions(text, completions),
             ));
         }
-        Effect::Preview(entry, control) => {
-            if let Ok(preview) = preview::load(&entry, &control)
+        Effect::Preview(entry, picture, control) => {
+            let preview = preview::load(&entry, &control).unwrap_or_else(|error| {
+                let text = error.to_string();
+                let place = format!("{}: ", entry.path.display());
+                preview::Preview {
+                    content: preview::Content::None,
+                    details: vec![(
+                        "Problem".into(),
+                        text.strip_prefix(&place).unwrap_or(&text).to_string(),
+                    )],
+                }
+            });
+            if control.is_cancelled() {
+                return;
+            }
+            loaded(Loaded::Preview(entry.path.clone(), Box::new(preview)));
+            let picture = picture
+                .and_then(|size| env.thumbnailer.create(&entry, size, &control).ok())
+                .and_then(|file| std::fs::read(file).ok());
+            if let Some(bytes) = picture
                 && !control.is_cancelled()
             {
-                loaded(Loaded::Preview(entry.path, Box::new(preview)));
+                loaded(Loaded::PreviewPicture(
+                    entry.path,
+                    iced::widget::image::Handle::from_bytes(bytes),
+                ));
             }
         }
         Effect::Job {
@@ -1038,12 +1102,6 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
                 *lock(&env.clipboard) = None;
             }
         }
-        Effect::LoadConfig => loaded(Loaded::Config(
-            config::load(&env.config_file)
-                .map(|(config, warnings)| (Box::new(config), warnings))
-                .map_err(Failure::from),
-        )),
-        Effect::SaveConfig(config) => saved(config::save(&env.config_file, &config)),
         Effect::LoadTheme(name) => {
             let (theme, warning) = theme::load_or_default(&name, &env.themes);
             loaded(Loaded::Theme(Box::new(theme), warning));
