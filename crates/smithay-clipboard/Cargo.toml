@@ -1,0 +1,20 @@
+[package]
+name = "smithay-clipboard"
+version = "0.7.3"
+edition = "2024"
+license = "MIT"
+description = "Text clipboard that shares one Wayland data device with zestfiles-dnd"
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+default = ["dlopen"]
+dlopen = []
+
+[dependencies]
+zestfiles-dnd = { path = "../zestfiles-dnd" }
+
+[dev-dependencies]
+clipboard_wayland = "0.2.2"

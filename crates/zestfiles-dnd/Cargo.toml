@@ -9,3 +9,13 @@ description = "Wayland drag and drop of files for a window owned by another tool
 workspace = true
 
 [dependencies]
+percent-encoding = "2.3.2"
+raw-window-handle = "0.6.2"
+rustix = { version = "1.1.7", features = ["event", "pipe", "fs", "system"] }
+wayland-backend = { version = "0.3.17", features = ["client_system", "dlopen"] }
+wayland-client = "0.31.15"
+wayland-protocols = { version = "0.32.13", features = ["client", "unstable"] }
+
+[dev-dependencies]
+wayland-protocols = { version = "0.32.13", features = ["client", "server", "unstable"] }
+wayland-server = "0.31.14"
