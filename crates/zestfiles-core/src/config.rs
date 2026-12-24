@@ -430,14 +430,14 @@ pub fn file() -> PathBuf {
     crate::places::config_dir().join("zestfiles/config.toml")
 }
 
+fn try_parse(text: &str) -> std::result::Result<(Config, Vec<String>), String> {
+    toml::from_str(text)
+        .map(read::config)
+        .map_err(|error| describe_syntax(text, error.span(), error.message()))
+}
+
 pub fn parse(text: &str) -> (Config, Vec<String>) {
-    match toml::from_str(text) {
-        Ok(table) => read::config(table),
-        Err(error) => (
-            Config::default(),
-            vec![describe_syntax(text, error.span(), error.message())],
-        ),
-    }
+    try_parse(text).unwrap_or_else(|problem| (Config::default(), vec![problem]))
 }
 
 pub fn load(file: &Path) -> Result<(Config, Vec<String>)> {
@@ -448,10 +448,11 @@ pub fn load(file: &Path) -> Result<(Config, Vec<String>)> {
         }
         Err(source) => return Err(source).at(file),
     };
-    Ok(match std::str::from_utf8(&bytes) {
-        Ok(text) => parse(text),
-        Err(error) => (Config::default(), vec![describe_bytes(&bytes, &error)]),
-    })
+    match std::str::from_utf8(&bytes) {
+        Ok(text) => try_parse(text),
+        Err(error) => Err(describe_bytes(&bytes, &error)),
+    }
+    .map_err(|problem| Error::Invalid(format!("{}: {problem}", file.display())))
 }
 
 fn describe_bytes(bytes: &[u8], error: &std::str::Utf8Error) -> String {
@@ -1699,10 +1700,8 @@ uri = "sftp://web"
         let file = folder.path().join("config.toml");
         for bytes in [&b"[view]\nmode = \n"[..], b"[view]\nmode = \"\xff\"\n"] {
             fs::write(&file, bytes).unwrap();
-            let (config, warnings) = load(&file).unwrap();
-            assert_eq!(config, Config::default());
-            assert_eq!(warnings.len(), 1);
-            assert!(warnings[0].starts_with("line 2: "), "{warnings:?}");
+            let problem = load(&file).unwrap_err().to_string();
+            assert!(problem.contains("config.toml: line 2: "), "{problem}");
             let error = save(&file, &changed()).unwrap_err().to_string();
             assert!(error.contains("was not changed: line 2: "), "{error}");
             assert_eq!(fs::read(&file).unwrap(), bytes);

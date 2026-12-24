@@ -34,6 +34,9 @@ impl App {
                     "sftp" | "ssh" => Protocol::Sftp,
                     "nfs" => Protocol::Nfs,
                     "ftp" => Protocol::Ftp,
+                    "ftps" => Protocol::Ftps,
+                    "afp" => Protocol::Afp,
+                    "mtp" => Protocol::Mtp,
                     "dav" => Protocol::Dav,
                     "davs" => Protocol::Davs,
                     _ => Protocol::Other,
@@ -210,7 +213,10 @@ impl App {
                 Some(path) => self.go(open, Location::Path(path)),
                 None => self.connect(bookmark.uri, None, open),
             },
-            SidebarItem::Share(share) => self.go(open, Location::Path(share.path)),
+            SidebarItem::Share(share) if share.mounted => {
+                self.go(open, Location::Path(share.path));
+            }
+            SidebarItem::Share(share) => self.effects.push(Effect::MountShare(share, open)),
             SidebarItem::Host(host) => self.connect(host.uri, None, open),
             SidebarItem::Device(device) => {
                 if let Some(mount) = &device.mount {

@@ -245,7 +245,7 @@ fn a_taken_name_asks_and_can_keep_both() {
 #[test]
 fn a_taken_name_can_be_replaced_or_skipped() {
     for (resolution, expected) in [
-        (Resolution::Replace, "alpha\n"),
+        (Resolution::Overwrite, "alpha\n"),
         (Resolution::Skip, "other"),
     ] {
         let mut screen = Screen::new();

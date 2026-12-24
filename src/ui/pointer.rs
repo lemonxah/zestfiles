@@ -154,6 +154,10 @@ where
             }
             if let Some(position) = cursor.land().position() {
                 shell.publish((self.message)(make(Kind::Release(*button), position)));
+                if state.inside && !state.held && !cursor.is_over(bounds) {
+                    state.inside = false;
+                    shell.publish((self.message)(make(Kind::Leave, position)));
+                }
             }
             return;
         }
@@ -166,6 +170,7 @@ where
                 let Some(position) = cursor.position() else {
                     return;
                 };
+                state.inside = true;
                 shell.publish((self.message)(make(Kind::Press(*button), position)));
                 if *button == mouse::Button::Left {
                     state.held = true;
@@ -186,7 +191,7 @@ where
                 }
                 state.last = Some(position);
                 if inside || state.held {
-                    state.inside = inside;
+                    state.inside |= inside;
                     shell.publish((self.message)(make(Kind::Move, position)));
                 } else if state.inside {
                     state.inside = false;

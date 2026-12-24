@@ -22,7 +22,10 @@ fn touched(changes: &[Change]) -> HashSet<PathBuf> {
     };
     for change in changes {
         match change {
-            Change::Created(path) | Change::Mode { path, .. } => add(path),
+            Change::Created(path)
+            | Change::Mode { path, .. }
+            | Change::Made { path, .. }
+            | Change::Removed { path, .. } => add(path),
             Change::Copied { to, .. } => add(to),
             Change::Moved { from, to } => {
                 add(from);
@@ -84,12 +87,17 @@ impl App {
             .count();
         match &job.spec {
             JobSpec::Undo(_) | JobSpec::Redo(_) => {
-                if let Some(record) = done.reverted {
-                    if matches!(job.spec, JobSpec::Undo(_)) {
-                        self.journal.finish_undo(*record);
-                    } else {
-                        self.journal.finish_redo(*record);
-                    }
+                let undo = matches!(job.spec, JobSpec::Undo(_));
+                let (reverted, remaining) = if undo {
+                    (done.reverted, done.remaining)
+                } else {
+                    (done.remaining, done.reverted)
+                };
+                if let Some(record) = reverted {
+                    self.journal.finish_undo(*record);
+                }
+                if let Some(record) = remaining {
+                    self.journal.finish_redo(*record);
                 }
             }
             _ => {
@@ -338,14 +346,24 @@ impl App {
                         ) {
                             self.dialogs.pop();
                         }
-                        self.toasts
-                            .retain(|toast| !toast.text.starts_with("Connecting to "));
+                        self.forget_connecting();
                         self.go(open, location);
                     }
                     Err(failure) => self.toast(ToastKind::Error, failure.text),
                 }
             }
             Loaded::ConnectFailed { uri, failure } => self.connect_failed(uri, failure),
+            Loaded::ServerShares { uri, shares } => {
+                let connect = self.connect_dialog(uri);
+                connect.problem = shares
+                    .is_empty()
+                    .then(|| "This server has no shared folders".to_string());
+                connect.shares = shares;
+            }
+            Loaded::UnknownHost { uri, question } => {
+                self.connect_dialog(uri).question = Some(question);
+            }
+            Loaded::Support(support) => self.sidebar.support = support,
             Loaded::UnlockFailed(failure) => {
                 let mut told = false;
                 if let Some(Dialog::Password(password)) = self.dialogs.last_mut() {
@@ -419,32 +437,45 @@ impl App {
     }
 
     fn connect_failed(&mut self, uri: String, failure: Failure) {
-        self.toasts
-            .retain(|toast| !toast.text.starts_with("Connecting to "));
         let asks = matches!(
             failure.kind,
             FailureKind::PasswordNeeded | FailureKind::WrongPassword
         );
+        if !asks && !matches!(self.dialogs.last(), Some(Dialog::Connect(_))) {
+            self.forget_connecting();
+            self.toast(ToastKind::Error, failure.text);
+            return;
+        }
+        let connect = self.connect_dialog(uri);
+        if asks {
+            connect.ask_credentials = true;
+            connect.problem = (failure.kind == FailureKind::WrongPassword)
+                .then(|| "The user name or password is wrong".to_string());
+            self.effects.push(Effect::Focus(ids::dialog_secret()));
+        } else {
+            connect.problem = Some(failure.text);
+        }
+    }
+
+    fn forget_connecting(&mut self) {
+        self.toasts
+            .retain(|toast| !toast.text.starts_with("Connecting to "));
+    }
+
+    fn connect_dialog(&mut self, uri: String) -> &mut Connect {
+        self.forget_connecting();
         if !matches!(self.dialogs.last(), Some(Dialog::Connect(_))) {
-            if !asks {
-                self.toast(ToastKind::Error, failure.text);
-                return;
-            }
             self.dialogs.push(Dialog::Connect(Connect {
                 uri,
                 ..Connect::default()
             }));
         }
-        if let Some(Dialog::Connect(connect)) = self.dialogs.last_mut() {
-            connect.busy = false;
-            if asks {
-                connect.ask_credentials = true;
-                connect.problem = (failure.kind == FailureKind::WrongPassword)
-                    .then(|| "The user name or password is wrong".to_string());
-                self.effects.push(Effect::Focus(ids::dialog_secret()));
-            } else {
-                connect.problem = Some(failure.text);
+        match self.dialogs.last_mut() {
+            Some(Dialog::Connect(connect)) => {
+                connect.busy = false;
+                connect
             }
+            _ => unreachable!("the connect dialog was just opened"),
         }
     }
 }

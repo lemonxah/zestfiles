@@ -5,7 +5,7 @@ use zestfiles_core::actions::Action;
 use zestfiles_core::archive::{Destination, Format};
 use zestfiles_core::devices::Device;
 use zestfiles_core::keymap::Command;
-use zestfiles_core::network::Credentials;
+use zestfiles_core::network::{Credentials, Host};
 use zestfiles_core::ops::{Conflict, OnFailure, Resolution};
 use zestfiles_core::properties::{Checksums, Totals};
 use zestfiles_core::rename::{Case, DateSource, Part, Place, Preview, Rule};
@@ -222,6 +222,8 @@ pub struct Connect {
     pub credentials: Credentials,
     pub remember: bool,
     pub ask_credentials: bool,
+    pub shares: Vec<Host>,
+    pub question: Option<String>,
     pub busy: bool,
     pub problem: Option<String>,
 }
@@ -357,6 +359,7 @@ pub enum DialogMessage {
     CompressLevel(u32),
     CompressPassword(String),
     ConnectEdited(Box<Connect>),
+    ConnectShare(Host),
     OpenWithFilter(String),
     OpenWithSelect(String),
     OpenWithDefault(bool),

@@ -12,7 +12,7 @@ use zestfiles_core::devices::{Device, Usage};
 use zestfiles_core::icons::IconTheme;
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
-use zestfiles_core::network::{Host, Share};
+use zestfiles_core::network::{Host, Share, Support};
 use zestfiles_core::ops::{Conflict, Decision, OnFailure};
 use zestfiles_core::places::Bookmark;
 use zestfiles_core::preview::Preview;
@@ -210,6 +210,7 @@ pub struct JobDone {
     pub cancelled: bool,
     pub error: Option<Failure>,
     pub reverted: Option<Box<Record>>,
+    pub remaining: Option<Box<Record>>,
     pub touched: Vec<PathBuf>,
 }
 
@@ -296,6 +297,15 @@ pub enum Loaded {
         uri: String,
         failure: Failure,
     },
+    ServerShares {
+        uri: String,
+        shares: Vec<Host>,
+    },
+    UnknownHost {
+        uri: String,
+        question: String,
+    },
+    Support(Vec<Support>),
     UnlockFailed(Failure),
     Created {
         pane: PaneId,

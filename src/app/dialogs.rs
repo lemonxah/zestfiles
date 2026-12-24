@@ -164,6 +164,14 @@ impl App {
                 }
                 return;
             }
+            DialogMessage::ConnectShare(share) => {
+                if let Some(Dialog::Connect(connect)) = self.dialogs.last_mut() {
+                    connect.uri.clone_from(&share.uri);
+                    let credentials = connect.ask_credentials.then(|| connect.credentials.clone());
+                    self.connect(share.uri, credentials, OpenIn::Here);
+                }
+                return;
+            }
             DialogMessage::Resolve(resolution) => {
                 if let Some(Dialog::Conflict { job, for_all, .. }) = self.dialogs.last() {
                     let (job, for_all) = (*job, *for_all);
@@ -241,11 +249,16 @@ impl App {
                 password.wrong = false;
             }
             (Dialog::Connect(connect), DialogMessage::ConnectEdited(edited)) => {
+                let moved = connect.uri != edited.uri;
                 *connect = Connect {
                     problem: None,
                     busy: false,
+                    question: None,
                     ..*edited
                 };
+                if moved {
+                    connect.shares.clear();
+                }
             }
             (Dialog::OpenWith(open), message) => match message {
                 DialogMessage::OpenWithFilter(filter) => open.filter = filter,
@@ -524,7 +537,12 @@ impl App {
                         if connect.remember {
                             self.remember_server(&uri, &connect.name);
                         }
-                        self.connect(uri, credentials, OpenIn::Here);
+                        self.connect_with(
+                            uri,
+                            credentials,
+                            connect.question.is_some(),
+                            OpenIn::Here,
+                        );
                     }
                     Err(error) => {
                         if let Some(Dialog::Connect(open)) = self.dialogs.last_mut() {
@@ -648,6 +666,16 @@ impl App {
     }
 
     pub fn connect(&mut self, uri: String, credentials: Option<Credentials>, open: OpenIn) {
+        self.connect_with(uri, credentials, false, open);
+    }
+
+    fn connect_with(
+        &mut self,
+        uri: String,
+        credentials: Option<Credentials>,
+        accept_host: bool,
+        open: OpenIn,
+    ) {
         match self.dialogs.last_mut() {
             Some(Dialog::Connect(connect)) => {
                 connect.busy = true;
@@ -658,6 +686,7 @@ impl App {
         self.effects.push(Effect::Connect {
             uri,
             credentials,
+            accept_host,
             open,
         });
     }

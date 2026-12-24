@@ -245,6 +245,7 @@ impl App {
             }
             Command::ConnectServer => {
                 self.dialogs.push(Dialog::Connect(Connect::default()));
+                self.effects.push(Effect::LoadSupport);
                 self.effects.push(Effect::Focus(ids::dialog()));
             }
             Command::Preferences => self.open_preferences(PreferencesPage::Appearance),

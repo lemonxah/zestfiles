@@ -291,7 +291,7 @@ pub(crate) fn built_in_format(mime: &str) -> Option<ImageFormat> {
             "image/qoi" => Some(ImageFormat::Qoi),
             _ => None,
         })
-        .filter(ImageFormat::reading_enabled)
+        .filter(|format| format.reading_enabled() && *format != ImageFormat::Avif)
 }
 
 fn is_built_in(mime: &str) -> bool {

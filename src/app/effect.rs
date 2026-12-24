@@ -21,7 +21,7 @@ use zestfiles_core::config::{self, Config};
 use zestfiles_core::devices::{self, Device};
 use zestfiles_core::icons::IconTheme;
 use zestfiles_core::nav::{self, Location};
-use zestfiles_core::network::{self, Credentials, Share};
+use zestfiles_core::network::{self, Attempt, Credentials, Share};
 use zestfiles_core::ops::{self, Conflict, Decision, Observer, OnFailure, Resolution, Transfer};
 use zestfiles_core::places::{self, Bookmark};
 use zestfiles_core::rename;
@@ -217,8 +217,11 @@ pub enum Effect {
     Connect {
         uri: String,
         credentials: Option<Credentials>,
+        accept_host: bool,
         open: OpenIn,
     },
+    MountShare(Share, OpenIn),
+    LoadSupport,
     Disconnect(Share),
     ListFolders(PathBuf, bool),
     Totals(Vec<PathBuf>, Control),
@@ -503,6 +506,7 @@ fn empty_done() -> JobDone {
         cancelled: false,
         error: None,
         reverted: None,
+        remaining: None,
         touched: Vec::new(),
     }
 }
@@ -534,6 +538,33 @@ fn failed(error: Error) -> JobDone {
     }
 }
 
+fn connect(
+    uri: String,
+    credentials: Option<&Credentials>,
+    accept_host: bool,
+    open: OpenIn,
+) -> Loaded {
+    let control = Control::default();
+    let result = if network::needs_share(&uri) {
+        network::server_shares(&uri, credentials, &control).map(|shares| Loaded::ServerShares {
+            uri: uri.clone(),
+            shares,
+        })
+    } else {
+        network::attempt(&uri, credentials, accept_host, &control).map(|attempt| match attempt {
+            Attempt::Mounted(path) => Loaded::Arrived(open, Ok(Location::Path(path))),
+            Attempt::UnknownHost(question) => Loaded::UnknownHost {
+                uri: uri.clone(),
+                question,
+            },
+        })
+    };
+    result.unwrap_or_else(|error| Loaded::ConnectFailed {
+        uri,
+        failure: error.into(),
+    })
+}
+
 fn revert(result: Result<undo::Reverted, Error>) -> JobDone {
     match result {
         Ok(reverted) => JobDone {
@@ -542,6 +573,12 @@ fn revert(result: Result<undo::Reverted, Error>) -> JobDone {
                 .into_iter()
                 .map(|text| (PathBuf::new(), text))
                 .collect(),
+            remaining: (!reverted.remaining.is_empty()).then(|| {
+                Box::new(Record {
+                    label: reverted.record.label.clone(),
+                    changes: reverted.remaining,
+                })
+            }),
             reverted: Some(Box::new(reverted.record)),
             touched: reverted.touched,
             ..empty_done()
@@ -1107,16 +1144,26 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         Effect::Connect {
             uri,
             credentials,
+            accept_host,
             open,
         } => {
             if env.system {
-                match network::connect(&uri, credentials.as_ref(), &Control::default()) {
-                    Ok(path) => loaded(Loaded::Arrived(open, Ok(Location::Path(path)))),
-                    Err(error) => loaded(Loaded::ConnectFailed {
-                        uri,
-                        failure: error.into(),
-                    }),
-                }
+                loaded(connect(uri, credentials.as_ref(), accept_host, open));
+            }
+        }
+        Effect::MountShare(share, open) => {
+            if env.system {
+                loaded(Loaded::Arrived(
+                    open,
+                    network::mount_share(&share, &Control::default())
+                        .map(Location::Path)
+                        .map_err(Failure::from),
+                ));
+            }
+        }
+        Effect::LoadSupport => {
+            if env.system {
+                loaded(Loaded::Support(network::support()));
             }
         }
         Effect::Disconnect(share) => {

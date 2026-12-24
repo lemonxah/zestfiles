@@ -38,7 +38,7 @@ use zestfiles_core::config::{Config, Section, StartIn};
 use zestfiles_core::devices::{Device, Usage};
 use zestfiles_core::keymap::Keymap;
 use zestfiles_core::nav::{self, Input, Location};
-use zestfiles_core::network::{Host, Share};
+use zestfiles_core::network::{Host, Share, Support};
 use zestfiles_core::places::{Bookmark, Place};
 use zestfiles_core::preview::Preview;
 use zestfiles_core::session::{SavedTab, Session};
@@ -115,6 +115,7 @@ pub struct Sidebar {
     pub devices: Vec<(Device, Option<Usage>)>,
     pub shares: Vec<Share>,
     pub hosts: Vec<Host>,
+    pub support: Vec<Support>,
     pub discovering: bool,
     pub discovered: bool,
     pub collapsed: HashSet<Section>,

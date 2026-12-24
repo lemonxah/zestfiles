@@ -136,14 +136,8 @@ fn the_filter_hides_other_files_and_closes_with_escape() {
     let mut screen = Screen::new();
     let id = screen.app.pane().id;
     screen.key("ctrl+i");
-    screen.send(Message::Pane(
-        id,
-        PaneMessage::FilterChanged("a.txt".into()),
-    ));
-    assert_eq!(
-        screen.names(),
-        ["alpha.txt", "beta.txt"].map(String::from)[1..]
-    );
+    screen.send(Message::Pane(id, PaneMessage::FilterChanged("eta".into())));
+    assert_eq!(screen.names(), ["beta.txt"]);
     screen.key("escape");
     assert_eq!(screen.names().len(), 6);
 }
