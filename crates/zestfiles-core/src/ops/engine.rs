@@ -1,0 +1,1165 @@
+use super::files::{self, Method, OLD, PART, Part, explain, explain_new, found, lstat};
+use super::names::{self, exists, hidden, label, name_of};
+use super::{Conflict, Decision, Observer, OnFailure, Outcome, Resolution, Transfer};
+use crate::undo::Change;
+use crate::{Control, Error, IoContext, Progress, Result, entry};
+use rustix::fs::{Access, AtFlags, CWD, FileType, Mode, OFlags};
+use rustix::io::Errno;
+use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, DirBuilder, File, Metadata, OpenOptions, Permissions};
+use std::io;
+use std::os::fd::{AsFd, BorrowedFd};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{
+    DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt, symlink,
+};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+const REPORT_EVERY: Duration = Duration::from_millis(50);
+
+pub(crate) struct Quiet;
+
+impl Observer for Quiet {
+    fn progress(&self, _: &Progress) {}
+
+    fn conflict(&self, _: &Conflict) -> Decision {
+        Decision {
+            resolution: Resolution::Cancel,
+            for_all: false,
+        }
+    }
+
+    fn failure(&self, _: &Path, _: &Error) -> OnFailure {
+        OnFailure::Cancel
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Weight {
+    items: u64,
+    bytes: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Class {
+    Folders,
+    Files,
+    Mixed,
+}
+
+#[derive(Default)]
+struct Rules {
+    folders: Option<Resolution>,
+    files: Option<Resolution>,
+    mixed: Option<Resolution>,
+}
+
+enum Choice {
+    Skip,
+    Replace,
+    Merge { older: bool },
+    Automatic,
+    Named(OsString),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    device: u64,
+    inode: u64,
+    size: u64,
+    modified: (i64, i64),
+}
+
+impl Stamp {
+    fn of(metadata: &Metadata) -> Self {
+        Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            size: metadata.len(),
+            modified: (metadata.mtime(), metadata.mtime_nsec()),
+        }
+    }
+}
+
+struct Node {
+    name: OsString,
+    stamp: Stamp,
+    children: Option<Vec<Node>>,
+    whole: bool,
+}
+
+pub(crate) struct Engine<'a> {
+    kind: Transfer,
+    control: &'a Control,
+    observer: &'a dyn Observer,
+    strict: bool,
+    renames: bool,
+    method: Method,
+    remote: bool,
+    skip_failures: bool,
+    stopping: bool,
+    rules: Rules,
+    merging: usize,
+    older: usize,
+    scanned: bool,
+    progress: Progress,
+    base: Weight,
+    weight: Weight,
+    sent: Instant,
+    every: Duration,
+    links: HashMap<(u64, u64), PathBuf>,
+    building: Option<(u64, u64)>,
+    pub(crate) outcome: Outcome,
+}
+
+impl<'a> Engine<'a> {
+    pub(crate) fn new(kind: Transfer, control: &'a Control, observer: &'a dyn Observer) -> Self {
+        Self {
+            kind,
+            control,
+            observer,
+            strict: false,
+            renames: true,
+            method: Method::Clone,
+            remote: false,
+            skip_failures: false,
+            stopping: false,
+            rules: Rules::default(),
+            merging: 0,
+            older: 0,
+            scanned: false,
+            progress: Progress::default(),
+            base: Weight::default(),
+            weight: Weight::default(),
+            sent: Instant::now(),
+            every: REPORT_EVERY,
+            links: HashMap::new(),
+            building: None,
+            outcome: Outcome::default(),
+        }
+    }
+
+    pub(crate) fn strict(kind: Transfer, control: &'a Control) -> Self {
+        let mut engine = Self::new(kind, control, &Quiet);
+        engine.strict = true;
+        engine
+    }
+
+    #[cfg(test)]
+    pub(crate) fn without_renames(mut self) -> Self {
+        self.renames = false;
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_method(mut self, method: Method) -> Self {
+        self.method = method;
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reporting_always(mut self) -> Self {
+        self.every = Duration::ZERO;
+        self
+    }
+
+    fn moving(&self) -> bool {
+        self.kind == Transfer::Move
+    }
+
+    fn send(&mut self, force: bool) {
+        if force || self.sent.elapsed() >= self.every {
+            self.observer.progress(&self.progress);
+            self.sent = Instant::now();
+        }
+    }
+
+    fn advance(&mut self, items: u64, bytes: u64) {
+        let limit = Weight {
+            items: self.base.items + self.weight.items,
+            bytes: self.base.bytes + self.weight.bytes,
+        };
+        self.progress.done_items = (self.progress.done_items + items).min(limit.items);
+        self.progress.done_bytes = (self.progress.done_bytes + bytes).min(limit.bytes);
+        self.send(false);
+    }
+
+    fn enlarge(&mut self, extra: Weight) {
+        self.weight.items += extra.items;
+        self.weight.bytes += extra.bytes;
+        self.progress.total_items += extra.items;
+        self.progress.total_bytes += extra.bytes;
+    }
+
+    fn show(&mut self, name: &OsStr) {
+        self.progress.current.clear();
+        self.progress.current.push_str(&name.to_string_lossy());
+    }
+
+    fn measure(&mut self, path: &Path) -> Result<Weight> {
+        let mut weight = Weight::default();
+        let mut waiting = vec![path.to_path_buf()];
+        while let Some(path) = waiting.pop() {
+            self.control.check()?;
+            weight.items += 1;
+            let Ok(metadata) = lstat(&path) else {
+                continue;
+            };
+            if metadata.is_file() {
+                weight.bytes += metadata.len();
+            } else if metadata.is_dir()
+                && let Ok(items) = fs::read_dir(&path)
+            {
+                waiting.extend(items.flatten().map(|item| item.path()));
+            }
+            self.send(false);
+        }
+        Ok(weight)
+    }
+
+    fn weigh_transfer(&mut self, source: &Path, folder: &Path) -> Result<Weight> {
+        let light = Weight { items: 1, bytes: 0 };
+        let rename = self.moving()
+            && self.renames
+            && match (source.parent().map(fs::metadata), fs::metadata(folder)) {
+                (Some(Ok(parent)), Ok(folder)) => parent.dev() == folder.dev(),
+                _ => true,
+            };
+        let refused = source.file_name().is_none()
+            || lstat(source).is_ok_and(|found| found.is_dir()) && files::is_inside(folder, source);
+        if rename || refused || self.kind == Transfer::Link {
+            return Ok(light);
+        }
+        self.measure(source)
+    }
+
+    pub(super) fn run(
+        &mut self,
+        paths: &[PathBuf],
+        weigh: impl Fn(&mut Self, &Path) -> Result<Weight>,
+        mut act: impl FnMut(&mut Self, &Path) -> Result<()>,
+    ) -> Result<()> {
+        let result = self.run_all(paths, weigh, &mut act);
+        self.send(true);
+        match result {
+            Err(Error::Cancelled) if !self.strict => {
+                self.outcome.cancelled = true;
+                Ok(())
+            }
+            result => result,
+        }
+    }
+
+    fn run_all(
+        &mut self,
+        paths: &[PathBuf],
+        weigh: impl Fn(&mut Self, &Path) -> Result<Weight>,
+        act: &mut impl FnMut(&mut Self, &Path) -> Result<()>,
+    ) -> Result<()> {
+        let mut weights = Vec::with_capacity(paths.len());
+        for path in paths {
+            let weight = weigh(self, path)?;
+            self.progress.total_items += weight.items;
+            self.progress.total_bytes += weight.bytes;
+            weights.push(weight);
+        }
+        self.send(true);
+        for (path, weight) in paths.iter().zip(weights) {
+            self.control.check()?;
+            self.weight = weight;
+            self.scanned = weight.items > 1 || weight.bytes > 0;
+            self.show(path.file_name().unwrap_or_default());
+            self.guard(path, |engine| act(engine, path))?;
+            self.base.items += self.weight.items;
+            self.base.bytes += self.weight.bytes;
+            self.progress.done_items = self.base.items;
+            self.progress.done_bytes = self.base.bytes;
+            self.send(false);
+        }
+        Ok(())
+    }
+
+    fn guard<T>(
+        &mut self,
+        path: &Path,
+        mut act: impl FnMut(&mut Self) -> Result<T>,
+    ) -> Result<Option<T>> {
+        let done = (self.progress.done_items, self.progress.done_bytes);
+        let marks = (self.outcome.failed.len(), self.outcome.skipped.len());
+        loop {
+            let error = match act(self) {
+                Ok(value) => return Ok(Some(value)),
+                Err(error) if self.strict || matches!(error, Error::Cancelled) => {
+                    return Err(error);
+                }
+                Err(error) => error,
+            };
+            let answer = if self.skip_failures {
+                OnFailure::Skip
+            } else {
+                self.observer.failure(path, &error)
+            };
+            (self.progress.done_items, self.progress.done_bytes) = done;
+            match answer {
+                OnFailure::Retry => {
+                    self.control.check()?;
+                    self.outcome.failed.truncate(marks.0);
+                    self.outcome.skipped.truncate(marks.1);
+                    continue;
+                }
+                OnFailure::SkipAll => self.skip_failures = true,
+                OnFailure::Skip => {}
+                OnFailure::Cancel => {
+                    self.outcome.failed.push((path.to_path_buf(), error));
+                    return Err(Error::Cancelled);
+                }
+            }
+            self.outcome.failed.push((path.to_path_buf(), error));
+            return Ok(None);
+        }
+    }
+
+    pub(super) fn transfer(&mut self, sources: &[PathBuf], folder: &Path) -> Result<()> {
+        self.remote = files::is_remote(folder, self.moving());
+        self.run(
+            sources,
+            |engine, source| engine.weigh_transfer(source, folder),
+            |engine, source| engine.place(source, folder, false, true).map(drop),
+        )
+    }
+
+    pub(super) fn duplicate(&mut self, sources: &[PathBuf]) -> Result<()> {
+        self.run(
+            sources,
+            |engine, source| engine.measure(source),
+            |engine, source| {
+                let folder = source.parent().unwrap_or(Path::new("/"));
+                engine.remote = files::is_remote(folder, false);
+                engine.place(source, folder, true, true).map(drop)
+            },
+        )
+    }
+
+    fn verb(&self) -> &'static str {
+        match self.kind {
+            Transfer::Copy => "copied",
+            Transfer::Move => "moved",
+            Transfer::Link => "linked",
+        }
+    }
+
+    fn place(
+        &mut self,
+        source: &Path,
+        folder: &Path,
+        mut automatic: bool,
+        top: bool,
+    ) -> Result<bool> {
+        self.control.check()?;
+        let metadata = lstat(source).at(source)?;
+        let name = name_of(source)?;
+        self.show(name);
+        if self.moving() {
+            let home = std::env::home_dir().filter(|_| top);
+            files::protect(source, home.as_deref(), "moved")?;
+        }
+        let is_folder = metadata.is_dir() && self.kind != Transfer::Link;
+        if is_folder && files::is_inside(folder, source) {
+            return Err(self.itself_error(source));
+        }
+        let mut wanted = name.to_owned();
+        loop {
+            if automatic {
+                wanted = names::free(folder, &wanted, metadata.is_dir());
+            }
+            let target = folder.join(&wanted);
+            let mut replace = false;
+            if let Some(existing) = found(&target)? {
+                if automatic {
+                    continue;
+                }
+                let parent = source.parent().unwrap_or(Path::new("/"));
+                if files::same_file(&metadata, &existing)
+                    && wanted == name
+                    && files::same_folder(parent, folder)
+                {
+                    if self.moving() {
+                        self.advance(1, 0);
+                        if top {
+                            self.outcome.targets.push(target);
+                        }
+                        return Ok(false);
+                    }
+                    automatic = true;
+                    continue;
+                }
+                match self.decide(source, &metadata, &target, &existing)? {
+                    Choice::Skip => {
+                        self.outcome.skipped.push(source.to_path_buf());
+                        return Ok(false);
+                    }
+                    Choice::Merge { older } => {
+                        self.older += usize::from(older);
+                        let result = self.merge(source, &metadata, &target, top);
+                        self.older -= usize::from(older);
+                        return result;
+                    }
+                    Choice::Automatic => {
+                        automatic = true;
+                        continue;
+                    }
+                    Choice::Named(name) => {
+                        wanted = name;
+                        continue;
+                    }
+                    Choice::Replace => {
+                        self.check_replace(source, &target, &existing)?;
+                        replace = true;
+                    }
+                }
+            }
+            let gone = match self.deliver(source, &metadata, &target, replace) {
+                Err(Error::Exists(_)) if automatic => continue,
+                result => result?,
+            };
+            if top {
+                self.outcome.targets.push(target);
+            }
+            if self.stopping {
+                return Err(Error::Cancelled);
+            }
+            return Ok(gone);
+        }
+    }
+
+    fn itself_error(&self, source: &Path) -> Error {
+        Error::Invalid(format!(
+            "The folder {} cannot be {} into itself",
+            label(source),
+            self.verb()
+        ))
+    }
+
+    fn check_replace(&self, source: &Path, target: &Path, existing: &Metadata) -> Result<()> {
+        if !existing.is_dir() {
+            return Ok(());
+        }
+        files::protect(target, std::env::home_dir().as_deref(), "replaced")?;
+        if source
+            .parent()
+            .is_some_and(|parent| files::is_inside(parent, target))
+        {
+            return Err(Error::Invalid(format!(
+                "The folder {} cannot be replaced because it contains the item to be {}",
+                target.display(),
+                self.verb()
+            )));
+        }
+        Ok(())
+    }
+
+    fn decide(
+        &mut self,
+        source: &Path,
+        metadata: &Metadata,
+        target: &Path,
+        existing: &Metadata,
+    ) -> Result<Choice> {
+        let leaf = !metadata.is_dir() || self.kind == Transfer::Link;
+        let target_is_folder = fs::metadata(target).is_ok_and(|target| target.is_dir());
+        let class = match (leaf, existing.is_dir(), target_is_folder) {
+            (false, _, true) => Class::Folders,
+            (true, false, _) => Class::Files,
+            _ => Class::Mixed,
+        };
+        let standing = match class {
+            Class::Folders if self.merging > 0 => Some(Resolution::Merge),
+            Class::Folders => self.rules.folders.clone(),
+            Class::Mixed => self.rules.mixed.clone(),
+            Class::Files if self.rules.files.is_none() && self.older > 0 => {
+                Some(Resolution::OverwriteOlder)
+            }
+            Class::Files => self.rules.files.clone(),
+        };
+        let resolution = match standing {
+            Some(resolution) => resolution,
+            None => self.ask(source, metadata, target, class)?,
+        };
+        Ok(match (resolution, class) {
+            (Resolution::Cancel, _) => return Err(Error::Cancelled),
+            (Resolution::Skip, _) => Choice::Skip,
+            (Resolution::Overwrite, _) => Choice::Replace,
+            (Resolution::OverwriteOlder, Class::Folders) => Choice::Merge { older: true },
+            (Resolution::OverwriteOlder, _) => {
+                let times = |of: &Metadata| (of.mtime(), of.mtime_nsec());
+                if times(metadata) > times(existing) {
+                    Choice::Replace
+                } else {
+                    Choice::Skip
+                }
+            }
+            (Resolution::Merge, Class::Folders) => Choice::Merge { older: false },
+            (Resolution::Merge, _) => Choice::Skip,
+            (Resolution::KeepBoth, _) => Choice::Automatic,
+            (Resolution::Rename(name), _) => {
+                names::check(&name)?;
+                Choice::Named(name.into())
+            }
+        })
+    }
+
+    fn ask(
+        &mut self,
+        source: &Path,
+        metadata: &Metadata,
+        target: &Path,
+        class: Class,
+    ) -> Result<Resolution> {
+        let folder = target.parent().unwrap_or(Path::new("/"));
+        let name = names::free(folder, name_of(target)?, metadata.is_dir());
+        let conflict = Conflict {
+            source: entry::read(source)?,
+            target: entry::read(target)?,
+            suggested_name: name.to_string_lossy().into_owned(),
+        };
+        let decision = self.observer.conflict(&conflict);
+        self.control.check()?;
+        let sticky = !matches!(
+            decision.resolution,
+            Resolution::Rename(_) | Resolution::Cancel
+        );
+        if decision.for_all && sticky {
+            let rule = match class {
+                Class::Folders => &mut self.rules.folders,
+                Class::Files => &mut self.rules.files,
+                Class::Mixed => &mut self.rules.mixed,
+            };
+            *rule = Some(decision.resolution.clone());
+        }
+        Ok(decision.resolution)
+    }
+
+    fn merge(
+        &mut self,
+        source: &Path,
+        metadata: &Metadata,
+        target: &Path,
+        top: bool,
+    ) -> Result<bool> {
+        if files::is_inside(target, source) {
+            return Err(self.itself_error(source));
+        }
+        let names = files::names_in(source).at(source)?;
+        if !self.scanned {
+            self.enlarge(Weight {
+                items: names.len() as u64,
+                bytes: 0,
+            });
+        }
+        if top {
+            self.outcome.targets.push(target.to_path_buf());
+        }
+        self.merging += 1;
+        let result = self.merge_children(source, target, &names);
+        self.merging -= 1;
+        let emptied = result?;
+        self.advance(1, 0);
+        if !self.moving() || !emptied {
+            return Ok(false);
+        }
+        let removed = self.guard(source, |_| fs::remove_dir(source).at(source))?;
+        if removed.is_some() {
+            self.outcome.changes.push(Change::Removed {
+                path: source.to_path_buf(),
+                mode: metadata.mode() & 0o7777,
+            });
+        }
+        Ok(removed.is_some())
+    }
+
+    fn merge_children(&mut self, source: &Path, target: &Path, names: &[OsString]) -> Result<bool> {
+        let mut emptied = true;
+        for name in names {
+            let child = source.join(name);
+            let gone = self.guard(&child, |engine| engine.place(&child, target, false, false))?;
+            emptied &= gone == Some(true);
+        }
+        Ok(emptied)
+    }
+
+    fn deliver(
+        &mut self,
+        source: &Path,
+        metadata: &Metadata,
+        target: &Path,
+        replace: bool,
+    ) -> Result<bool> {
+        match self.kind {
+            Transfer::Link => {
+                self.link(source, target, replace)?;
+                Ok(false)
+            }
+            Transfer::Copy => {
+                let (part, _) = self.build_part(source, target)?;
+                self.install(&part.path, target, replace)?;
+                part.keep();
+                self.outcome.changes.push(Change::Copied {
+                    from: source.to_path_buf(),
+                    to: target.to_path_buf(),
+                });
+                Ok(false)
+            }
+            Transfer::Move => {
+                if self.renames {
+                    match self.install(source, target, replace) {
+                        Ok(()) => {
+                            self.outcome.changes.push(Change::Moved {
+                                from: source.to_path_buf(),
+                                to: target.to_path_buf(),
+                            });
+                            self.advance(1, 0);
+                            return Ok(true);
+                        }
+                        Err(error) if files::is_crossing(&error) => {}
+                        Err(error) => return Err(error),
+                    }
+                }
+                self.carry(source, metadata, target, replace)
+            }
+        }
+    }
+
+    fn link(&mut self, source: &Path, target: &Path, replace: bool) -> Result<()> {
+        let folder = target.parent().unwrap_or(Path::new("/"));
+        let create = |path: &Path| {
+            symlink(source, path).map_err(|error| match error.kind() {
+                io::ErrorKind::AlreadyExists => Error::Exists(path.to_path_buf()),
+                _ => explain_new(folder, &label(target), error),
+            })
+        };
+        if replace {
+            let path = hidden(folder, name_of(target)?, PART);
+            create(&path)?;
+            let part = Part::own(path);
+            self.install(&part.path, target, true)?;
+            part.keep();
+        } else {
+            create(target)?;
+        }
+        self.outcome.changes.push(Change::Linked {
+            target: source.to_path_buf(),
+            link: target.to_path_buf(),
+        });
+        self.advance(1, 0);
+        Ok(())
+    }
+
+    fn carry(
+        &mut self,
+        source: &Path,
+        metadata: &Metadata,
+        target: &Path,
+        replace: bool,
+    ) -> Result<bool> {
+        if let Some(parent) = source.parent() {
+            rustix::fs::access(parent, Access::WRITE_OK | Access::EXEC_OK).at(parent)?;
+        }
+        if !self.scanned {
+            let weight = self.measure(source)?;
+            self.enlarge(Weight {
+                items: weight.items.saturating_sub(1),
+                bytes: weight.bytes,
+            });
+        }
+        let folder = target.parent().unwrap_or(Path::new("/"));
+        let disk = File::open(folder).ok();
+        let (part, node) = self.build_part(source, target)?;
+        let disk = disk.or_else(|| {
+            let openable = metadata.is_dir() || metadata.is_file();
+            openable.then(|| File::open(&part.path).ok()).flatten()
+        });
+        if let Some(disk) = disk {
+            rustix::fs::syncfs(&disk).map_err(|error| explain(source, error.into()))?;
+        }
+        self.control.check()?;
+        self.install(&part.path, target, replace)?;
+        part.keep();
+        match self.sweep(&node, source, target)? {
+            None => {
+                self.outcome.changes.push(Change::Moved {
+                    from: source.to_path_buf(),
+                    to: target.to_path_buf(),
+                });
+                Ok(true)
+            }
+            Some(changes) => {
+                self.outcome.changes.extend(changes);
+                Ok(false)
+            }
+        }
+    }
+
+    fn install(&mut self, fresh: &Path, target: &Path, replace: bool) -> Result<()> {
+        let old = if replace { found(target)? } else { None };
+        let Some(old) = old else {
+            return files::relocated(fresh, target);
+        };
+        let new = lstat(fresh).at(fresh)?;
+        if !new.is_dir() && !old.is_dir() {
+            let result = if files::same_file(&new, &old) {
+                fs::remove_file(fresh)
+            } else {
+                fs::rename(fresh, target)
+            };
+            return result.map_err(|error| explain(fresh, error));
+        }
+        let folder = target.parent().unwrap_or(Path::new("/"));
+        let aside = hidden(folder, name_of(target)?, OLD);
+        files::relocated(target, &aside)?;
+        if let Err(error) = files::relocated(fresh, target) {
+            if files::relocate(&aside, target).is_err() {
+                return Err(Error::Invalid(format!(
+                    "{error}. The old item was kept as {}",
+                    aside.display()
+                )));
+            }
+            return Err(error);
+        }
+        if let Err(error) = remove_tree(&aside, &Control::new()) {
+            self.outcome.failed.push((aside, error));
+        }
+        Ok(())
+    }
+
+    fn build_part(&mut self, source: &Path, target: &Path) -> Result<(Part, Node)> {
+        self.links.clear();
+        self.building = None;
+        let folder = target.parent().unwrap_or(Path::new("/"));
+        let name = name_of(target)?;
+        let mut attempts = 0;
+        loop {
+            let path = hidden(folder, name, PART);
+            match self.build(source, &path, folder) {
+                Err(Error::Exists(taken)) if taken == path && attempts < 20 => attempts += 1,
+                result => return result.map(|node| (Part::own(path), node)),
+            }
+        }
+    }
+
+    fn build(&mut self, source: &Path, target: &Path, folder: &Path) -> Result<Node> {
+        self.control.check()?;
+        let mut metadata = lstat(source).at(source)?;
+        let name = name_of(source)?;
+        self.show(name);
+        let kind = metadata.file_type();
+        let refuse = |what: &str| {
+            Err(Error::Invalid(format!(
+                "{} is a {what} and cannot be copied",
+                label(source)
+            )))
+        };
+        let creation = |error: io::Error| match error.kind() {
+            io::ErrorKind::AlreadyExists if target.parent() == Some(folder) => {
+                Error::Exists(target.to_path_buf())
+            }
+            io::ErrorKind::AlreadyExists => Error::Invalid(format!(
+                "{} has the same name as another item on the target file system",
+                label(source)
+            )),
+            _ => explain_new(folder, &label(source), error),
+        };
+        let mut children = None;
+        let mut whole = true;
+        if kind.is_dir() {
+            if self.building == Some((metadata.dev(), metadata.ino())) {
+                return Err(self.itself_error(source));
+            }
+            if self.moving() && files::is_mount_root(&files::status(CWD, source).at(source)?) {
+                return Err(Error::Invalid(format!(
+                    "{} is a mount point and cannot be moved",
+                    label(source)
+                )));
+            }
+            let names = files::names_in(source).at(source)?;
+            DirBuilder::new()
+                .mode(0o700)
+                .create(target)
+                .map_err(creation)?;
+            let part = Part::own(target.to_path_buf());
+            if self.building.is_none() {
+                let made = lstat(target).at(target)?;
+                self.building = Some((made.dev(), made.ino()));
+            }
+            let mut nodes = Vec::new();
+            for name in names {
+                let (child, copy) = (source.join(&name), target.join(&name));
+                match self.guard(&child, |engine| engine.build(&child, &copy, folder))? {
+                    Some(node) if self.moving() => nodes.push(node),
+                    Some(_) => {}
+                    None => whole = false,
+                }
+            }
+            part.keep();
+            children = Some(nodes);
+        } else if kind.is_symlink() {
+            let points_to = fs::read_link(source).at(source)?;
+            symlink(points_to, target).map_err(creation)?;
+        } else if kind.is_file() {
+            metadata = self.copy_file(source, target, &creation)?;
+        } else if kind.is_fifo() {
+            rustix::fs::mknodat(CWD, target, FileType::Fifo, Mode::from_raw_mode(0o600), 0)
+                .map_err(|error| creation(error.into()))?;
+        } else if kind.is_socket() {
+            return refuse("socket");
+        } else {
+            return refuse("device");
+        }
+        files::copy_attributes(source, &metadata, target, self.moving());
+        self.advance(1, 0);
+        Ok(Node {
+            name: name.to_owned(),
+            stamp: Stamp::of(&metadata),
+            children,
+            whole,
+        })
+    }
+
+    fn copy_file(
+        &mut self,
+        source: &Path,
+        target: &Path,
+        creation: &dyn Fn(io::Error) -> Error,
+    ) -> Result<Metadata> {
+        let (input, metadata) = files::open_source(source)?;
+        let key = (metadata.dev(), metadata.ino());
+        let linked = self.moving() && metadata.nlink() > 1;
+        if linked
+            && let Some(first) = self.links.get(&key)
+            && fs::hard_link(first, target).is_ok()
+        {
+            self.advance(0, metadata.len());
+            return Ok(metadata);
+        }
+        let output = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(target)
+            .map_err(creation)?;
+        let part = Part::own(target.to_path_buf());
+        files::copy_data(
+            &input,
+            &output,
+            source,
+            self.method,
+            self.control,
+            &mut |bytes| self.advance(0, bytes),
+        )?;
+        if self.remote {
+            output.sync_all().map_err(|error| explain(source, error))?;
+        }
+        part.keep();
+        if linked {
+            self.links.insert(key, target.to_path_buf());
+        }
+        Ok(metadata)
+    }
+
+    fn sweep(&mut self, node: &Node, source: &Path, target: &Path) -> Result<Option<Vec<Change>>> {
+        let copied = || {
+            Some(vec![Change::Copied {
+                from: source.to_path_buf(),
+                to: target.to_path_buf(),
+            }])
+        };
+        let Some(children) = &node.children else {
+            let gone = self.persist(source, |_| {
+                let now = lstat(source).at(source)?;
+                if Stamp::of(&now) != node.stamp {
+                    return Err(Error::Invalid(format!(
+                        "{} changed while it was being moved, so the original was kept",
+                        label(source)
+                    )));
+                }
+                fs::remove_file(source).at(source)
+            })?;
+            return Ok(if gone { None } else { copied() });
+        };
+        let mode = lstat(source).map_or(0o700, |now| now.mode() & 0o7777);
+        let locked = mode & 0o300 != 0o300;
+        if locked {
+            let _ = fs::set_permissions(source, Permissions::from_mode(mode | 0o300));
+        }
+        let mut gone = node.whole;
+        let mut changes = vec![Change::Created(target.to_path_buf())];
+        for child in children {
+            let from = source.join(&child.name);
+            let to = target.join(&child.name);
+            match self.sweep(child, &from, &to)? {
+                None => changes.push(Change::Moved { from, to }),
+                Some(rest) => {
+                    gone = false;
+                    changes.extend(rest);
+                }
+            }
+        }
+        if gone {
+            gone = self.persist(source, |_| fs::remove_dir(source).at(source))?;
+        }
+        if gone {
+            return Ok(None);
+        }
+        if locked {
+            let _ = fs::set_permissions(source, Permissions::from_mode(mode));
+        }
+        Ok(Some(changes))
+    }
+
+    fn persist(&mut self, path: &Path, act: impl FnMut(&mut Self) -> Result<()>) -> Result<bool> {
+        if self.stopping {
+            return Ok(false);
+        }
+        match self.guard(path, act) {
+            Err(Error::Cancelled) => {
+                self.stopping = true;
+                Ok(false)
+            }
+            result => Ok(result?.is_some()),
+        }
+    }
+
+    pub(super) fn delete(&mut self, paths: &[PathBuf], home: Option<&Path>) -> Result<()> {
+        self.run(
+            paths,
+            |engine, path| {
+                let mut weight = Weight { items: 1, bytes: 0 };
+                if files::protect(path, home, "deleted").is_ok() {
+                    weight.items = engine.measure(path)?.items;
+                }
+                Ok(weight)
+            },
+            |engine, path| {
+                files::protect(path, home, "deleted")?;
+                engine.remove(path).map(drop)
+            },
+        )
+    }
+
+    pub(super) fn each(
+        &mut self,
+        paths: &[PathBuf],
+        mut act: impl FnMut(&Path) -> Result<(Change, Option<PathBuf>)>,
+    ) -> Result<()> {
+        self.run(
+            paths,
+            |_, _| Ok(Weight { items: 1, bytes: 0 }),
+            |engine, path| {
+                let (change, target) = act(path)?;
+                engine.outcome.changes.push(change);
+                engine.outcome.targets.extend(target);
+                Ok(())
+            },
+        )
+    }
+
+    pub(super) fn remove(&mut self, path: &Path) -> Result<bool> {
+        let parent = path.parent().unwrap_or(Path::new("/"));
+        let folder = rustix::fs::open(
+            parent,
+            OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .at(parent)?;
+        self.remove_in(folder.as_fd(), name_of(path)?, path)
+    }
+
+    fn remove_in(&mut self, parent: BorrowedFd<'_>, name: &OsStr, path: &Path) -> Result<bool> {
+        self.control.check()?;
+        let status = files::status(parent, name).at(path)?;
+        if files::is_mount_root(&status) {
+            return Err(Error::Invalid(format!(
+                "{} is a mount point and cannot be deleted",
+                label(path)
+            )));
+        }
+        self.show(name);
+        if FileType::from_raw_mode(u32::from(status.stx_mode)) != FileType::Directory {
+            rustix::fs::unlinkat(parent, name, AtFlags::empty())
+                .map_err(|error| explain(path, error.into()))?;
+            self.advance(1, 0);
+            return Ok(true);
+        }
+        let mode = u32::from(status.stx_mode) & 0o7777;
+        let locked = mode & 0o700 != 0o700 && files::owned(status.stx_uid);
+        let open = || {
+            rustix::fs::openat(
+                parent,
+                name,
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+        };
+        let unlocked = Mode::from_raw_mode(mode | 0o700);
+        let folder = match open() {
+            Err(Errno::ACCESS) if locked => {
+                rustix::fs::chmodat(parent, name, unlocked, AtFlags::empty()).at(path)?;
+                open()
+            }
+            result => result,
+        }
+        .at(path)?;
+        if locked {
+            let _ = rustix::fs::fchmod(&folder, unlocked);
+        }
+        let mut emptied = true;
+        for child in listing(&folder).at(path)? {
+            let child_path = path.join(&child);
+            let gone = self.guard(&child_path, |engine| {
+                match engine.remove_in(folder.as_fd(), &child, &child_path) {
+                    Err(Error::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
+                        Ok(true)
+                    }
+                    result => result,
+                }
+            });
+            match gone {
+                Ok(gone) => emptied &= gone == Some(true),
+                Err(error) => {
+                    if locked {
+                        let _ = rustix::fs::fchmod(&folder, Mode::from_raw_mode(mode));
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        if emptied {
+            rustix::fs::unlinkat(parent, name, AtFlags::REMOVEDIR)
+                .map_err(|error| explain(path, error.into()))?;
+            self.advance(1, 0);
+        } else if locked {
+            let _ = rustix::fs::fchmod(&folder, Mode::from_raw_mode(mode));
+        }
+        Ok(emptied)
+    }
+}
+
+fn listing(folder: impl AsFd) -> rustix::io::Result<Vec<OsString>> {
+    let mut names = Vec::new();
+    for item in rustix::fs::Dir::read_from(folder)? {
+        let item = item?;
+        let name = item.file_name().to_bytes();
+        if name != b"." && name != b".." {
+            names.push(OsStr::from_bytes(name).to_owned());
+        }
+    }
+    names.sort_unstable();
+    Ok(names)
+}
+
+pub(crate) fn discard(path: &Path) {
+    let _ = remove_tree(path, &Control::new());
+}
+
+pub(crate) fn remove_tree(path: &Path, control: &Control) -> Result<()> {
+    Engine::strict(Transfer::Copy, control)
+        .remove(path)
+        .map(drop)
+}
+
+pub(crate) fn transfer_exact(engine: &mut Engine<'_>, source: &Path, target: &Path) -> Result<()> {
+    let metadata = lstat(source).at(source)?;
+    let folder = target.parent().unwrap_or(Path::new("/"));
+    if exists(target) {
+        return Err(Error::Exists(target.to_path_buf()));
+    }
+    if metadata.is_dir() && files::is_inside(folder, source) {
+        return Err(engine.itself_error(source));
+    }
+    if engine.moving() {
+        files::protect(source, None, "moved")?;
+    }
+    engine.remote = files::is_remote(folder, engine.moving());
+    engine.deliver(source, &metadata, target, false).map(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn a_copy_never_descends_into_its_own_output() {
+        let root = tempdir().unwrap();
+        let source = root.path().join("source");
+        fs::create_dir_all(source.join("sub")).unwrap();
+        fs::write(source.join("a"), "a").unwrap();
+        let control = Control::new();
+        let mut engine = Engine::strict(Transfer::Copy, &control);
+        let target = source.join("sub/copy");
+        let error = engine.build_part(&source, &target).err().unwrap();
+        assert!(error.to_string().ends_with("into itself"), "{error}");
+        assert_eq!(files::names_in(&source.join("sub")).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn names_that_collide_on_the_target_are_reported() {
+        let root = tempdir().unwrap();
+        let source = root.path().join("a");
+        fs::write(&source, "a").unwrap();
+        let part = root.path().join("part");
+        fs::create_dir(&part).unwrap();
+        fs::write(part.join("a"), "first").unwrap();
+        let control = Control::new();
+        let mut engine = Engine::strict(Transfer::Copy, &control);
+        let error = engine
+            .build(&source, &part.join("a"), root.path())
+            .err()
+            .unwrap();
+        assert_eq!(
+            error.to_string(),
+            "a has the same name as another item on the target file system"
+        );
+        assert_eq!(fs::read(part.join("a")).unwrap(), b"first");
+    }
+
+    #[test]
+    fn a_taken_part_name_is_replaced_by_another() {
+        let root = tempdir().unwrap();
+        let source = root.path().join("a");
+        fs::write(&source, "a").unwrap();
+        fs::write(root.path().join(".b.zestfiles-part"), "other").unwrap();
+        let control = Control::new();
+        let mut engine = Engine::strict(Transfer::Copy, &control);
+        let (part, _) = engine
+            .build_part(&source, &root.path().join("b"))
+            .ok()
+            .unwrap();
+        let path = part.path.clone();
+        assert_eq!(fs::read(&path).unwrap(), b"a");
+        drop(part);
+        assert!(!exists(&path));
+        assert_eq!(
+            fs::read(root.path().join(".b.zestfiles-part")).unwrap(),
+            b"other"
+        );
+    }
+
+    #[test]
+    fn refused_items_are_not_scanned() {
+        let control = Control::new();
+        let mut engine = Engine::new(Transfer::Copy, &control, &Quiet);
+        let root = Path::new("/");
+        assert_eq!(engine.weigh_transfer(root, root).unwrap().items, 1);
+        let home = tempdir().unwrap();
+        for name in ["a", "b", "c"] {
+            fs::write(home.path().join(name), "").unwrap();
+        }
+        let paths = [home.path().to_path_buf()];
+        engine.delete(&paths, Some(home.path())).unwrap();
+        assert_eq!(engine.progress.total_items, 1);
+        assert_eq!(engine.outcome.failed.len(), 1);
+        assert_eq!(files::names_in(home.path()).unwrap().len(), 3);
+    }
+}
