@@ -8,7 +8,10 @@ description = "File browser for Wayland desktops"
 repository = "https://github.com/lemonxah/zestfiles"
 
 [workspace]
-members = [".", "crates/zestfiles-core", "crates/zestfiles-dnd"]
+members = [".", "crates/smithay-clipboard", "crates/zestfiles-core", "crates/zestfiles-dnd"]
+
+[patch.crates-io]
+smithay-clipboard = { path = "crates/smithay-clipboard" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
