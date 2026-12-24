@@ -3,7 +3,7 @@ use super::menu::Menu;
 use super::message::{
     DragMessage, DropAction, DropZone, Dropped, Message, OpenIn, PaneId, SidebarMessage,
 };
-use super::pane::{Band, Pane, Press};
+use super::pane::{Band, Press};
 use super::{App, Drag, DropTarget, ids};
 use crate::ui::pointer::{Kind, Pointer};
 use iced::keyboard::Modifiers;
@@ -12,7 +12,7 @@ use iced::{Point, Rectangle};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use zestfiles_core::config::{Config, ViewMode};
+use zestfiles_core::config::Config;
 use zestfiles_core::nav::Location;
 
 const DRAG_DISTANCE: f32 = 6.0;
@@ -31,6 +31,7 @@ impl App {
         if pane.viewport.width != pointer.bounds.width {
             pane.viewport = pointer.bounds;
         }
+        pane.pointer = (pointer.kind != Kind::Leave).then_some(pointer.window);
         let geometry = pane.geometry(&config);
         let content = Point::new(pointer.point.x, pointer.point.y + pane.offset);
         let index = geometry.item(content);
@@ -124,23 +125,13 @@ impl App {
             Kind::Press(Button::Back) => self.step_history(id, false),
             Kind::Press(Button::Forward) => self.step_history(id, true),
             Kind::Press(Button::Other(_)) | Kind::Release(_) if !left_release(pointer.kind) => {}
-            Kind::Move => self.pointer_moved(id, pointer, content, index),
-            Kind::Leave => {
-                if let Some(pane) = self.find_pane_mut(id) {
-                    pane.hovered = None;
-                }
-            }
+            Kind::Move => self.pointer_moved(id, pointer, content),
+            Kind::Leave => {}
             _ => self.pointer_released(id, pointer),
         }
     }
 
-    fn pointer_moved(
-        &mut self,
-        id: PaneId,
-        pointer: Pointer,
-        content: Point,
-        index: Option<usize>,
-    ) {
+    fn pointer_moved(&mut self, id: PaneId, pointer: Pointer, content: Point) {
         let config = self.config.clone();
         if self.drag.as_ref().is_some_and(|drag| !drag.native) {
             self.drag_message(DragMessage::Motion(pointer.window));
@@ -160,7 +151,6 @@ impl App {
             return;
         }
         let Some(mut band) = pane.band.take() else {
-            pane.hovered = index;
             return;
         };
         let below = pointer.point.y - pane.viewport.height;
@@ -451,7 +441,7 @@ impl App {
                 let target = self.target(point, &zones);
                 match dropped {
                     None => {
-                        let edge = self.edge(point, &zones);
+                        let edge = self.edge(point);
                         if let Some(drag) = &mut self.drag {
                             drag.edge = edge;
                         }
@@ -492,26 +482,27 @@ impl App {
         }
     }
 
-    fn edge(&self, point: Point, zones: &[(DropZone, Rectangle)]) -> Option<(PaneId, f32)> {
-        let (id, bounds) = zones.iter().find_map(|(zone, bounds)| match zone {
-            DropZone::Pane(id) if bounds.contains(point) => Some((*id, *bounds)),
-            _ => None,
-        })?;
-        let pane = self.find_pane(id)?;
-        let above = point.y - bounds.y - header(pane);
-        let below = bounds.y + bounds.height - point.y;
+    fn edge(&self, point: Point) -> Option<(PaneId, f32)> {
+        let pane = self
+            .tab()
+            .panes
+            .iter()
+            .find(|pane| pane.area().contains(point))?;
+        let area = pane.area();
+        let above = point.y - area.y;
+        let below = area.y + area.height - point.y;
         let limit = pane.geometry(&self.config).height - pane.viewport.height;
         if above < EDGE && pane.offset > 0.0 {
-            Some((id, (above.max(0.0) - EDGE) / 3.0))
+            Some((pane.id, (above - EDGE) / 3.0))
         } else if below < EDGE && pane.offset < limit {
-            Some((id, (EDGE - below.max(0.0)) / 3.0))
+            Some((pane.id, (EDGE - below) / 3.0))
         } else {
             None
         }
     }
 
     pub fn target(&self, point: Point, zones: &[(DropZone, Rectangle)]) -> Option<DropTarget> {
-        let (zone, bounds) = zones
+        let (zone, _) = zones
             .iter()
             .filter(|(_, bounds)| bounds.contains(point))
             .min_by(|(_, a), (_, b)| a.area().total_cmp(&b.area()))?;
@@ -529,11 +520,7 @@ impl App {
             }
             DropZone::Pane(id) => {
                 let pane = self.find_pane(*id)?;
-                let content = Point::new(
-                    point.x - bounds.x,
-                    point.y - bounds.y - header(pane) + pane.offset,
-                );
-                let index = pane.geometry(&self.config).item(content);
+                let index = pane.item_at(&pane.geometry(&self.config), point);
                 let over = index.and_then(|index| pane.entry(index)).filter(|entry| {
                     entry.is_dir()
                         && !self
@@ -645,14 +632,6 @@ impl App {
                 });
             }
         }
-    }
-}
-
-fn header(pane: &Pane) -> f32 {
-    if pane.mode == ViewMode::Details {
-        super::DETAILS_HEADER
-    } else {
-        0.0
     }
 }
 

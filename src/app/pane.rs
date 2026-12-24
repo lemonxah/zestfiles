@@ -1,4 +1,4 @@
-use crate::app::layout::{Geometry, cell_size};
+use crate::app::layout::{Geometry, cell_size, with_details};
 use crate::app::message::{Generation, PaneId};
 use iced::{Point, Rectangle, Size};
 use std::collections::HashMap;
@@ -28,6 +28,12 @@ pub struct SearchState {
     pub running: bool,
     pub found: usize,
     pub problem: Option<String>,
+}
+
+impl SearchState {
+    pub fn is_asking(&self) -> bool {
+        !self.query.text.is_empty() || super::panes::filters(&self.query)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -95,7 +101,10 @@ pub struct Pane {
     pub tags: HashMap<PathBuf, Vec<String>>,
     pub lines: HashMap<PathBuf, (usize, String)>,
     pub offset: f32,
+    pub origin: Point,
     pub viewport: Size,
+    pub slow: bool,
+    pub pointer: Option<Point>,
     pub hovered: Option<usize>,
     pub press: Option<Press>,
     pub band: Option<Band>,
@@ -131,7 +140,10 @@ impl Pane {
             tags: HashMap::new(),
             lines: HashMap::new(),
             offset: 0.0,
+            origin: Point::ORIGIN,
             viewport,
+            slow: false,
+            pointer: None,
             hovered: None,
             press: None,
             band: None,
@@ -153,6 +165,25 @@ impl Pane {
 
     pub fn accepts_files(&self) -> bool {
         self.folder().is_some() && self.writable && self.search.is_none()
+    }
+
+    pub fn has_results(&self) -> bool {
+        self.search.as_ref().is_some_and(|search| search.found > 0)
+    }
+
+    pub fn shows_folders(&self) -> bool {
+        self.has_results()
+            || matches!(
+                self.location(),
+                Location::Recent | Location::Tag(_) | Location::Search { .. }
+            )
+    }
+
+    pub fn is_waiting(&self) -> bool {
+        match &self.search {
+            Some(search) if search.running => search.found == 0,
+            _ => self.status == Status::Loading,
+        }
     }
 
     pub fn apply_view(&mut self, session: &Session, config: &Config) {
@@ -205,6 +236,11 @@ impl Pane {
             .map(|index| self.entries[*index].path.as_path())
             .collect();
         self.selection.retain_existing(&order);
+        if let Some(rename) = &self.rename
+            && self.index_of(&rename.path).is_none()
+        {
+            self.rename = None;
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -268,12 +304,15 @@ impl Pane {
     }
 
     pub fn geometry(&self, config: &Config) -> Geometry {
-        let cell = cell_size(
-            self.mode,
-            self.zoom as f32,
-            config.appearance.font_size,
-            config.appearance.compact_rows,
-        );
+        let icon = self.zoom as f32;
+        let font = config.appearance.font_size;
+        let lines = match (self.shows_folders(), self.mode) {
+            (false, _) => 0,
+            (true, ViewMode::Icons) if !self.lines.is_empty() => 2,
+            _ => 1,
+        };
+        let cell = cell_size(self.mode, icon, font, config.appearance.compact_rows);
+        let cell = with_details(self.mode, cell, icon, font, lines);
         Geometry::new(
             self.mode,
             cell,
@@ -281,6 +320,32 @@ impl Pane {
             self.len(),
             &self.arrangement.groups,
         )
+    }
+
+    pub fn area(&self) -> Rectangle {
+        Rectangle::new(self.origin, self.viewport)
+    }
+
+    pub fn item_at(&self, geometry: &Geometry, window: Point) -> Option<usize> {
+        if !self.area().contains(window) {
+            return None;
+        }
+        geometry.item(Point::new(
+            window.x - self.origin.x,
+            window.y - self.origin.y + self.offset,
+        ))
+    }
+
+    pub fn settle(&mut self, config: &Config) -> bool {
+        let geometry = self.geometry(config);
+        let limit = (geometry.height - self.viewport.height).max(0.0);
+        let beyond = self.offset > limit;
+        self.offset = self.offset.min(limit);
+        self.hovered = self
+            .pointer
+            .filter(|_| self.band.is_none())
+            .and_then(|pointer| self.item_at(&geometry, pointer));
+        beyond
     }
 
     pub fn layout(&self, config: &Config) -> Layout {

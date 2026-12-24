@@ -275,13 +275,8 @@ impl App {
     }
 
     fn menu_point(&self) -> Point {
-        let sidebar = if self.config.interface.sidebar {
-            self.config.interface.sidebar_width
-        } else {
-            0.0
-        };
-        let origin = Point::new(sidebar, super::TOOLBAR_HEIGHT);
         let pane = self.pane();
+        let origin = pane.origin;
         pane.selection
             .cursor()
             .filter(|path| pane.selection.contains(path))
@@ -290,7 +285,7 @@ impl App {
             .map_or(origin, |rect: Rectangle| {
                 Point::new(
                     origin.x + rect.center_x(),
-                    origin.y + (rect.center_y() - pane.offset).max(0.0),
+                    origin.y + (rect.center_y() - pane.offset).clamp(0.0, pane.viewport.height),
                 )
             })
     }

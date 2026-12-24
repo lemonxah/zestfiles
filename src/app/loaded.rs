@@ -402,8 +402,20 @@ impl App {
             },
             Loaded::Renamed(pane, result) => match result {
                 Ok((path, change)) => {
+                    let moved_on = self.find_pane(pane).is_some_and(|pane| {
+                        let old = match &change {
+                            Change::Moved { from, .. } => pane.selection.contains(from),
+                            _ => true,
+                        };
+                        !pane.selection.is_empty() && !old
+                    });
                     self.record(format!("rename to “{}”", display_name(&path)), vec![change]);
-                    self.show_new(pane, &path);
+                    match path.parent() {
+                        Some(parent) if moved_on => {
+                            self.reload_showing(&[parent.to_path_buf()], &[]);
+                        }
+                        _ => self.show_new(pane, &path),
+                    }
                 }
                 Err(failure) => self.toast(ToastKind::Error, failure.text),
             },

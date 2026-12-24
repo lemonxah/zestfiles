@@ -560,6 +560,13 @@ impl App {
             return;
         }
         self.refresh_preview();
+        let index = self.active.min(self.tabs.len() - 1);
+        for pane in &mut self.tabs[index].panes {
+            if pane.settle(&self.config) {
+                self.effects.push(Effect::Scroll(pane.id, pane.offset));
+                self.thumbs_stale = true;
+            }
+        }
         if std::mem::take(&mut self.thumbs_stale) {
             self.request_thumbnails();
         }
