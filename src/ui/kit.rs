@@ -39,6 +39,32 @@ pub fn mix(first: Color, second: Color, amount: f32) -> Color {
     }
 }
 
+pub fn tag_colour(style: Style, tag: &str) -> Color {
+    let hue = match tag.to_lowercase().as_str() {
+        "red" => 0.0,
+        "orange" => 28.0,
+        "yellow" => 50.0,
+        "green" => 125.0,
+        "blue" => 215.0,
+        "purple" => 280.0,
+        "grey" | "gray" => return style.muted,
+        _ => return style.accent,
+    };
+    let Color { r, g, b, a } = style.danger;
+    let (most, least) = (r.max(g).max(b), r.min(g).min(b));
+    let part = |offset: f32| {
+        let turn = (hue / 60.0_f32 + offset).rem_euclid(6.0);
+        let share = (2.0 - (turn - 3.0).abs()).clamp(0.0, 1.0);
+        least + (most - least) * share
+    };
+    Color {
+        r: part(3.0),
+        g: part(1.0),
+        b: part(5.0),
+        a,
+    }
+}
+
 pub fn label<'a>(style: Style, content: impl text::IntoFragment<'a>) -> Text<'a> {
     text(content)
         .size(style.size)
@@ -77,6 +103,7 @@ pub fn symbol<'a>(name: &str, size: f32, colour: Color) -> Element<'a> {
         Some(handle) => svg(handle)
             .width(size)
             .height(size)
+            .opacity(colour.a)
             .style(move |_, _| svg::Style {
                 color: Some(colour),
             })

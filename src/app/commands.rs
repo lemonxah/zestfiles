@@ -16,7 +16,7 @@ use zestfiles_core::config::{Section, ViewMode};
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
 use zestfiles_core::properties::Totals;
-use zestfiles_core::{Control, Entry};
+use zestfiles_core::{Control, Entry, thumbs};
 
 impl App {
     pub fn command(&mut self, command: Command) {
@@ -154,6 +154,7 @@ impl App {
             Command::EmptyTrash => self.dialogs.push(Dialog::Confirm(Confirm::EmptyTrash)),
             Command::Undo => match self.journal.take_undo() {
                 Some(record) => {
+                    self.withdraw_undo();
                     self.start_job(JobSpec::Undo(Box::new(record)));
                 }
                 None => self.toast(ToastKind::Info, "Nothing to undo"),
@@ -509,35 +510,55 @@ impl App {
     }
 
     pub(super) fn refresh_preview(&mut self) {
-        if !self.config.interface.preview {
-            self.preview_path = None;
-            return;
-        }
-        let selected = self.pane().selected();
-        let entry = match selected.as_slice() {
-            [entry] => Some((*entry).clone()),
+        let entry = match self.pane().selected().as_slice() {
+            [entry] if self.config.interface.preview => Some((*entry).clone()),
             _ => None,
         };
-        let path = entry.as_ref().map(|entry| entry.path.clone());
-        if path == self.preview_path {
+        let wanted = entry
+            .as_ref()
+            .map(|entry| (entry.path.clone(), entry.modified, entry.size));
+        if wanted == self.preview_of {
             return;
         }
         self.preview_control.cancel();
         self.preview_control = Control::default();
-        self.preview_path = path;
-        self.preview = None;
+        self.preview_picture = None;
+        if !entry
+            .as_ref()
+            .is_some_and(|entry| self.previews(&entry.path))
+        {
+            self.preview = None;
+            self.preview_since = self.now;
+        }
+        self.preview_of = wanted;
         if let Some(entry) = entry {
-            let wanted = self.config.view.thumbnails
-                && !self.thumbs.contains_key(&entry.path)
-                && self.env.thumbnailer.supports(&entry.mime);
-            if wanted {
-                self.thumbs_stale = true;
-            }
+            let picture = self.preview_size(&entry);
             self.effects.push(Effect::Preview(
                 Box::new(entry),
+                picture,
                 self.preview_control.clone(),
             ));
         }
+    }
+
+    pub(super) fn previews(&self, path: &Path) -> bool {
+        self.preview_of
+            .as_ref()
+            .is_some_and(|(wanted, _, _)| wanted == path)
+    }
+
+    pub fn awaits_preview(&self) -> bool {
+        self.preview_of.is_some() && self.preview.is_none()
+    }
+
+    fn preview_size(&self, entry: &Entry) -> Option<thumbs::Size> {
+        let view = &self.config.view;
+        let fits = entry.size > 0 && entry.size <= view.thumbnail_limit_mb.saturating_mul(1 << 20);
+        let near = view.remote_thumbnails || !zestfiles_core::network::is_remote(&entry.path);
+        (fits && near && !entry.is_dir() && self.env.thumbnailer.supports(&entry.mime)).then(|| {
+            let width = self.config.interface.preview_width * self.config.appearance.scale;
+            thumbs::Size::for_pixels(width.ceil() as u32)
+        })
     }
 
     pub fn toggle_section(&mut self, section: Section) {

@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+mod bottom;
 mod menus;
 mod navigation;
 mod operations;

@@ -573,7 +573,9 @@ impl App {
         }
         let action = target.as_ref().and_then(|target| match &target.zone {
             DropZone::Trash => Some(DropAction::Move),
-            DropZone::Bookmarks => Some(DropAction::Link),
+            DropZone::Bookmarks => (drag.paths.is_empty()
+                || drag.paths.iter().any(|path| path.is_dir()))
+            .then_some(DropAction::Link),
             _ => {
                 let folder = target.folder.as_deref()?;
                 if drag.paths.iter().any(|path| folder.starts_with(path)) {

@@ -1,6 +1,7 @@
 pub mod dialogs;
 pub mod drag;
 pub mod files;
+pub mod fresh;
 pub mod icons;
 pub mod jobs;
 pub mod kit;
@@ -9,6 +10,7 @@ pub mod menu;
 pub mod pointer;
 pub mod preview;
 pub mod searchbar;
+pub mod shorten;
 pub mod sidebar;
 pub mod splitter;
 pub mod statusbar;
