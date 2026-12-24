@@ -335,7 +335,7 @@ impl Screen {
                 .1
         });
         let status = statuses.first().copied().unwrap_or(event::Status::Ignored);
-        messages.extend(shell::translate(&event, status));
+        messages.extend(shell::translate(&event, status, window::Id::unique()));
         for message in messages {
             self.send(message);
         }

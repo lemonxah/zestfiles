@@ -446,6 +446,7 @@ impl App {
                     self.modifiers = Modifiers::empty();
                 }
             }
+            Message::Opened(_) => {}
             Message::CloseRequested => {
                 if self.jobs.is_empty() {
                     self.close();

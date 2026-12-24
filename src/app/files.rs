@@ -341,7 +341,15 @@ impl App {
     }
 
     pub fn extract(&mut self, archives: Vec<PathBuf>, destination: &Destination) {
+        let mut first: Vec<PathBuf> = Vec::new();
         for archive in archives {
+            let volume = archive::first_volume(&archive);
+            let archive = if volume.is_file() { volume } else { archive };
+            if !first.contains(&archive) {
+                first.push(archive);
+            }
+        }
+        for archive in first {
             self.start_job(JobSpec::Extract {
                 archive,
                 destination: destination.clone(),

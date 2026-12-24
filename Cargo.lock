@@ -4973,6 +4973,7 @@ dependencies = [
  "iced",
  "iced_test",
  "image",
+ "resvg",
  "tempfile",
  "zestfiles-core",
  "zestfiles-dnd",

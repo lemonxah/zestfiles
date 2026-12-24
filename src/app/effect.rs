@@ -611,21 +611,7 @@ fn job(id: JobId, spec: JobSpec, control: &Control, answers: &Answers, env: &Env
             Err(error) => failed(error),
         },
         JobSpec::Restore(items) => {
-            let mut done = empty_done();
-            for item in items {
-                if control.check().is_err() {
-                    done.cancelled = true;
-                    break;
-                }
-                match env.trash.restore(&item) {
-                    Ok(path) => {
-                        done.targets.push(path);
-                        done.changes.push(undo::Change::Restored(item));
-                    }
-                    Err(error) => done.failed.push((item.original, error.to_string())),
-                }
-            }
-            done
+            finish(ops::restore_with(&env.trash, &items, control, &observer))
         }
         JobSpec::Erase(items) => {
             let mut done = empty_done();
@@ -645,7 +631,7 @@ fn job(id: JobId, spec: JobSpec, control: &Control, answers: &Answers, env: &Env
             archive,
             destination,
             password,
-        } => match archive::extract(
+        } => match archive::extract_with_report(
             &archive,
             &destination,
             password.as_deref(),
@@ -660,6 +646,11 @@ fn job(id: JobId, spec: JobSpec, control: &Control, answers: &Answers, env: &Env
                     .map(undo::Change::Created)
                     .collect(),
                 targets: extracted.created,
+                failed: extracted
+                    .skipped
+                    .into_iter()
+                    .map(|skipped| (skipped.path.into(), skipped.reason))
+                    .collect(),
                 ..empty_done()
             },
             Err(error) => failed(error),
