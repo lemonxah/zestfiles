@@ -1,6 +1,20 @@
-use crate::{Control, Progress, Result};
+mod create;
+mod extract;
+mod listing;
+mod names;
+mod stage;
+#[cfg(test)]
+mod tests;
+mod tool;
+mod zip;
+
+use crate::entry::display_name;
+use crate::{Control, Error, Progress, Result};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
+use tool::Tools;
+
+pub const STAGING_PREFIX: &str = ".zestfiles-";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Format {
@@ -40,22 +54,110 @@ impl Format {
     }
 
     pub fn extension(self) -> &'static str {
-        todo!()
+        match self {
+            Self::Zip => "zip",
+            Self::SevenZip => "7z",
+            Self::Tar => "tar",
+            Self::TarGz => "tar.gz",
+            Self::TarBz2 => "tar.bz2",
+            Self::TarXz => "tar.xz",
+            Self::TarZst => "tar.zst",
+            Self::TarLz4 => "tar.lz4",
+            Self::Rar => "rar",
+            Self::Gz => "gz",
+            Self::Bz2 => "bz2",
+            Self::Xz => "xz",
+            Self::Zst => "zst",
+            Self::Lz4 => "lz4",
+            Self::Iso => "iso",
+            Self::Deb => "deb",
+            Self::Rpm => "rpm",
+            Self::Cab => "cab",
+            Self::Cpio => "cpio",
+            Self::Jar => "jar",
+        }
     }
 
     pub fn supports_password(self) -> bool {
         matches!(self, Self::Zip | Self::SevenZip)
     }
+
+    fn is_tar(self) -> bool {
+        matches!(
+            self,
+            Self::Tar | Self::TarGz | Self::TarBz2 | Self::TarXz | Self::TarZst | Self::TarLz4
+        )
+    }
+
+    fn is_stream(self) -> bool {
+        tool::stream_program(self).is_some()
+    }
+
+    fn with_tar(self) -> Self {
+        match self {
+            Self::Gz => Self::TarGz,
+            Self::Bz2 => Self::TarBz2,
+            Self::Xz => Self::TarXz,
+            Self::Zst => Self::TarZst,
+            Self::Lz4 => Self::TarLz4,
+            other => other,
+        }
+    }
 }
 
 pub fn detect(path: &Path) -> Option<Format> {
-    let _ = path;
-    todo!()
+    names::detect(path)
 }
 
 pub fn stem(path: &Path) -> String {
-    let _ = path;
-    todo!()
+    names::stem(path).to_string_lossy().into_owned()
+}
+
+pub fn first_volume(path: &Path) -> PathBuf {
+    names::first_volume(path)
+}
+
+fn open(path: &Path, control: &Control) -> Result<(PathBuf, Format)> {
+    let path = std::path::absolute(path).map_err(|source| Error::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let first = names::first_volume(&path);
+    if first != path && !first.is_file() {
+        return Err(Error::Invalid(format!(
+            "The first part, {}, is missing",
+            display_name(&first)
+        )));
+    }
+    listing::readable(&first)?;
+    let format = identify(&first, control)?;
+    Ok((first, format))
+}
+
+fn identify(path: &Path, control: &Control) -> Result<Format> {
+    let named = names::by_name(path).map(|named| named.format);
+    let content = names::by_content(path);
+    let format = match (named, content) {
+        (Some(named), None) => named,
+        (Some(Format::Cpio), Some(content)) if content.is_stream() => Format::Cpio,
+        (Some(named), Some(content)) if named.is_tar() && content.is_stream() => named,
+        (Some(named), Some(content)) if named.is_stream() && content.is_stream() => content,
+        (_, Some(content)) if content.is_stream() => {
+            if tool::holds_tar(content, path, control)? {
+                content.with_tar()
+            } else {
+                content
+            }
+        }
+        (_, Some(content)) => content,
+        (None, None) => {
+            return Err(Error::Invalid(format!(
+                "{} is not an archive that can be opened",
+                display_name(path)
+            )));
+        }
+    };
+    Ok(format)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,9 +168,22 @@ pub struct Item {
     pub is_dir: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listing {
+    pub items: Vec<Item>,
+    pub encrypted: bool,
+}
+
+fn given(password: Option<&str>) -> Option<&str> {
+    password.filter(|password| !password.is_empty())
+}
+
 pub fn list(path: &Path, password: Option<&str>, control: &Control) -> Result<Vec<Item>> {
-    let _ = (path, password, control);
-    todo!()
+    listing::list(path, &Tools::find(), given(password), control)
+}
+
+pub fn inspect(path: &Path, password: Option<&str>, control: &Control) -> Result<Listing> {
+    listing::inspect(path, &Tools::find(), given(password), control)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,6 +198,18 @@ pub struct Extracted {
     pub created: Vec<PathBuf>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Skipped {
+    pub path: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Report {
+    pub created: Vec<PathBuf>,
+    pub skipped: Vec<Skipped>,
+}
+
 pub fn extract(
     path: &Path,
     destination: &Destination,
@@ -90,8 +217,26 @@ pub fn extract(
     control: &Control,
     progress: &dyn Fn(&Progress),
 ) -> Result<Extracted> {
-    let _ = (path, destination, password, control, progress);
-    todo!()
+    extract_with_report(path, destination, password, control, progress).map(|report| Extracted {
+        created: report.created,
+    })
+}
+
+pub fn extract_with_report(
+    path: &Path,
+    destination: &Destination,
+    password: Option<&str>,
+    control: &Control,
+    progress: &dyn Fn(&Progress),
+) -> Result<Report> {
+    extract::extract(
+        path,
+        destination,
+        &Tools::find(),
+        given(password),
+        control,
+        progress,
+    )
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -108,6 +253,12 @@ pub fn create(
     control: &Control,
     progress: &dyn Fn(&Progress),
 ) -> Result<PathBuf> {
-    let _ = (sources, target, compression, control, progress);
-    todo!()
+    create::create(
+        sources,
+        target,
+        compression,
+        &Tools::find(),
+        control,
+        progress,
+    )
 }
