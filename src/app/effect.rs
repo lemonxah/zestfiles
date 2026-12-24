@@ -285,12 +285,19 @@ struct ThumbQueue {
     waiting: Mutex<(VecDeque<(Entry, thumbs::Size)>, usize)>,
 }
 
+#[derive(Default)]
+struct SaveQueue {
+    waiting: Mutex<VecDeque<Effect>>,
+    turn: Mutex<()>,
+}
+
 pub struct Runtime {
     pub env: Arc<Env>,
     pub emit: Emit,
     pending: Arc<(Mutex<usize>, Condvar)>,
     watcher: Arc<Mutex<Option<Watcher>>>,
     thumbs: Arc<ThumbQueue>,
+    saves: Arc<SaveQueue>,
 }
 
 struct Pending(Arc<(Mutex<usize>, Condvar)>);
@@ -327,6 +334,7 @@ impl Runtime {
             pending: Arc::default(),
             watcher: Arc::new(Mutex::new(watcher)),
             thumbs: Arc::default(),
+            saves: Arc::default(),
         }
     }
 
@@ -362,6 +370,20 @@ impl Runtime {
             Effect::Watch(paths) => {
                 let watcher = self.watcher.clone();
                 self.background(move || watch(&watcher, &paths));
+            }
+            save @ (Effect::SaveConfig(_) | Effect::SaveBookmarks(_) | Effect::SaveSession(_)) => {
+                let env = self.env.clone();
+                let emit = self.emit.clone();
+                let watcher = self.watcher.clone();
+                let saves = self.saves.clone();
+                lock(&saves.waiting).push_back(save);
+                self.background(move || {
+                    let _turn = lock(&saves.turn);
+                    let next = lock(&saves.waiting).pop_front();
+                    if let Some(save) = next {
+                        work(save, &env, &emit, &watcher);
+                    }
+                });
             }
             effect => {
                 let env = self.env.clone();
@@ -1057,10 +1079,20 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
                 loaded(Loaded::Apps(Arc::new(Apps::system())));
             }
         }
-        Effect::LoadPlaces => loaded(Loaded::Places {
-            bookmarks: places::read_bookmarks(&env.bookmarks_file).unwrap_or_default(),
-            trash_empty: env.trash.is_empty(),
-        }),
+        Effect::LoadPlaces => {
+            let bookmarks = places::read_bookmarks(&env.bookmarks_file).unwrap_or_default();
+            let folders: Vec<PathBuf> = bookmarks.iter().filter_map(Bookmark::path).collect();
+            loaded(Loaded::Places {
+                bookmarks,
+                trash_empty: env.trash.is_empty(),
+            });
+            loaded(Loaded::MissingPlaces(
+                folders
+                    .into_iter()
+                    .filter(|folder| !network::is_remote(folder) && !folder.is_dir())
+                    .collect(),
+            ));
+        }
         Effect::LoadDevices => {
             if env.system {
                 let devices = devices::list(&Control::default()).unwrap_or_default();

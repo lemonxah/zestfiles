@@ -5,6 +5,7 @@ use super::ids;
 use super::menu::Menu;
 use super::message::{OpenIn, SidebarItem, SidebarMessage};
 use std::path::{Path, PathBuf};
+use zestfiles_core::devices::Device;
 use zestfiles_core::nav::Location;
 use zestfiles_core::network::{Host, Protocol};
 use zestfiles_core::places::Bookmark;
@@ -50,18 +51,71 @@ impl App {
         self.effects.push(Effect::SaveBookmarks(bookmarks));
     }
 
-    pub fn reveal_in_tree(&mut self) {
-        let Some(folder) = self.pane().folder().map(Path::to_path_buf) else {
-            return;
+    pub fn can_unmount(&self, device: &Device) -> bool {
+        !device.system
+            && device
+                .mount
+                .as_ref()
+                .is_some_and(|mount| !self.env.home.starts_with(mount))
+    }
+
+    pub fn shows_place(&self, location: &Location) -> bool {
+        !self
+            .config
+            .interface
+            .hidden_places
+            .contains(&location.to_text())
+    }
+
+    pub fn tree_roots(&self) -> Vec<PathBuf> {
+        let mut roots: Vec<PathBuf> = [self.env.home.clone(), PathBuf::from("/")]
+            .into_iter()
+            .filter(|root| self.shows_place(&Location::Path(root.clone())))
+            .collect();
+        roots.dedup();
+        roots
+    }
+
+    pub fn tree_root_of(&self, folder: &Path) -> Option<PathBuf> {
+        self.tree_roots()
+            .into_iter()
+            .find(|root| folder.starts_with(root))
+    }
+
+    pub(super) fn follow_in_tree(&mut self) -> bool {
+        let folder = self
+            .pane()
+            .folder()
+            .filter(|_| self.config.interface.tree)
+            .map(Path::to_path_buf);
+        if folder == self.sidebar.followed {
+            return false;
+        }
+        self.sidebar.followed = folder;
+        self.reveal_in_tree()
+    }
+
+    fn reveal_in_tree(&mut self) -> bool {
+        let Some(folder) = self.sidebar.followed.clone() else {
+            return false;
+        };
+        let Some(root) = self.tree_root_of(&folder) else {
+            return false;
         };
         let hidden = self.config.view.show_hidden;
-        for ancestor in folder.ancestors().skip(1).map(Path::to_path_buf) {
-            if self.sidebar.tree_open.insert(ancestor.clone())
-                || !self.sidebar.tree.contains_key(&ancestor)
-            {
+        let mut opened = false;
+        for ancestor in folder
+            .ancestors()
+            .take_while(|ancestor| ancestor.starts_with(&root))
+            .filter(|ancestor| *ancestor != folder || folder == root)
+        {
+            let ancestor = ancestor.to_path_buf();
+            if self.sidebar.tree_open.insert(ancestor.clone()) {
+                opened = true;
                 self.effects.push(Effect::Tree(ancestor, hidden));
             }
         }
+        opened
     }
 
     pub(super) fn sidebar_message(&mut self, message: SidebarMessage) {
@@ -70,6 +124,18 @@ impl App {
             SidebarMessage::Open(open, item) => {
                 self.menu = None;
                 self.open_sidebar(open, item);
+            }
+            SidebarMessage::OpenBehind(item) => {
+                self.menu = None;
+                let open = if self.config.behaviour.middle_click_opens_tab {
+                    OpenIn::NewTab
+                } else {
+                    OpenIn::NewWindow
+                };
+                let active = self.active;
+                self.open_sidebar(open, item);
+                self.active = active;
+                self.thumbs_stale = true;
             }
             SidebarMessage::Menu(item, point) => {
                 self.menu = Some(Menu::new(point, self.sidebar_menu(&item)));
@@ -131,17 +197,21 @@ impl App {
             }
             SidebarMessage::Unmount(device) => {
                 self.leave_mount(device.mount.as_deref());
-                self.sidebar.busy.insert(device.node.clone());
-                self.effects.push(Effect::Unmount(device));
+                if self.sidebar.busy.insert(device.node.clone()) {
+                    self.effects.push(Effect::Unmount(device));
+                }
             }
             SidebarMessage::Eject(device) => {
                 self.leave_mount(device.mount.as_deref());
-                self.sidebar.busy.insert(device.node.clone());
-                self.effects.push(Effect::Eject(device));
+                if self.sidebar.busy.insert(device.node.clone()) {
+                    self.effects.push(Effect::Eject(device));
+                }
             }
             SidebarMessage::Disconnect(share) => {
                 self.leave_mount(Some(&share.path));
-                self.effects.push(Effect::Disconnect(share));
+                if self.sidebar.busy.insert(share.path.clone()) {
+                    self.effects.push(Effect::Disconnect(share));
+                }
             }
             SidebarMessage::RemoveServer(uri) => {
                 self.change_config(|config| config.servers.retain(|server| server.uri != uri));
@@ -176,10 +246,6 @@ impl App {
                 }
                 self.effects.push(Effect::Watch(self.watched()));
             }
-            SidebarMessage::TreeOpen(folder) => {
-                let id = self.pane().id;
-                self.navigate(id, Location::Path(folder));
-            }
         }
     }
 
@@ -209,6 +275,7 @@ impl App {
         match item {
             SidebarItem::Place(location) => self.go(open, location),
             SidebarItem::Tag(tag) => self.go(open, Location::Tag(tag)),
+            SidebarItem::Folder(folder) => self.go(open, Location::Path(folder)),
             SidebarItem::Bookmark(bookmark) => match bookmark.path() {
                 Some(path) => self.go(open, Location::Path(path)),
                 None => self.connect(bookmark.uri, None, open),
@@ -216,8 +283,13 @@ impl App {
             SidebarItem::Share(share) if share.mounted => {
                 self.go(open, Location::Path(share.path));
             }
-            SidebarItem::Share(share) => self.effects.push(Effect::MountShare(share, open)),
+            SidebarItem::Share(share) => {
+                if self.sidebar.busy.insert(share.path.clone()) {
+                    self.effects.push(Effect::MountShare(share, open));
+                }
+            }
             SidebarItem::Host(host) => self.connect(host.uri, None, open),
+            SidebarItem::Device(device) if self.sidebar.busy.contains(&device.node) => {}
             SidebarItem::Device(device) => {
                 if let Some(mount) = &device.mount {
                     self.go(open, Location::Path(mount.clone()));

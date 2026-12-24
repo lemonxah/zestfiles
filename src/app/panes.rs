@@ -13,6 +13,7 @@ use zestfiles_core::view::SortKey;
 
 impl App {
     pub fn load(&mut self, id: PaneId) {
+        self.follow_in_tree();
         let watch = self.watched();
         let Some(pane) = self.find_pane_mut(id) else {
             return;
@@ -105,10 +106,8 @@ impl App {
         }
         self.session = session;
         self.scroll_stale = true;
+        self.sidebar.followed = None;
         self.load(id);
-        if self.config.interface.tree {
-            self.reveal_in_tree();
-        }
         self.session_stale =
             self.config.behaviour.start_in == zestfiles_core::config::StartIn::LastSession;
     }

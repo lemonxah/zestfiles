@@ -279,9 +279,14 @@ pub fn hint<'a>(
 ) -> Tooltip<'a, Message> {
     tooltip(
         content,
-        container(small(style, text).color(style.text))
-            .padding([4, 8])
-            .style(move |_| panel(style)),
+        container(
+            small(style, text)
+                .color(style.text)
+                .wrapping(Wrapping::WordOrGlyph),
+        )
+        .padding([4, 8])
+        .max_width(480)
+        .style(move |_| panel(style)),
         position,
     )
     .gap(4)
