@@ -272,8 +272,18 @@ impl App {
                 }
             }
         }
-        if !start.select.is_empty() {
-            self.add_tab_showing(start.select.clone());
+        let mut folders: Vec<Vec<PathBuf>> = Vec::new();
+        for path in &start.select {
+            match folders
+                .iter_mut()
+                .find(|known| known[0].parent() == path.parent())
+            {
+                Some(known) => known.push(path.clone()),
+                None => folders.push(vec![path.clone()]),
+            }
+        }
+        for paths in folders {
+            self.add_tab_showing(paths);
         }
         if self.tabs.is_empty() {
             self.add_tab(Location::Path(self.env.home.clone()));

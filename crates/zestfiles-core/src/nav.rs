@@ -201,7 +201,7 @@ fn examine(path: PathBuf) -> Input {
     }
 }
 
-fn normalise(path: &Path) -> PathBuf {
+pub fn normalise(path: &Path) -> PathBuf {
     let mut clean = PathBuf::from("/");
     for component in path.components() {
         match component {

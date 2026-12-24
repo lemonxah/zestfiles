@@ -5041,6 +5041,7 @@ dependencies = [
  "iced_test",
  "image",
  "tempfile",
+ "zbus",
  "zestfiles-core",
  "zestfiles-dnd",
 ]
