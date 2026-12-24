@@ -1,0 +1,331 @@
+use crate::app::layout::{Geometry, cell_size};
+use crate::app::message::{Generation, PaneId};
+use iced::{Point, Rectangle, Size};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+use zestfiles_core::config::{Config, ViewMode};
+use zestfiles_core::devices::Usage;
+use zestfiles_core::nav::{History, Location};
+use zestfiles_core::search::Query;
+use zestfiles_core::selection::{Layout, Selection};
+use zestfiles_core::session::Session;
+use zestfiles_core::trash::TrashItem;
+use zestfiles_core::vcs::Repository;
+use zestfiles_core::view::{Arrangement, Filter, GroupKey, Sort, arrange};
+use zestfiles_core::{Control, Entry};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Status {
+    Loading,
+    Ready,
+    Failed(String),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SearchState {
+    pub query: Query,
+    pub running: bool,
+    pub found: usize,
+    pub problem: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LocationEdit {
+    pub text: String,
+    pub completions: Vec<String>,
+    pub highlighted: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InlineRename {
+    pub path: PathBuf,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Press {
+    pub path: PathBuf,
+    pub start: Point,
+    pub collapse: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Band {
+    pub start: Point,
+    pub end: Point,
+    pub base: Vec<PathBuf>,
+}
+
+impl Band {
+    pub fn area(&self) -> Rectangle {
+        Rectangle::new(
+            Point::new(self.start.x.min(self.end.x), self.start.y.min(self.end.y)),
+            Size::new(
+                (self.start.x - self.end.x).abs(),
+                (self.start.y - self.end.y).abs(),
+            ),
+        )
+    }
+}
+
+pub struct Pane {
+    pub id: PaneId,
+    pub history: History,
+    pub status: Status,
+    pub generation: Generation,
+    pub control: Control,
+    pub entries: Vec<Entry>,
+    pub arrangement: Arrangement,
+    pub selection: Selection,
+    pub mode: ViewMode,
+    pub sort: Sort,
+    pub group: GroupKey,
+    pub zoom: u32,
+    pub filter: Option<String>,
+    pub search: Option<SearchState>,
+    pub location_edit: Option<LocationEdit>,
+    pub rename: Option<InlineRename>,
+    pub trashed: HashMap<PathBuf, TrashItem>,
+    pub usage: Option<Usage>,
+    pub writable: bool,
+    pub repository: Option<Repository>,
+    pub counts: HashMap<PathBuf, usize>,
+    pub tags: HashMap<PathBuf, Vec<String>>,
+    pub lines: HashMap<PathBuf, (usize, String)>,
+    pub offset: f32,
+    pub viewport: Size,
+    pub hovered: Option<usize>,
+    pub press: Option<Press>,
+    pub band: Option<Band>,
+    pub select_after: Vec<PathBuf>,
+    pub positions: HashMap<Location, (f32, Option<PathBuf>)>,
+    typed: Option<(String, Instant)>,
+}
+
+impl Pane {
+    pub fn new(id: PaneId, location: Location, config: &Config, viewport: Size) -> Self {
+        let mut pane = Self {
+            id,
+            history: History::new(location),
+            status: Status::Loading,
+            generation: 0,
+            control: Control::default(),
+            entries: Vec::new(),
+            arrangement: Arrangement::default(),
+            selection: Selection::default(),
+            mode: config.view.mode,
+            sort: config.view.sort,
+            group: config.view.group,
+            zoom: 0,
+            filter: None,
+            search: None,
+            location_edit: None,
+            rename: None,
+            trashed: HashMap::new(),
+            usage: None,
+            writable: false,
+            repository: None,
+            counts: HashMap::new(),
+            tags: HashMap::new(),
+            lines: HashMap::new(),
+            offset: 0.0,
+            viewport,
+            hovered: None,
+            press: None,
+            band: None,
+            select_after: Vec::new(),
+            positions: HashMap::new(),
+            typed: None,
+        };
+        pane.zoom = default_zoom(pane.mode, config);
+        pane
+    }
+
+    pub fn location(&self) -> &Location {
+        self.history.current()
+    }
+
+    pub fn folder(&self) -> Option<&Path> {
+        self.location().path()
+    }
+
+    pub fn accepts_files(&self) -> bool {
+        self.folder().is_some() && self.writable && self.search.is_none()
+    }
+
+    pub fn apply_view(&mut self, session: &Session, config: &Config) {
+        let saved = self
+            .folder()
+            .filter(|_| config.behaviour.remember_folders)
+            .and_then(|path| session.folder(path));
+        match saved {
+            Some(view) => {
+                self.mode = view.mode;
+                self.sort = view.sort;
+                self.group = view.group;
+                self.zoom = view.zoom.unwrap_or_else(|| default_zoom(view.mode, config));
+            }
+            None => {
+                self.mode = config.view.mode;
+                self.sort = config.view.sort;
+                self.group = config.view.group;
+                self.zoom = default_zoom(self.mode, config);
+            }
+        }
+        if *self.location() == Location::Recent {
+            self.sort.key = zestfiles_core::view::SortKey::Modified;
+            self.sort.descending = true;
+            self.sort.folders_first = false;
+        }
+    }
+
+    pub fn arrange(&mut self, config: &Config) {
+        let filter = Filter {
+            show_hidden: config.view.show_hidden
+                || self
+                    .search
+                    .as_ref()
+                    .is_some_and(|search| search.query.hidden),
+            pattern: self.filter.clone().unwrap_or_default(),
+        };
+        self.arrangement = arrange(
+            &self.entries,
+            &filter,
+            &self.sort,
+            self.group,
+            SystemTime::now(),
+        );
+        self.hovered = None;
+        let order: Vec<&Path> = self
+            .arrangement
+            .order
+            .iter()
+            .map(|index| self.entries[*index].path.as_path())
+            .collect();
+        self.selection.retain_existing(&order);
+    }
+
+    pub fn len(&self) -> usize {
+        self.arrangement.order.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.arrangement.order.is_empty()
+    }
+
+    pub fn entry(&self, index: usize) -> Option<&Entry> {
+        self.entries.get(*self.arrangement.order.get(index)?)
+    }
+
+    pub fn find(&self, path: &Path) -> Option<&Entry> {
+        self.entries.iter().find(|entry| entry.path == path)
+    }
+
+    pub fn index_of(&self, path: &Path) -> Option<usize> {
+        self.arrangement
+            .order
+            .iter()
+            .position(|index| self.entries[*index].path == path)
+    }
+
+    pub fn order(&self) -> Vec<&Path> {
+        self.arrangement
+            .order
+            .iter()
+            .map(|index| self.entries[*index].path.as_path())
+            .collect()
+    }
+
+    pub fn selected(&self) -> Vec<&Entry> {
+        if self.selection.is_empty() {
+            return Vec::new();
+        }
+        self.arrangement
+            .order
+            .iter()
+            .map(|index| &self.entries[*index])
+            .filter(|entry| self.selection.contains(&entry.path))
+            .collect()
+    }
+
+    pub fn selected_paths(&self) -> Vec<PathBuf> {
+        self.selected()
+            .into_iter()
+            .map(|entry| entry.path.clone())
+            .collect()
+    }
+
+    pub fn with_selection<T>(&mut self, work: impl FnOnce(&mut Selection, &[&Path]) -> T) -> T {
+        let order: Vec<&Path> = self
+            .arrangement
+            .order
+            .iter()
+            .map(|index| self.entries[*index].path.as_path())
+            .collect();
+        work(&mut self.selection, &order)
+    }
+
+    pub fn geometry(&self, config: &Config) -> Geometry {
+        let cell = cell_size(
+            self.mode,
+            self.zoom as f32,
+            config.appearance.font_size,
+            config.appearance.compact_rows,
+        );
+        Geometry::new(
+            self.mode,
+            cell,
+            self.viewport.width,
+            self.len(),
+            &self.arrangement.groups,
+        )
+    }
+
+    pub fn layout(&self, config: &Config) -> Layout {
+        let geometry = self.geometry(config);
+        Layout {
+            columns: geometry.columns,
+            rows_per_page: geometry.rows_per_page(self.viewport.height),
+        }
+    }
+
+    pub fn typed(&mut self, text: &str, now: Instant) -> String {
+        let so_far = match self.typed.take() {
+            Some((typed, at)) if now.duration_since(at) < Duration::from_millis(1000) => typed,
+            _ => String::new(),
+        };
+        let typed = so_far + text;
+        self.typed = Some((typed.clone(), now));
+        typed
+    }
+
+    pub fn is_typing(&self, now: Instant) -> bool {
+        self.typed
+            .as_ref()
+            .is_some_and(|(_, at)| now.duration_since(*at) < Duration::from_millis(1000))
+    }
+}
+
+pub fn default_zoom(mode: ViewMode, config: &Config) -> u32 {
+    match mode {
+        ViewMode::Icons => config.view.icon_size,
+        ViewMode::Compact => config.view.compact_icon_size,
+        ViewMode::Details => config.view.details_icon_size,
+    }
+}
+
+pub const ZOOM_STEPS: [u32; 10] = [16, 22, 32, 48, 64, 80, 96, 128, 192, 256];
+
+pub fn zoom_step(current: u32, by: i32) -> u32 {
+    let next = if by > 0 {
+        ZOOM_STEPS.iter().copied().find(|step| *step > current)
+    } else {
+        ZOOM_STEPS
+            .iter()
+            .rev()
+            .copied()
+            .find(|step| *step < current)
+    };
+    next.unwrap_or(current)
+}

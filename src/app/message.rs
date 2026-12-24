@@ -1,0 +1,310 @@
+use crate::app::dialog::DialogMessage;
+use crate::app::menu::MenuMessage;
+use crate::ui::pointer::Pointer;
+use iced::keyboard::{Key, Modifiers};
+use iced::{Point, Rectangle, Size};
+use std::path::PathBuf;
+use std::sync::Arc;
+use zestfiles_core::apps::Apps;
+use zestfiles_core::clipboard::Contents;
+use zestfiles_core::config::{Column, Config, Section, ViewMode};
+use zestfiles_core::devices::{Device, Usage};
+use zestfiles_core::icons::IconTheme;
+use zestfiles_core::keymap::Command;
+use zestfiles_core::nav::Location;
+use zestfiles_core::network::{Host, Share};
+use zestfiles_core::ops::{Conflict, Decision, OnFailure};
+use zestfiles_core::places::Bookmark;
+use zestfiles_core::preview::Preview;
+use zestfiles_core::search::{Hit, Query};
+use zestfiles_core::theme::Theme;
+use zestfiles_core::trash::TrashItem;
+use zestfiles_core::undo::{Change, Record};
+use zestfiles_core::vcs::Repository;
+use zestfiles_core::view::{GroupKey, SortKey};
+use zestfiles_core::{Entry, Error, Progress};
+
+pub type PaneId = u64;
+pub type JobId = u64;
+pub type Generation = u64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FailureKind {
+    PasswordNeeded,
+    WrongPassword,
+    Cancelled,
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failure {
+    pub kind: FailureKind,
+    pub text: String,
+}
+
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
+        Self {
+            kind: match &error {
+                Error::PasswordNeeded => FailureKind::PasswordNeeded,
+                Error::WrongPassword => FailureKind::WrongPassword,
+                Error::Cancelled => FailureKind::Cancelled,
+                _ => FailureKind::Other,
+            },
+            text: error.to_string(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenIn {
+    Here,
+    NewTab,
+    OtherPane,
+    NewWindow,
+}
+
+#[derive(Clone, Debug)]
+pub enum Message {
+    Nothing,
+    Command(Command),
+    Key {
+        key: Key,
+        modified: Key,
+        modifiers: Modifiers,
+        text: Option<String>,
+    },
+    Modifiers(Modifiers),
+    Resized(Size),
+    Focused(bool),
+    CloseRequested,
+    CloseNow,
+    Tick,
+    Go(OpenIn, Location),
+    GoInput(PaneId, String),
+    OpenPaths(Vec<PathBuf>),
+    OpenWith {
+        app: String,
+        paths: Vec<PathBuf>,
+    },
+    RunAction(usize),
+    NewFromTemplate(PathBuf),
+    SetViewDefault,
+    ToggleTag(String),
+    Restore(Vec<TrashItem>),
+    Erase(Vec<TrashItem>),
+    ShowContaining(PathBuf),
+    CopyText(String),
+    Pane(PaneId, PaneMessage),
+    Tab(TabMessage),
+    Sidebar(SidebarMessage),
+    Dialog(DialogMessage),
+    Menu(MenuMessage),
+    Job(JobId, JobMessage),
+    Drag(DragMessage),
+    CloseToast(u64),
+    Configure(Box<Config>),
+    Loaded(Loaded),
+}
+
+#[derive(Clone, Debug)]
+pub struct Listing {
+    pub entries: Vec<Entry>,
+    pub trashed: Vec<TrashItem>,
+    pub usage: Option<Usage>,
+    pub writable: bool,
+}
+
+#[derive(Clone, Debug)]
+pub enum PaneMessage {
+    Focus,
+    Listed(Generation, Result<Box<Listing>, Failure>),
+    Repository(Generation, Option<Box<Repository>>),
+    Counts(Generation, Vec<(PathBuf, usize)>),
+    Tags(Generation, Vec<(PathBuf, Vec<String>)>),
+    Pointer(Pointer),
+    Scrolled { offset: f32, viewport: Size },
+    Zoom(i32),
+    SetZoom(u32),
+    SetMode(ViewMode),
+    SortBy(SortKey),
+    SetSort { key: SortKey, descending: bool },
+    FoldersFirst(bool),
+    GroupBy(GroupKey),
+    ResizeColumn(Column, f32),
+    ResizeColumnDone,
+    ToggleColumn(Column),
+    MoveColumn { column: Column, by: i32 },
+    ColumnMenu(Point),
+    FilterChanged(String),
+    FilterClosed,
+    LocationEdit,
+    LocationEdited(String),
+    LocationSubmitted,
+    LocationClosed,
+    Completions(String, Vec<String>),
+    CompletionStep(i32),
+    CompletionPicked(String),
+    RenameEdited(String),
+    RenameSubmitted,
+    RenameClosed,
+    SearchEdited(Box<Query>),
+    SearchClosed,
+    SearchHits(Generation, Vec<Hit>),
+    SearchDone(Generation, Result<usize, Failure>),
+}
+
+#[derive(Clone, Debug)]
+pub enum TabMessage {
+    Select(usize),
+    Close(usize),
+    CloseOthers(usize),
+    Duplicate(usize),
+    New,
+    Move { from: usize, to: usize },
+    Menu(usize, Point),
+    SplitResized(f32),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum SidebarItem {
+    Place(Location),
+    Bookmark(Bookmark),
+    Device(Box<Device>),
+    Share(Share),
+    Host(Host),
+    Tag(String),
+}
+
+#[derive(Clone, Debug)]
+pub enum SidebarMessage {
+    Open(OpenIn, SidebarItem),
+    Menu(SidebarItem, Point),
+    ToggleSection(Section),
+    HidePlace(String),
+    ShowHiddenPlaces,
+    AddBookmark(PathBuf),
+    RemoveBookmark(String),
+    RenameBookmark(String),
+    MoveBookmark { uri: String, by: i32 },
+    Mount(Box<Device>),
+    Unmount(Box<Device>),
+    Eject(Box<Device>),
+    Disconnect(Share),
+    RemoveServer(String),
+    Discover,
+    Refresh,
+    Resized(f32),
+    ResizeDone,
+    PreviewResized(f32),
+    TreeToggle(PathBuf),
+    TreeOpen(PathBuf),
+}
+
+#[derive(Clone, Debug)]
+pub struct JobDone {
+    pub targets: Vec<PathBuf>,
+    pub changes: Vec<Change>,
+    pub skipped: usize,
+    pub failed: Vec<(PathBuf, String)>,
+    pub cancelled: bool,
+    pub error: Option<Failure>,
+    pub reverted: Option<Box<Record>>,
+    pub touched: Vec<PathBuf>,
+}
+
+#[derive(Clone, Debug)]
+pub enum JobMessage {
+    Progress(Progress),
+    Conflict(Box<Conflict>),
+    Failed { path: PathBuf, text: String },
+    Decide(Decision),
+    Recover(OnFailure),
+    Done(Box<JobDone>),
+    Pause,
+    Resume,
+    Cancel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropAction {
+    Copy,
+    Move,
+    Link,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum DropZone {
+    Pane(PaneId),
+    Folder(PathBuf),
+    Trash,
+    Tab(usize),
+    Bookmarks,
+}
+
+#[derive(Clone, Debug)]
+pub enum DragMessage {
+    Ready,
+    Motion(Point),
+    Leave,
+    Drop {
+        point: Point,
+        paths: Vec<PathBuf>,
+        action: DropAction,
+    },
+    Finished(Option<DropAction>),
+    Located {
+        point: Point,
+        zones: Vec<(DropZone, Rectangle)>,
+        dropped: Option<(Vec<PathBuf>, DropAction)>,
+    },
+    Perform {
+        action: DropAction,
+        paths: Vec<PathBuf>,
+        folder: PathBuf,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub enum Loaded {
+    Changed(Vec<PathBuf>),
+    Config(Result<(Box<Config>, Vec<String>), Failure>),
+    Theme(Box<Theme>, Option<String>),
+    Icons(Arc<IconTheme>),
+    Apps(Arc<Apps>),
+    Places {
+        bookmarks: Vec<Bookmark>,
+        trash_empty: bool,
+    },
+    Devices(Vec<(Device, Option<Usage>)>),
+    Shares(Vec<Share>),
+    Hosts(Vec<Host>),
+    Tree(PathBuf, Vec<(PathBuf, String)>),
+    Thumbnail {
+        path: PathBuf,
+        thumbnail: Option<PathBuf>,
+    },
+    Preview(PathBuf, Box<Preview>),
+    Clipboard {
+        pane: PaneId,
+        link: bool,
+        contents: Result<Option<Contents>, Failure>,
+    },
+    ClipboardChanged,
+    Arrived(OpenIn, Result<Location, Failure>),
+    ConnectFailed {
+        uri: String,
+        failure: Failure,
+    },
+    UnlockFailed(Failure),
+    Created {
+        pane: PaneId,
+        rename: bool,
+        result: Result<(PathBuf, Change), Failure>,
+    },
+    Renamed(PaneId, Result<(PathBuf, Change), Failure>),
+    BulkRenamed(Result<Vec<Change>, Failure>),
+    Launched(Result<(), Failure>),
+    Saved(Result<(), Failure>),
+    Notice(String),
+}

@@ -1,0 +1,729 @@
+use super::dialog::{
+    ChooseFor, Confirm, Connect, Dialog, DialogMessage, NewKind, PasswordFor, Preferences,
+    PropertiesPage, RunChoice,
+};
+use super::effect::{Answer, Effect, JobSpec};
+use super::files::refresh_rename;
+use super::message::{JobMessage, Message, OpenIn};
+use super::{App, ToastKind, ids, keys};
+use iced::keyboard::key::Named;
+use iced::keyboard::{Key, Modifiers};
+use std::path::{Path, PathBuf};
+use zestfiles_core::archive::{Compression, Destination};
+use zestfiles_core::keymap::Command;
+use zestfiles_core::nav::Location;
+use zestfiles_core::network::{Credentials, Server};
+use zestfiles_core::ops::{Decision, OnFailure, Resolution};
+
+impl App {
+    fn dismiss(&mut self) {
+        match self.dialogs.pop() {
+            Some(Dialog::Conflict { job, .. }) => self.answer(
+                job,
+                Answer::Decision(Decision {
+                    resolution: Resolution::Cancel,
+                    for_all: true,
+                }),
+            ),
+            Some(Dialog::Failure { job, .. }) => {
+                self.answer(job, Answer::Recovery(OnFailure::Cancel));
+            }
+            Some(Dialog::Properties(_)) => self.dialog_control.cancel(),
+            Some(Dialog::Preferences(mut preferences)) => {
+                if preferences.recording.take().is_some() || preferences.action.take().is_some() {
+                    self.dialogs.push(Dialog::Preferences(preferences));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn answer(&mut self, job: u64, answer: Answer) {
+        if let Some(job) = self.jobs.iter_mut().find(|known| known.id == job) {
+            job.answer(answer);
+        }
+    }
+
+    fn preferences(&mut self) -> Option<&mut Preferences> {
+        match self.dialogs.last_mut() {
+            Some(Dialog::Preferences(preferences)) => Some(preferences),
+            _ => None,
+        }
+    }
+
+    pub(super) fn dialog_message(&mut self, message: DialogMessage) {
+        match message {
+            DialogMessage::Close => {
+                self.dismiss();
+                return;
+            }
+            DialogMessage::Submit => {
+                self.submit();
+                return;
+            }
+            DialogMessage::ImportThunar => {
+                self.effects.push(Effect::ImportThunar);
+                return;
+            }
+            DialogMessage::ImportedActions(result) => {
+                match result {
+                    Ok(actions) => {
+                        let known = self.config.actions.clone();
+                        let new: Vec<_> = actions
+                            .into_iter()
+                            .filter(|action| {
+                                !known.iter().any(|old| {
+                                    old.name == action.name && old.command == action.command
+                                })
+                            })
+                            .collect();
+                        let count = new.len();
+                        self.change_config(|config| config.actions.extend(new));
+                        self.toast(
+                            ToastKind::Info,
+                            format!(
+                                "{} imported",
+                                zestfiles_core::format::count(count, "action", "actions")
+                            ),
+                        );
+                    }
+                    Err(failure) => self.toast(ToastKind::Error, failure.text),
+                }
+                return;
+            }
+            DialogMessage::ResetShortcut(command) => {
+                self.change_config(|config| {
+                    config.keys.remove(command.name());
+                });
+                return;
+            }
+            DialogMessage::Unbind(command) => {
+                self.change_config(|config| {
+                    config.keys.insert(command.name().to_string(), Vec::new());
+                });
+                return;
+            }
+            DialogMessage::ActionRemoved(index) => {
+                self.change_config(|config| {
+                    if index < config.actions.len() {
+                        config.actions.remove(index);
+                    }
+                });
+                return;
+            }
+            DialogMessage::EditAction(index) => {
+                let action = index
+                    .and_then(|index| self.config.actions.get(index).cloned())
+                    .unwrap_or_default();
+                if let Some(preferences) = self.preferences() {
+                    preferences.action = Some((index, action));
+                }
+                self.effects.push(Effect::Focus(ids::dialog()));
+                return;
+            }
+            DialogMessage::ActionSaved => {
+                let edited = self
+                    .preferences()
+                    .and_then(|preferences| preferences.action.take());
+                if let Some((index, action)) = edited {
+                    if action.name.trim().is_empty() || action.command.trim().is_empty() {
+                        self.toast(ToastKind::Error, "An action needs a name and a command");
+                        if let Some(preferences) = self.preferences() {
+                            preferences.action = Some((index, action));
+                        }
+                        return;
+                    }
+                    self.change_config(|config| match index {
+                        Some(index) if index < config.actions.len() => {
+                            config.actions[index] = action;
+                        }
+                        _ => config.actions.push(action),
+                    });
+                }
+                return;
+            }
+            DialogMessage::Execute(choice) => {
+                if let Some(Dialog::Executable(path)) = self.dialogs.pop() {
+                    let terminal = self.config.behaviour.terminal.clone();
+                    self.effects.push(match choice {
+                        RunChoice::Run => Effect::Execute(path, None),
+                        RunChoice::RunInTerminal => Effect::Execute(path, Some(terminal)),
+                        RunChoice::Open => {
+                            let mime = zestfiles_core::mime::for_path(&path).to_string();
+                            Effect::Open(vec![(path, mime)], self.apps.clone(), terminal)
+                        }
+                    });
+                }
+                return;
+            }
+            DialogMessage::Recover(choice) => {
+                if let Some(Dialog::Failure { job, .. }) = self.dialogs.last() {
+                    let job = *job;
+                    self.dialogs.pop();
+                    self.answer(job, Answer::Recovery(choice));
+                }
+                return;
+            }
+            DialogMessage::Resolve(resolution) => {
+                if let Some(Dialog::Conflict { job, for_all, .. }) = self.dialogs.last() {
+                    let (job, for_all) = (*job, *for_all);
+                    self.dialogs.pop();
+                    self.answer(
+                        job,
+                        Answer::Decision(Decision {
+                            resolution,
+                            for_all,
+                        }),
+                    );
+                }
+                return;
+            }
+            DialogMessage::ChooseFolder(folder) => {
+                let hidden = self.config.view.show_hidden;
+                if let Some(Dialog::Choose(choose)) = self.dialogs.last_mut() {
+                    choose.folder = folder.clone();
+                    choose.folders.clear();
+                    self.effects.push(Effect::ListFolders(folder, hidden));
+                }
+                return;
+            }
+            DialogMessage::ComputeChecksums => {
+                let control = self.dialog_control.clone();
+                if let Some(Dialog::Properties(properties)) = self.dialogs.last_mut()
+                    && properties.checksum_progress.is_none()
+                    && let [entry] = properties.entries.as_slice()
+                    && !entry.is_dir()
+                {
+                    properties.checksum_progress = Some(0.0);
+                    self.effects
+                        .push(Effect::Checksums(entry.path.clone(), control));
+                }
+                return;
+            }
+            _ => {}
+        }
+        self.edit_dialog(message);
+    }
+
+    fn edit_dialog(&mut self, message: DialogMessage) {
+        let Some(dialog) = self.dialogs.last_mut() else {
+            return;
+        };
+        match (dialog, message) {
+            (Dialog::Conflict { for_all, .. }, DialogMessage::ForAll(all)) => *for_all = all,
+            (Dialog::Conflict { name, .. }, DialogMessage::Text(text)) => *name = text,
+            (Dialog::New(new), DialogMessage::Text(text)) => {
+                new.problem = zestfiles_core::ops::check_name(&text)
+                    .err()
+                    .filter(|_| !text.is_empty())
+                    .map(|error| error.to_string());
+                new.name = text;
+            }
+            (Dialog::BulkRename(rename), DialogMessage::Rename(form)) => {
+                rename.form = *form;
+                refresh_rename(rename);
+            }
+            (Dialog::Compress(compress), message) => match message {
+                DialogMessage::Text(text) => {
+                    compress.problem = zestfiles_core::ops::check_name(&text)
+                        .err()
+                        .filter(|_| !text.is_empty())
+                        .map(|error| error.to_string());
+                    compress.name = text;
+                }
+                DialogMessage::CompressFormat(format) => compress.format = format,
+                DialogMessage::CompressLevel(level) => compress.level = level.clamp(1, 9),
+                DialogMessage::CompressPassword(password) => compress.password = password,
+                _ => {}
+            },
+            (Dialog::Password(password), DialogMessage::Text(text)) => {
+                password.password = text;
+                password.wrong = false;
+            }
+            (Dialog::Connect(connect), DialogMessage::ConnectEdited(edited)) => {
+                *connect = Connect {
+                    problem: None,
+                    busy: false,
+                    ..*edited
+                };
+            }
+            (Dialog::OpenWith(open), message) => match message {
+                DialogMessage::OpenWithFilter(filter) => open.filter = filter,
+                DialogMessage::OpenWithSelect(id) => {
+                    open.selected = Some(id);
+                    open.command.clear();
+                }
+                DialogMessage::OpenWithDefault(default) => open.make_default = default,
+                DialogMessage::OpenWithCommand(command) => open.command = command,
+                _ => {}
+            },
+            (Dialog::Choose(choose), DialogMessage::ChooseListed(folder, folders)) => {
+                if choose.folder == folder {
+                    choose.folders = folders;
+                }
+            }
+            (Dialog::Pattern(pattern), DialogMessage::Text(text)) => *pattern = text,
+            (Dialog::BookmarkName { name, .. }, DialogMessage::Text(text)) => *name = text,
+            (Dialog::Properties(properties), message) => match message {
+                DialogMessage::PropertiesPage(page) => {
+                    properties.page = page;
+                    if page == PropertiesPage::Checksums && properties.checksums.is_none() {
+                        self.dialog_message(DialogMessage::ComputeChecksums);
+                    }
+                }
+                DialogMessage::Totals(totals, counting) => {
+                    properties.totals = totals;
+                    properties.counting = counting;
+                }
+                DialogMessage::Mode(mode) => properties.mode = mode & 0o7777,
+                DialogMessage::Recursive(recursive) => properties.recursive = recursive,
+                DialogMessage::ChecksumProgress(progress) => {
+                    properties.checksum_progress = Some(progress);
+                }
+                DialogMessage::Checksums(result) => {
+                    properties.checksum_progress = None;
+                    match result {
+                        Ok(checksums) => properties.checksums = Some(checksums),
+                        Err(failure) => properties.problem = Some(failure.text),
+                    }
+                }
+                DialogMessage::Expected(expected) => properties.expected = expected,
+                DialogMessage::Details(path, details) => {
+                    if properties.entries.iter().any(|entry| entry.path == path) {
+                        properties.details = details;
+                    }
+                }
+                _ => {}
+            },
+            (Dialog::Preferences(preferences), message) => match message {
+                DialogMessage::PreferencesPage(page) => {
+                    preferences.page = page;
+                    preferences.recording = None;
+                    preferences.action = None;
+                }
+                DialogMessage::PreferencesFilter(filter) => preferences.filter = filter,
+                DialogMessage::PreferencesLists {
+                    themes,
+                    icon_themes,
+                } => {
+                    preferences.themes = themes;
+                    preferences.icon_themes = icon_themes;
+                }
+                DialogMessage::Record(command) => preferences.recording = command,
+                DialogMessage::ActionEdited(action) => {
+                    if let Some((_, edited)) = &mut preferences.action {
+                        *edited = *action;
+                    }
+                }
+                DialogMessage::ActionClosed => preferences.action = None,
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    pub(super) fn record_shortcut(
+        &mut self,
+        command: Command,
+        key: &Key,
+        modified: &Key,
+        modifiers: Modifiers,
+    ) {
+        if matches!(
+            key,
+            Key::Named(
+                Named::Control
+                    | Named::Shift
+                    | Named::Alt
+                    | Named::Super
+                    | Named::AltGraph
+                    | Named::Meta
+            )
+        ) {
+            return;
+        }
+        let shortcut = keys::shortcuts(key, modified, modifiers).pop();
+        if let Some(preferences) = self.preferences() {
+            preferences.recording = None;
+        }
+        let Some(shortcut) = shortcut else {
+            return;
+        };
+        let taken = self
+            .keymap
+            .command(&shortcut)
+            .filter(|other| *other != command);
+        let text = shortcut.to_string();
+        let remaining: Option<Vec<String>> = taken.map(|other| {
+            self.keymap
+                .shortcuts(other)
+                .into_iter()
+                .filter(|bound| **bound != shortcut)
+                .map(ToString::to_string)
+                .collect()
+        });
+        self.change_config(|config| {
+            config
+                .keys
+                .insert(command.name().to_string(), vec![text.clone()]);
+            if let (Some(other), Some(remaining)) = (taken, remaining) {
+                config.keys.insert(other.name().to_string(), remaining);
+            }
+        });
+        if let Some(other) = taken {
+            self.toast(
+                ToastKind::Info,
+                format!("{text} was removed from “{}”", other.title()),
+            );
+        }
+    }
+
+    fn submit(&mut self) {
+        let Some(dialog) = self.dialogs.last().cloned() else {
+            return;
+        };
+        match dialog {
+            Dialog::Conflict {
+                job,
+                conflict,
+                name,
+                for_all,
+            } => {
+                let renamed = !name.is_empty() && name != conflict.target.name;
+                let resolution = if renamed {
+                    if zestfiles_core::ops::check_name(&name).is_err() {
+                        return;
+                    }
+                    Resolution::Rename(name)
+                } else if conflict.source.is_dir() && conflict.target.is_dir() {
+                    Resolution::Merge
+                } else {
+                    Resolution::KeepBoth
+                };
+                self.dialogs.pop();
+                self.answer(
+                    job,
+                    Answer::Decision(Decision {
+                        for_all: for_all && !renamed,
+                        resolution,
+                    }),
+                );
+            }
+            Dialog::Failure { job, .. } => {
+                self.dialogs.pop();
+                self.answer(job, Answer::Recovery(OnFailure::Skip));
+            }
+            Dialog::Confirm(confirm) => {
+                self.dialogs.pop();
+                match confirm {
+                    Confirm::Trash(paths) => {
+                        self.start_job(JobSpec::Trash(paths));
+                    }
+                    Confirm::Delete(paths) => self.delete_now(paths),
+                    Confirm::EmptyTrash => {
+                        self.start_job(JobSpec::EmptyTrash);
+                    }
+                    Confirm::Close { .. } => self.handle(Message::CloseNow),
+                }
+            }
+            Dialog::New(new) => {
+                if new.problem.is_some() || new.name.is_empty() {
+                    return;
+                }
+                match new.kind {
+                    NewKind::Folder => self.effects.push(Effect::NewFolder {
+                        pane: new.pane,
+                        parent: new.parent,
+                        name: new.name,
+                    }),
+                    NewKind::File => self.effects.push(Effect::NewFile {
+                        pane: new.pane,
+                        parent: new.parent,
+                        name: new.name,
+                        template: None,
+                        contents: None,
+                    }),
+                    NewKind::FolderWithSelection => {
+                        self.dialogs.pop();
+                        self.start_job(JobSpec::Gather {
+                            parent: new.parent,
+                            name: new.name,
+                            sources: new.sources,
+                        });
+                    }
+                }
+            }
+            Dialog::BulkRename(rename) => {
+                let ready = rename.problem.is_none()
+                    && rename.previews.iter().any(|preview| preview.changed())
+                    && rename
+                        .previews
+                        .iter()
+                        .all(|preview| preview.problem.is_none());
+                if ready {
+                    self.dialogs.pop();
+                    self.effects.push(Effect::BulkRename(rename.previews));
+                }
+            }
+            Dialog::Compress(compress) => {
+                if compress.problem.is_some() || compress.name.is_empty() {
+                    return;
+                }
+                self.dialogs.pop();
+                let extension = compress.format.extension();
+                let suffix = format!(".{extension}");
+                let name = if compress.name.ends_with(&suffix) {
+                    compress.name
+                } else {
+                    compress.name + &suffix
+                };
+                let password = (compress.format.supports_password()
+                    && !compress.password.is_empty())
+                .then_some(compress.password);
+                self.start_job(JobSpec::Compress {
+                    sources: compress.sources,
+                    target: compress.folder.join(name),
+                    compression: Compression {
+                        format: compress.format,
+                        level: Some(compress.level),
+                        password,
+                    },
+                });
+            }
+            Dialog::Password(password) => {
+                if password.password.is_empty() || password.busy {
+                    return;
+                }
+                match password.purpose {
+                    PasswordFor::Extract {
+                        archive,
+                        destination,
+                    } => {
+                        self.dialogs.pop();
+                        self.start_job(JobSpec::Extract {
+                            archive,
+                            destination,
+                            password: Some(password.password),
+                        });
+                    }
+                    PasswordFor::Unlock(device) => {
+                        if let Some(Dialog::Password(open)) = self.dialogs.last_mut() {
+                            open.busy = true;
+                        }
+                        self.effects.push(Effect::Unlock(device, password.password));
+                    }
+                }
+            }
+            Dialog::Connect(connect) => {
+                if connect.busy || connect.uri.trim().is_empty() {
+                    return;
+                }
+                match zestfiles_core::network::normalise_uri(&connect.uri) {
+                    Ok(uri) => {
+                        let credentials = connect.ask_credentials.then_some(connect.credentials);
+                        if connect.remember {
+                            self.remember_server(&uri, &connect.name);
+                        }
+                        self.connect(uri, credentials, OpenIn::Here);
+                    }
+                    Err(error) => {
+                        if let Some(Dialog::Connect(open)) = self.dialogs.last_mut() {
+                            open.problem = Some(error.to_string());
+                        }
+                    }
+                }
+            }
+            Dialog::OpenWith(open) => {
+                if !open.command.trim().is_empty() {
+                    self.dialogs.pop();
+                    let folder = open
+                        .paths
+                        .first()
+                        .and_then(|path| path.parent())
+                        .unwrap_or(Path::new("/"))
+                        .to_path_buf();
+                    self.effects.push(Effect::Shell {
+                        command: open.command,
+                        paths: open.paths,
+                        folder,
+                    });
+                } else if let Some(id) = open.selected {
+                    self.dialogs.pop();
+                    if open.make_default {
+                        self.effects
+                            .push(Effect::SetDefault(vec![open.mime], id.clone()));
+                    }
+                    self.handle(Message::OpenWith {
+                        app: id,
+                        paths: open.paths,
+                    });
+                }
+            }
+            Dialog::Executable(_) => {
+                self.dialog_message(DialogMessage::Execute(RunChoice::Run));
+            }
+            Dialog::Choose(choose) => {
+                self.dialogs.pop();
+                match choose.purpose {
+                    ChooseFor::Transfer { action, paths } => {
+                        self.start_job(JobSpec::Transfer {
+                            action,
+                            sources: paths,
+                            folder: choose.folder,
+                        });
+                    }
+                    ChooseFor::Extract(archives) => {
+                        self.extract(archives, &Destination::Folder(choose.folder));
+                    }
+                }
+            }
+            Dialog::Pattern(pattern) => {
+                self.dialogs.pop();
+                if pattern.is_empty() {
+                    return;
+                }
+                let id = self.pane().id;
+                let count = self
+                    .pane_mut()
+                    .with_selection(|selection, order| selection.select_pattern(order, &pattern));
+                if count == 0 {
+                    self.toast(ToastKind::Info, format!("Nothing matches “{pattern}”"));
+                }
+                self.scroll_to_cursor(id);
+            }
+            Dialog::BookmarkName { uri, name } => {
+                self.dialogs.pop();
+                let mut bookmarks = self.sidebar.bookmarks.clone();
+                if let Some(bookmark) = bookmarks.iter_mut().find(|known| known.uri == uri) {
+                    bookmark.label = (!name.trim().is_empty()).then(|| name.trim().to_string());
+                }
+                self.save_bookmarks(bookmarks);
+            }
+            Dialog::Properties(properties) => {
+                self.dismiss();
+                let changed = properties
+                    .entries
+                    .iter()
+                    .any(|entry| entry.mode != properties.mode);
+                if properties.page != PropertiesPage::Permissions
+                    || !(changed || properties.recursive)
+                {
+                    return;
+                }
+                let paths: Vec<PathBuf> = properties
+                    .entries
+                    .iter()
+                    .map(|entry| entry.path.clone())
+                    .collect();
+                let folders_only = properties.entries.iter().all(|entry| entry.is_dir());
+                let (files, folders) = if folders_only && properties.recursive {
+                    (Some(properties.mode & !0o111), Some(properties.mode))
+                } else {
+                    (Some(properties.mode), Some(properties.mode))
+                };
+                self.start_job(JobSpec::Mode {
+                    paths,
+                    files,
+                    folders,
+                    recursive: properties.recursive,
+                });
+            }
+            Dialog::Preferences(preferences) => {
+                if preferences.action.is_some() {
+                    self.dialog_message(DialogMessage::ActionSaved);
+                }
+            }
+        }
+    }
+
+    fn remember_server(&mut self, uri: &str, name: &str) {
+        let server = Server {
+            name: name.trim().to_string(),
+            uri: uri.to_string(),
+        };
+        self.change_config(|config| {
+            config.servers.retain(|known| known.uri != server.uri);
+            config.servers.push(server);
+        });
+    }
+
+    pub fn connect(&mut self, uri: String, credentials: Option<Credentials>, open: OpenIn) {
+        match self.dialogs.last_mut() {
+            Some(Dialog::Connect(connect)) => {
+                connect.busy = true;
+                connect.problem = None;
+            }
+            _ => self.toast(ToastKind::Info, format!("Connecting to {uri}")),
+        }
+        self.effects.push(Effect::Connect {
+            uri,
+            credentials,
+            open,
+        });
+    }
+
+    pub(super) fn job_message(&mut self, id: u64, message: JobMessage) {
+        let now = self.now;
+        let Some(position) = self.jobs.iter().position(|job| job.id == id) else {
+            return;
+        };
+        let job = &mut self.jobs[position];
+        match message {
+            JobMessage::Progress(progress) => job.update(progress, now),
+            JobMessage::Conflict(conflict) => {
+                job.waiting = true;
+                self.dialogs.push(Dialog::Conflict {
+                    job: id,
+                    name: conflict.suggested_name.clone(),
+                    conflict,
+                    for_all: false,
+                });
+            }
+            JobMessage::Failed { path, text } => {
+                job.waiting = true;
+                self.dialogs.push(Dialog::Failure {
+                    job: id,
+                    path,
+                    text,
+                });
+            }
+            JobMessage::Decide(decision) => job.answer(Answer::Decision(decision)),
+            JobMessage::Recover(choice) => job.answer(Answer::Recovery(choice)),
+            JobMessage::Pause => {
+                job.paused = true;
+                job.control.pause();
+                job.reset_speed();
+            }
+            JobMessage::Resume => {
+                job.paused = false;
+                job.control.resume();
+                job.reset_speed();
+            }
+            JobMessage::Cancel => {
+                job.control.cancel();
+                if job.waiting {
+                    job.answer(Answer::Recovery(OnFailure::Cancel));
+                }
+                self.dialogs.retain(|dialog| {
+                    !matches!(dialog, Dialog::Conflict { job, .. } | Dialog::Failure { job, .. } if *job == id)
+                });
+            }
+            JobMessage::Done(done) => {
+                let job = self.jobs.remove(position);
+                self.dialogs.retain(|dialog| {
+                    !matches!(dialog, Dialog::Conflict { job, .. } | Dialog::Failure { job, .. } if *job == id)
+                });
+                self.job_done(job, *done);
+            }
+        }
+    }
+
+    pub fn go_to_archive_result(&mut self, targets: &[PathBuf]) {
+        if let [target] = targets
+            && target.is_dir()
+        {
+            let id = self.pane().id;
+            self.navigate(id, Location::Path(target.clone()));
+        }
+    }
+}

@@ -54,6 +54,11 @@ impl<T> IoContext<T> for rustix::io::Result<T> {
     }
 }
 
+pub fn is_writable(path: impl AsRef<Path>) -> bool {
+    use rustix::fs::{Access, access};
+    access(path.as_ref(), Access::WRITE_OK).is_ok()
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum State {
     #[default]

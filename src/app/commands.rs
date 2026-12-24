@@ -1,0 +1,538 @@
+use super::dialog::{
+    ChooseFor, Confirm, Connect, Dialog, DialogMessage, NewKind, Preferences, PreferencesPage,
+    Properties, PropertiesPage,
+};
+use super::effect::{Effect, JobSpec};
+use super::menu::{Menu, MenuKey, MenuMessage};
+use super::message::{DropAction, Message, OpenIn, SidebarMessage};
+use super::{App, ToastKind, ids, keys};
+use iced::keyboard::key::Named;
+use iced::keyboard::{Key, Modifiers};
+use iced::{Point, Rectangle};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+use zestfiles_core::archive::Destination;
+use zestfiles_core::config::{Section, ViewMode};
+use zestfiles_core::keymap::Command;
+use zestfiles_core::nav::Location;
+use zestfiles_core::properties::Totals;
+use zestfiles_core::{Control, Entry};
+
+impl App {
+    pub fn command(&mut self, command: Command) {
+        let id = self.pane().id;
+        match command {
+            Command::Open => self.open_selected(OpenIn::Here),
+            Command::OpenInNewTab => self.open_selected(OpenIn::NewTab),
+            Command::OpenInNewWindow => self.open_selected(OpenIn::NewWindow),
+            Command::OpenInOtherPane => self.open_selected(OpenIn::OtherPane),
+            Command::OpenWith => self.open_with(),
+            Command::OpenTerminal => {
+                let folder = self.terminal_folder();
+                self.effects.push(Effect::Terminal(
+                    folder,
+                    self.config.behaviour.terminal.clone(),
+                ));
+            }
+            Command::Back => self.step_history(id, false),
+            Command::Forward => self.step_history(id, true),
+            Command::Up => self.go_up(id),
+            Command::Home => {
+                let home = self.env.home.clone();
+                self.navigate(id, Location::Path(home));
+            }
+            Command::Reload => self.reload_all(),
+            Command::EditLocation => self.edit_location(),
+            Command::Search => self.open_search(),
+            Command::Filter => self.open_filter(),
+            Command::NewTab => {
+                let location = self.pane().location().clone();
+                self.add_tab(location);
+            }
+            Command::CloseTab => {
+                let index = self.active;
+                self.close_tab(index);
+            }
+            Command::ReopenTab => self.reopen_tab(),
+            Command::NextTab => self.step_tab(1),
+            Command::PreviousTab => self.step_tab(-1),
+            Command::NewWindow => {
+                let location = self.pane().location().to_text();
+                self.effects.push(Effect::NewWindow(Some(location)));
+            }
+            Command::CloseWindow => self.handle(Message::CloseRequested),
+            Command::SplitView => self.toggle_split(),
+            Command::OtherPane => {
+                let tab = self.tab_mut();
+                if tab.panes.len() > 1 {
+                    tab.focused = 1 - tab.focused.min(1);
+                }
+            }
+            Command::Cut => self.copy_selection(true),
+            Command::Copy => self.copy_selection(false),
+            Command::Paste => self.paste(false),
+            Command::PasteLink => self.paste(true),
+            Command::CopyPath => {
+                let mut paths = self.pane().selected_paths();
+                if paths.is_empty() {
+                    paths.extend(self.pane().folder().map(Path::to_path_buf));
+                }
+                let text: Vec<String> = paths
+                    .iter()
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .collect();
+                self.copy_text(text);
+            }
+            Command::CopyName => {
+                let names = self
+                    .pane()
+                    .selected()
+                    .into_iter()
+                    .map(|entry| entry.name.clone())
+                    .collect();
+                self.copy_text(names);
+            }
+            Command::CopyToOtherPane => self.send_to_other(DropAction::Copy),
+            Command::MoveToOtherPane => self.send_to_other(DropAction::Move),
+            Command::CopyTo | Command::MoveTo => {
+                let paths = self.pane().selected_paths();
+                if !paths.is_empty() {
+                    self.choose_folder(ChooseFor::Transfer {
+                        action: if command == Command::CopyTo {
+                            DropAction::Copy
+                        } else {
+                            DropAction::Move
+                        },
+                        paths,
+                    });
+                }
+            }
+            Command::Duplicate => {
+                let paths = self.pane().selected_paths();
+                if !paths.is_empty() && self.writable_folder().is_some() {
+                    self.start_job(JobSpec::Duplicate(paths));
+                }
+            }
+            Command::CreateLink => {
+                let sources = self.pane().selected_paths();
+                if !sources.is_empty()
+                    && let Some(folder) = self.writable_folder()
+                {
+                    self.start_job(JobSpec::Transfer {
+                        action: DropAction::Link,
+                        sources,
+                        folder,
+                    });
+                }
+            }
+            Command::Rename => self.start_rename(),
+            Command::NewFolder => self.new_item(NewKind::Folder),
+            Command::NewFolderWithSelection => self.new_item(NewKind::FolderWithSelection),
+            Command::NewFile => self.new_item(NewKind::File),
+            Command::Trash => self.trash_selection(),
+            Command::Delete => self.delete_selection(),
+            Command::Restore => {
+                let pane = self.pane();
+                let items: Vec<_> = pane
+                    .selected()
+                    .into_iter()
+                    .filter_map(|entry| pane.trashed.get(&entry.path).cloned())
+                    .collect();
+                if !items.is_empty() {
+                    self.start_job(JobSpec::Restore(items));
+                }
+            }
+            Command::EmptyTrash => self.dialogs.push(Dialog::Confirm(Confirm::EmptyTrash)),
+            Command::Undo => match self.journal.take_undo() {
+                Some(record) => {
+                    self.start_job(JobSpec::Undo(Box::new(record)));
+                }
+                None => self.toast(ToastKind::Info, "Nothing to undo"),
+            },
+            Command::Redo => match self.journal.take_redo() {
+                Some(record) => {
+                    self.start_job(JobSpec::Redo(Box::new(record)));
+                }
+                None => self.toast(ToastKind::Info, "Nothing to redo"),
+            },
+            Command::SelectAll => self
+                .pane_mut()
+                .with_selection(|selection, order| selection.select_all(order)),
+            Command::SelectNone => self.pane_mut().selection.clear(),
+            Command::InvertSelection => self
+                .pane_mut()
+                .with_selection(|selection, order| selection.invert(order)),
+            Command::SelectPattern => {
+                self.dialogs.push(Dialog::Pattern(String::new()));
+                self.effects.push(Effect::Focus(ids::dialog()));
+            }
+            Command::ExtractHere => {
+                let archives = self.selected_archives();
+                if self.writable_folder().is_some() {
+                    self.extract(archives, &Destination::Here);
+                }
+            }
+            Command::ExtractToFolder => {
+                let archives = self.selected_archives();
+                if self.writable_folder().is_some() {
+                    self.extract(archives, &Destination::OwnFolder);
+                }
+            }
+            Command::ExtractTo => {
+                let archives = self.selected_archives();
+                if !archives.is_empty() {
+                    self.choose_folder(ChooseFor::Extract(archives));
+                }
+            }
+            Command::Compress => self.open_compress(),
+            Command::Properties => {
+                let mut entries: Vec<Entry> = self.pane().selected().into_iter().cloned().collect();
+                if entries.is_empty()
+                    && let Some(folder) = self.pane().folder()
+                {
+                    entries.extend(zestfiles_core::entry::read(folder).ok());
+                }
+                if !entries.is_empty() {
+                    self.open_properties(entries);
+                }
+            }
+            Command::IconView => self.set_mode(id, ViewMode::Icons),
+            Command::CompactView => self.set_mode(id, ViewMode::Compact),
+            Command::DetailsView => self.set_mode(id, ViewMode::Details),
+            Command::ZoomIn => self.zoom(id, 1),
+            Command::ZoomOut => self.zoom(id, -1),
+            Command::ZoomReset => self.reset_zoom(id),
+            Command::ToggleHidden => {
+                self.change_config(|config| config.view.show_hidden = !config.view.show_hidden);
+            }
+            Command::ToggleSidebar => {
+                self.change_config(|config| config.interface.sidebar = !config.interface.sidebar);
+            }
+            Command::ToggleTree => {
+                self.change_config(|config| config.interface.tree = !config.interface.tree);
+            }
+            Command::TogglePreview => {
+                self.change_config(|config| config.interface.preview = !config.interface.preview);
+            }
+            Command::ToggleStatusBar => {
+                self.change_config(|config| {
+                    config.interface.status_bar = !config.interface.status_bar;
+                });
+            }
+            Command::ToggleThumbnails => {
+                self.change_config(|config| config.view.thumbnails = !config.view.thumbnails);
+            }
+            Command::AddBookmark => {
+                let selected: Vec<PathBuf> = self
+                    .pane()
+                    .selected()
+                    .into_iter()
+                    .filter(|entry| entry.is_dir())
+                    .map(|entry| entry.path.clone())
+                    .collect();
+                let folders = if selected.is_empty() {
+                    self.pane()
+                        .folder()
+                        .map(Path::to_path_buf)
+                        .into_iter()
+                        .collect()
+                } else {
+                    selected
+                };
+                for folder in folders {
+                    self.sidebar_message(SidebarMessage::AddBookmark(folder));
+                }
+            }
+            Command::ConnectServer => {
+                self.dialogs.push(Dialog::Connect(Connect::default()));
+                self.effects.push(Effect::Focus(ids::dialog()));
+            }
+            Command::Preferences => self.open_preferences(PreferencesPage::Appearance),
+            Command::Shortcuts => self.open_preferences(PreferencesPage::Shortcuts),
+            Command::Menu => {
+                let point = self.menu_point();
+                self.menu = Some(Menu::new(point, self.context_menu()));
+            }
+            Command::Cancel => self.cancel(),
+        }
+    }
+
+    fn copy_text(&mut self, lines: Vec<String>) {
+        if !lines.is_empty() {
+            self.effects.push(Effect::CopyText(lines.join("\n")));
+        }
+    }
+
+    fn menu_point(&self) -> Point {
+        let sidebar = if self.config.interface.sidebar {
+            self.config.interface.sidebar_width
+        } else {
+            0.0
+        };
+        let origin = Point::new(sidebar, super::TOOLBAR_HEIGHT);
+        let pane = self.pane();
+        pane.selection
+            .cursor()
+            .filter(|path| pane.selection.contains(path))
+            .and_then(|path| pane.index_of(path))
+            .and_then(|index| pane.geometry(&self.config).rect(index))
+            .map_or(origin, |rect: Rectangle| {
+                Point::new(
+                    origin.x + rect.center_x(),
+                    origin.y + (rect.center_y() - pane.offset).max(0.0),
+                )
+            })
+    }
+
+    fn send_to_other(&mut self, action: DropAction) {
+        let sources = self.pane().selected_paths();
+        let Some(folder) = self
+            .tab()
+            .other()
+            .and_then(|pane| pane.folder())
+            .map(Path::to_path_buf)
+        else {
+            self.toast(ToastKind::Info, "Split the view first");
+            return;
+        };
+        if !sources.is_empty() {
+            self.start_job(JobSpec::Transfer {
+                action,
+                sources,
+                folder,
+            });
+        }
+    }
+
+    pub fn open_preferences(&mut self, page: PreferencesPage) {
+        self.dialogs
+            .retain(|dialog| !matches!(dialog, Dialog::Preferences(_)));
+        self.dialogs.push(Dialog::Preferences(Preferences {
+            page,
+            ..Preferences::default()
+        }));
+        self.effects.push(Effect::PreferencesLists);
+    }
+
+    pub fn open_properties(&mut self, entries: Vec<Entry>) {
+        self.dialog_control.cancel();
+        self.dialog_control = Control::default();
+        let paths: Vec<PathBuf> = entries.iter().map(|entry| entry.path.clone()).collect();
+        self.effects
+            .push(Effect::Totals(paths, self.dialog_control.clone()));
+        let mut opens_with = None;
+        if let [entry] = entries.as_slice()
+            && !entry.is_dir()
+        {
+            self.effects.push(Effect::Details(
+                Box::new(entry.clone()),
+                self.dialog_control.clone(),
+            ));
+            opens_with = self
+                .apps
+                .default_for(&entry.mime)
+                .map(|app| app.name.clone());
+        }
+        self.dialogs.push(Dialog::Properties(Box::new(Properties {
+            mode: entries.first().map_or(0, |entry| entry.mode),
+            entries,
+            page: PropertiesPage::General,
+            totals: Totals::default(),
+            counting: true,
+            recursive: false,
+            checksums: None,
+            checksum_progress: None,
+            expected: String::new(),
+            details: Vec::new(),
+            opens_with,
+            problem: None,
+        })));
+    }
+
+    fn cancel(&mut self) {
+        let id = self.pane().id;
+        if self.menu.take().is_some() || self.drag.take().is_some() {
+            return;
+        }
+        let pane = self.pane_mut();
+        if pane.rename.take().is_some() || pane.location_edit.take().is_some() {
+            return;
+        }
+        if pane.filter.is_some() {
+            self.handle(Message::Pane(id, super::message::PaneMessage::FilterClosed));
+        } else if pane.search.is_some() {
+            self.handle(Message::Pane(id, super::message::PaneMessage::SearchClosed));
+        } else if !pane.selection.is_empty() {
+            pane.selection.clear();
+        } else if self.clipboard.as_ref().is_some_and(|files| files.cut) {
+            self.clipboard = None;
+            self.effects.push(Effect::ClearClipboard);
+        }
+    }
+
+    pub(super) fn key(
+        &mut self,
+        key: &Key,
+        modified: &Key,
+        modifiers: Modifiers,
+        text: Option<&str>,
+    ) {
+        if let Some(Dialog::Preferences(Preferences {
+            recording: Some(command),
+            ..
+        })) = self.dialogs.last()
+        {
+            let command = *command;
+            self.record_shortcut(command, key, modified, modifiers);
+            return;
+        }
+        if let Some(menu) = &mut self.menu {
+            let key = match key {
+                Key::Named(Named::ArrowUp) => MenuKey::Up,
+                Key::Named(Named::ArrowDown) => MenuKey::Down,
+                Key::Named(Named::ArrowLeft) => MenuKey::Left,
+                Key::Named(Named::ArrowRight) => MenuKey::Right,
+                Key::Named(Named::Enter) => MenuKey::Enter,
+                Key::Named(Named::Escape) => {
+                    self.menu = None;
+                    return;
+                }
+                _ => return,
+            };
+            if let Some(chosen) = menu.key(key) {
+                self.menu_message(MenuMessage::Choose(chosen));
+            }
+            return;
+        }
+        if !self.dialogs.is_empty() {
+            match key {
+                Key::Named(Named::Escape) => self.dialog_message(DialogMessage::Close),
+                Key::Named(Named::Enter) => self.dialog_message(DialogMessage::Submit),
+                Key::Named(Named::Tab) => {
+                    self.effects.push(Effect::FocusNext(!modifiers.shift()));
+                }
+                _ => {}
+            }
+            return;
+        }
+        if self.pane().location_edit.is_some()
+            && matches!(key, Key::Named(Named::ArrowUp | Named::ArrowDown))
+        {
+            let id = self.pane().id;
+            let by = if *key == Key::Named(Named::ArrowDown) {
+                1
+            } else {
+                -1
+            };
+            self.handle(Message::Pane(
+                id,
+                super::message::PaneMessage::CompletionStep(by),
+            ));
+            return;
+        }
+        let now = Instant::now();
+        let typing = self.pane().is_typing(now)
+            && !modifiers.control()
+            && !modifiers.alt()
+            && !modifiers.logo();
+        let typed = text.filter(|text| {
+            !modifiers.control()
+                && !modifiers.alt()
+                && !modifiers.logo()
+                && text.chars().all(|letter| !letter.is_control())
+        });
+        if typing && let Some(text) = typed {
+            self.type_ahead(text, now);
+            return;
+        }
+        let shortcuts = keys::shortcuts(key, modified, modifiers);
+        if let Some(command) = shortcuts
+            .iter()
+            .find_map(|shortcut| self.keymap.command(shortcut))
+        {
+            self.command(command);
+            return;
+        }
+        if let Some(index) = self.config.actions.iter().position(|action| {
+            zestfiles_core::keymap::Shortcut::parse(&action.shortcut)
+                .is_some_and(|shortcut| shortcuts.contains(&shortcut))
+        }) {
+            self.run_action(index);
+            return;
+        }
+        if let Some(motion) = keys::motion(key) {
+            let config = self.config.clone();
+            let id = self.pane().id;
+            let pane = self.pane_mut();
+            let layout = pane.layout(&config);
+            if modifiers.control() && !modifiers.shift() {
+                return;
+            }
+            pane.with_selection(|selection, order| {
+                selection.step(order, motion, layout, modifiers.shift());
+            });
+            self.scroll_to_cursor(id);
+            return;
+        }
+        if *key == Key::Named(Named::Space) || typed == Some(" ") {
+            let pane = self.pane_mut();
+            if modifiers.control() {
+                if let Some(path) = pane.selection.cursor().map(Path::to_path_buf) {
+                    pane.selection.toggle(&path);
+                }
+            } else {
+                self.command(Command::TogglePreview);
+            }
+            return;
+        }
+        if let Some(text) = typed {
+            self.type_ahead(text, now);
+        }
+    }
+
+    fn type_ahead(&mut self, text: &str, now: Instant) {
+        let id = self.pane().id;
+        let pane = self.pane_mut();
+        let typed = pane.typed(text, now);
+        pane.with_selection(|selection, order| selection.type_ahead(order, &typed));
+        self.scroll_to_cursor(id);
+    }
+
+    pub(super) fn refresh_preview(&mut self) {
+        if !self.config.interface.preview {
+            self.preview_path = None;
+            return;
+        }
+        let selected = self.pane().selected();
+        let entry = match selected.as_slice() {
+            [entry] => Some((*entry).clone()),
+            _ => None,
+        };
+        let path = entry.as_ref().map(|entry| entry.path.clone());
+        if path == self.preview_path {
+            return;
+        }
+        self.preview_control.cancel();
+        self.preview_control = Control::default();
+        self.preview_path = path;
+        self.preview = None;
+        if let Some(entry) = entry {
+            let wanted = self.config.view.thumbnails
+                && !self.thumbs.contains_key(&entry.path)
+                && self.env.thumbnailer.supports(&entry.mime);
+            if wanted {
+                self.thumbs_stale = true;
+            }
+            self.effects.push(Effect::Preview(
+                Box::new(entry),
+                self.preview_control.clone(),
+            ));
+        }
+    }
+
+    pub fn toggle_section(&mut self, section: Section) {
+        if !self.sidebar.collapsed.remove(&section) {
+            self.sidebar.collapsed.insert(section);
+        }
+    }
+}

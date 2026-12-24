@@ -1,0 +1,182 @@
+use crate::app::effect::{Answer, Answers, JobSpec};
+use crate::app::message::JobId;
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use zestfiles_core::{Control, Progress};
+
+pub struct Job {
+    pub id: JobId,
+    pub title: String,
+    pub spec: JobSpec,
+    pub control: Control,
+    pub progress: Progress,
+    pub started: Instant,
+    pub paused: bool,
+    pub waiting: bool,
+    pub clears_clipboard: bool,
+    samples: VecDeque<(Instant, u64)>,
+    answer: Sender<Answer>,
+}
+
+impl Job {
+    pub fn new(id: JobId, title: String, spec: JobSpec, now: Instant) -> (Self, Answers) {
+        let (answer, answers) = channel();
+        (
+            Self {
+                id,
+                title,
+                spec,
+                control: Control::default(),
+                progress: Progress::default(),
+                started: now,
+                paused: false,
+                waiting: false,
+                clears_clipboard: false,
+                samples: VecDeque::new(),
+                answer,
+            },
+            Answers(Arc::new(Mutex::new(answers))),
+        )
+    }
+
+    pub fn answer(&mut self, answer: Answer) {
+        self.waiting = false;
+        let _ = self.answer.send(answer);
+    }
+
+    pub fn update(&mut self, progress: Progress, now: Instant) {
+        self.samples.push_back((now, progress.done_bytes));
+        while self.samples.len() > 2
+            && self
+                .samples
+                .front()
+                .is_some_and(|(at, _)| now.duration_since(*at) > Duration::from_secs(5))
+        {
+            self.samples.pop_front();
+        }
+        self.progress = progress;
+    }
+
+    pub fn reset_speed(&mut self) {
+        self.samples.clear();
+    }
+
+    pub fn speed(&self) -> Option<u64> {
+        let (first, start) = self.samples.front()?;
+        let (last, end) = self.samples.back()?;
+        let elapsed = last.duration_since(*first).as_secs_f64();
+        (elapsed > 0.4 && end > start).then(|| ((end - start) as f64 / elapsed) as u64)
+    }
+
+    pub fn remaining(&self) -> Option<Duration> {
+        let left = self
+            .progress
+            .total_bytes
+            .checked_sub(self.progress.done_bytes)?;
+        let speed = self.speed().filter(|speed| *speed > 0)?;
+        Some(Duration::from_secs(left / speed))
+    }
+
+    pub fn visible(&self, now: Instant) -> bool {
+        self.waiting || now.duration_since(self.started) > Duration::from_millis(400)
+    }
+}
+
+impl JobSpec {
+    pub fn title(&self) -> String {
+        let count = |paths: &[PathBuf]| match paths {
+            [one] => format!("“{}”", zestfiles_core::entry::display_name(one)),
+            many => zestfiles_core::format::count(many.len(), "item", "items"),
+        };
+        let name = |path: &Path| zestfiles_core::entry::display_name(path);
+        match self {
+            Self::Transfer {
+                action,
+                sources,
+                folder,
+            } => {
+                use crate::app::message::DropAction;
+                let verb = match action {
+                    DropAction::Copy => "Copy",
+                    DropAction::Move => "Move",
+                    DropAction::Link => "Link",
+                };
+                format!("{verb} {} to {}", count(sources), name(folder))
+            }
+            Self::Duplicate(paths) => format!("Duplicate {}", count(paths)),
+            Self::Trash(paths) => format!("Trash {}", count(paths)),
+            Self::Delete(paths) => format!("Delete {}", count(paths)),
+            Self::EmptyTrash => "Empty trash".into(),
+            Self::Restore(items) => format!(
+                "Restore {}",
+                zestfiles_core::format::count(items.len(), "item", "items")
+            ),
+            Self::Erase(items) => format!(
+                "Delete {}",
+                zestfiles_core::format::count(items.len(), "item", "items")
+            ),
+            Self::Extract { archive, .. } => format!("Extract “{}”", name(archive)),
+            Self::Compress { target, .. } => format!("Create “{}”", name(target)),
+            Self::Gather { name, .. } => format!("Move to new folder “{name}”"),
+            Self::Mode { paths, .. } => format!("Change permissions of {}", count(paths)),
+            Self::Undo(record) => format!("Undo {}", record.label),
+            Self::Redo(record) => format!("Redo {}", record.label),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn job(now: Instant) -> Job {
+        Job::new(1, "Copy".into(), JobSpec::EmptyTrash, now).0
+    }
+
+    fn bytes(done: u64, total: u64) -> Progress {
+        Progress {
+            done_bytes: done,
+            total_bytes: total,
+            ..Progress::default()
+        }
+    }
+
+    #[test]
+    fn speed_and_time_left_come_from_recent_samples() {
+        let start = Instant::now();
+        let mut job = job(start);
+        assert_eq!(job.speed(), None);
+        for second in 0..20 {
+            let rate = if second < 10 { 1 } else { 100 };
+            job.update(
+                bytes(job.progress.done_bytes + rate, 2000),
+                start + Duration::from_secs(second),
+            );
+        }
+        assert_eq!(job.speed(), Some(100));
+        assert_eq!(job.remaining(), Some(Duration::from_secs(9)));
+    }
+
+    #[test]
+    fn a_stalled_job_shows_no_time_left() {
+        let start = Instant::now();
+        let mut job = job(start);
+        job.update(bytes(10, 100), start);
+        job.update(bytes(10, 100), start + Duration::from_secs(2));
+        assert_eq!(job.speed(), None);
+        assert_eq!(job.remaining(), None);
+    }
+
+    #[test]
+    fn short_jobs_stay_out_of_sight() {
+        let start = Instant::now();
+        let mut job = job(start);
+        assert!(!job.visible(start + Duration::from_millis(100)));
+        assert!(job.visible(start + Duration::from_secs(1)));
+        job.waiting = true;
+        assert!(job.visible(start));
+    }
+}

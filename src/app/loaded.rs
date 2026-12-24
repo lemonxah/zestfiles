@@ -1,0 +1,450 @@
+use super::dialog::{Connect, Dialog, Password, PasswordFor};
+use super::effect::{Effect, JobSpec};
+use super::jobs::Job;
+use super::message::{Failure, FailureKind, JobDone, Loaded, Message, PaneId};
+use super::{App, Thumb, ToastKind, ids};
+use crate::ui::icons::Icons;
+use crate::ui::style::Style;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use zestfiles_core::entry::display_name;
+use zestfiles_core::format::count;
+use zestfiles_core::keymap::Command;
+use zestfiles_core::nav::Location;
+use zestfiles_core::undo::{Change, Record};
+
+fn touched(changes: &[Change]) -> HashSet<PathBuf> {
+    let mut folders = HashSet::new();
+    let mut add = |path: &Path| {
+        if let Some(parent) = path.parent() {
+            folders.insert(parent.to_path_buf());
+        }
+    };
+    for change in changes {
+        match change {
+            Change::Created(path) | Change::Mode { path, .. } => add(path),
+            Change::Copied { to, .. } => add(to),
+            Change::Moved { from, to } => {
+                add(from);
+                add(to);
+            }
+            Change::Linked { link, .. } => add(link),
+            Change::Trashed(item) | Change::Restored(item) => {
+                add(&item.original);
+                add(&item.file);
+            }
+        }
+    }
+    folders
+}
+
+impl App {
+    fn record(&mut self, label: impl Into<String>, changes: Vec<Change>) {
+        if !changes.is_empty() {
+            self.journal.push(Record {
+                label: label.into(),
+                changes,
+            });
+        }
+    }
+
+    pub(super) fn job_done(&mut self, job: Job, done: JobDone) {
+        let mut folders = touched(&done.changes);
+        match &job.spec {
+            JobSpec::Transfer {
+                sources, folder, ..
+            } => {
+                folders.insert(folder.clone());
+                folders.extend(
+                    sources
+                        .iter()
+                        .filter_map(|path| path.parent().map(Path::to_path_buf)),
+                );
+            }
+            JobSpec::Trash(paths) | JobSpec::Delete(paths) => folders.extend(
+                paths
+                    .iter()
+                    .filter_map(|path| path.parent().map(Path::to_path_buf)),
+            ),
+            JobSpec::Undo(record) | JobSpec::Redo(record) => {
+                folders.extend(touched(&record.changes));
+            }
+            _ => {}
+        }
+        folders.extend(
+            done.touched
+                .iter()
+                .filter_map(|path| path.parent().map(Path::to_path_buf)),
+        );
+
+        let trashed = done
+            .changes
+            .iter()
+            .filter(|change| matches!(change, Change::Trashed(_)))
+            .count();
+        match &job.spec {
+            JobSpec::Undo(_) | JobSpec::Redo(_) => {
+                if let Some(record) = done.reverted {
+                    if matches!(job.spec, JobSpec::Undo(_)) {
+                        self.journal.finish_undo(*record);
+                    } else {
+                        self.journal.finish_redo(*record);
+                    }
+                }
+            }
+            _ => {
+                let title = job.spec.title();
+                let mut letters = title.chars();
+                let label: String = letters
+                    .next()
+                    .map(|first| first.to_lowercase().chain(letters).collect())
+                    .unwrap_or_default();
+                self.record(label, done.changes);
+            }
+        }
+        if job.clears_clipboard && done.error.is_none() && !done.cancelled {
+            self.clipboard = None;
+            self.effects.push(Effect::ClearClipboard);
+        }
+
+        let folders: Vec<PathBuf> = folders.into_iter().collect();
+        self.reload_showing(&folders, &done.targets);
+        self.effects.push(Effect::LoadPlaces);
+
+        let failures = done.failed.len();
+        match (&job.spec, &done.error) {
+            (
+                JobSpec::Extract {
+                    archive,
+                    destination,
+                    ..
+                },
+                Some(Failure {
+                    kind: kind @ (FailureKind::PasswordNeeded | FailureKind::WrongPassword),
+                    ..
+                }),
+            ) => {
+                self.dialogs.push(Dialog::Password(Password {
+                    purpose: PasswordFor::Extract {
+                        archive: archive.clone(),
+                        destination: destination.clone(),
+                    },
+                    password: String::new(),
+                    wrong: *kind == FailureKind::WrongPassword,
+                    busy: false,
+                }));
+                self.effects.push(Effect::Focus(ids::dialog()));
+                return;
+            }
+            (_, Some(failure)) if failure.kind != FailureKind::Cancelled => {
+                self.toast(ToastKind::Error, failure.text.clone());
+            }
+            (_, Some(_)) => self.toast(ToastKind::Info, format!("{} was cancelled", job.title)),
+            _ if done.cancelled => {
+                self.toast(ToastKind::Info, format!("{} was cancelled", job.title));
+            }
+            _ if failures > 0 => {
+                let (path, text) = &done.failed[0];
+                let text = if path.as_os_str().is_empty() || failures == 1 {
+                    text.clone()
+                } else {
+                    format!("{} failed. First: {text}", count(failures, "item", "items"))
+                };
+                self.toast(ToastKind::Error, text);
+            }
+            (JobSpec::Trash(_), _) if trashed > 0 => self.toast_with(
+                ToastKind::Success,
+                format!("{} moved to trash", count(trashed, "item", "items")),
+                Some(("Undo".into(), Message::Command(Command::Undo))),
+            ),
+            (JobSpec::Undo(record), _) => {
+                self.toast(ToastKind::Success, format!("Undid {}", record.label));
+            }
+            (JobSpec::Redo(record), _) => {
+                self.toast(ToastKind::Success, format!("Redid {}", record.label));
+            }
+            (JobSpec::Extract { .. }, _) if self.config.behaviour.open_extracted => {
+                self.go_to_archive_result(&done.targets);
+            }
+            _ => {}
+        }
+        let long = self.now.duration_since(job.started).as_secs()
+            >= self.config.behaviour.notify_after_seconds;
+        if long && !self.focused && self.config.behaviour.notify_after_seconds > 0 {
+            self.effects.push(Effect::Notify {
+                title: match &done.error {
+                    None if failures == 0 && !done.cancelled => "Finished".into(),
+                    _ => "Not finished".into(),
+                },
+                text: job.title,
+            });
+        }
+    }
+
+    fn changed(&mut self, paths: &[PathBuf]) {
+        let theme_file = self
+            .env
+            .themes
+            .join(format!("{}.toml", self.config.appearance.theme));
+        let trash = self.env.trash.folders();
+        let mut folders = Vec::new();
+        for path in paths {
+            if *path == self.env.config_file {
+                self.effects.push(Effect::LoadConfig);
+            } else if *path == theme_file {
+                self.effects
+                    .push(Effect::LoadTheme(self.config.appearance.theme.clone()));
+            } else if *path == self.env.bookmarks_file {
+                self.effects.push(Effect::LoadPlaces);
+            } else if path.starts_with("/proc") {
+                self.effects.push(Effect::LoadDevices);
+                self.effects.push(Effect::LoadShares);
+            } else if trash.iter().any(|trash| path.starts_with(trash)) {
+                self.effects.push(Effect::LoadPlaces);
+                folders.push(path.clone());
+            } else {
+                folders.push(path.clone());
+                folders.extend(path.parent().map(Path::to_path_buf));
+            }
+        }
+        if self.env.system
+            && zestfiles_core::icons::watch_paths(self.icons.name())
+                .iter()
+                .any(|watched| paths.iter().any(|path| path.starts_with(watched)))
+        {
+            self.effects
+                .push(Effect::LoadIcons(self.config.appearance.icon_theme.clone()));
+        }
+        if folders.is_empty() {
+            return;
+        }
+        let panes: Vec<PaneId> = self
+            .tabs
+            .iter()
+            .flat_map(|tab| &tab.panes)
+            .filter(|pane| match pane.location() {
+                Location::Path(path) => pane.search.is_none() && folders.contains(path),
+                Location::Trash => folders
+                    .iter()
+                    .any(|folder| trash.iter().any(|trash| folder.starts_with(trash))),
+                _ => false,
+            })
+            .map(|pane| pane.id)
+            .collect();
+        for id in panes {
+            self.load(id);
+        }
+        if self.config.interface.tree {
+            let hidden = self.config.view.show_hidden;
+            let open: Vec<PathBuf> = self
+                .sidebar
+                .tree_open
+                .iter()
+                .filter(|folder| folders.contains(folder))
+                .cloned()
+                .collect();
+            for folder in open {
+                self.effects.push(Effect::Tree(folder, hidden));
+            }
+        }
+    }
+
+    pub(super) fn loaded(&mut self, loaded: Loaded) {
+        match loaded {
+            Loaded::Changed(paths) => self.changed(&paths),
+            Loaded::Config(Ok((config, warnings))) => {
+                self.configure(*config, false);
+                for warning in warnings {
+                    self.toast(ToastKind::Error, warning);
+                }
+            }
+            Loaded::Config(Err(failure)) => self.toast(ToastKind::Error, failure.text),
+            Loaded::Theme(theme, warning) => {
+                self.theme = *theme;
+                self.style = Style::new(&self.theme, &self.config);
+                if let Some(warning) = warning {
+                    self.toast(ToastKind::Error, warning);
+                }
+            }
+            Loaded::Icons(theme) => {
+                self.icons = Icons::new(theme);
+                self.effects.push(Effect::Watch(self.watched()));
+            }
+            Loaded::Apps(apps) => self.apps = apps,
+            Loaded::Places {
+                bookmarks,
+                trash_empty,
+            } => {
+                self.sidebar.bookmarks = bookmarks;
+                self.sidebar.trash_empty = trash_empty;
+            }
+            Loaded::Devices(devices) => {
+                self.sidebar.devices = devices;
+                self.sidebar.busy.clear();
+            }
+            Loaded::Shares(shares) => self.sidebar.shares = shares,
+            Loaded::Hosts(hosts) => {
+                self.sidebar.hosts = hosts;
+                self.sidebar.discovering = false;
+                self.sidebar.discovered = true;
+            }
+            Loaded::Tree(folder, children) => {
+                if self.sidebar.tree_open.contains(&folder) {
+                    self.sidebar.tree.insert(folder, children);
+                }
+            }
+            Loaded::Thumbnail { path, thumbnail } => match thumbnail {
+                None => {
+                    if self.thumbs.get(&path) == Some(&Thumb::Waiting) {
+                        self.thumbs.remove(&path);
+                    }
+                }
+                Some(file) if file.as_os_str().is_empty() => {
+                    self.thumbs.insert(path, Thumb::Missing);
+                }
+                Some(file) => {
+                    let handle = iced::widget::image::Handle::from_path(&file);
+                    self.thumbs.insert(path, Thumb::Ready(file, handle));
+                }
+            },
+            Loaded::Preview(path, preview) => {
+                if self.preview_path.as_ref() == Some(&path) {
+                    self.preview = Some((path, *preview));
+                }
+            }
+            Loaded::Clipboard {
+                pane,
+                link,
+                contents,
+            } => match contents {
+                Ok(contents) => self.pasted(pane, link, contents),
+                Err(failure) => self.toast(ToastKind::Error, failure.text),
+            },
+            Loaded::ClipboardChanged => self.clipboard = None,
+            Loaded::Arrived(open, result) => {
+                self.effects.push(Effect::LoadDevices);
+                self.effects.push(Effect::LoadShares);
+                match result {
+                    Ok(location) => {
+                        if matches!(
+                            self.dialogs.last(),
+                            Some(
+                                Dialog::Connect(_)
+                                    | Dialog::Password(Password {
+                                        purpose: PasswordFor::Unlock(_),
+                                        ..
+                                    })
+                            )
+                        ) {
+                            self.dialogs.pop();
+                        }
+                        self.toasts
+                            .retain(|toast| !toast.text.starts_with("Connecting to "));
+                        self.go(open, location);
+                    }
+                    Err(failure) => self.toast(ToastKind::Error, failure.text),
+                }
+            }
+            Loaded::ConnectFailed { uri, failure } => self.connect_failed(uri, failure),
+            Loaded::UnlockFailed(failure) => {
+                let mut told = false;
+                if let Some(Dialog::Password(password)) = self.dialogs.last_mut() {
+                    password.busy = false;
+                    password.wrong = failure.kind == FailureKind::WrongPassword;
+                    told = password.wrong;
+                }
+                if !told {
+                    self.toast(ToastKind::Error, failure.text);
+                }
+            }
+            Loaded::Created { pane, result, .. } => match result {
+                Ok((path, change)) => {
+                    if matches!(self.dialogs.last(), Some(Dialog::New(_))) {
+                        self.dialogs.pop();
+                    }
+                    self.record(format!("create “{}”", display_name(&path)), vec![change]);
+                    self.show_new(pane, &path);
+                }
+                Err(failure) => match self.dialogs.last_mut() {
+                    Some(Dialog::New(new)) => new.problem = Some(failure.text),
+                    _ => self.toast(ToastKind::Error, failure.text),
+                },
+            },
+            Loaded::Renamed(pane, result) => match result {
+                Ok((path, change)) => {
+                    self.record(format!("rename to “{}”", display_name(&path)), vec![change]);
+                    self.show_new(pane, &path);
+                }
+                Err(failure) => self.toast(ToastKind::Error, failure.text),
+            },
+            Loaded::BulkRenamed(result) => match result {
+                Ok(changes) => {
+                    let folders: Vec<PathBuf> = touched(&changes).into_iter().collect();
+                    let targets: Vec<PathBuf> = changes
+                        .iter()
+                        .filter_map(|change| match change {
+                            Change::Moved { to, .. } => Some(to.clone()),
+                            _ => None,
+                        })
+                        .collect();
+                    let label = format!("rename {}", count(targets.len(), "item", "items"));
+                    self.record(label, changes);
+                    self.reload_showing(&folders, &targets);
+                }
+                Err(failure) => self.toast(ToastKind::Error, failure.text),
+            },
+            Loaded::Launched(result) => {
+                if result.is_err() {
+                    self.sidebar.busy.clear();
+                }
+                self.report(result);
+            }
+            Loaded::Saved(result) => self.report(result),
+            Loaded::Notice(text) => {
+                self.sidebar.busy.clear();
+                self.toast(ToastKind::Info, text);
+                self.effects.push(Effect::LoadDevices);
+            }
+        }
+    }
+
+    fn show_new(&mut self, pane: PaneId, path: &Path) {
+        if let Some(pane) = self.find_pane_mut(pane) {
+            pane.select_after = vec![path.to_path_buf()];
+        }
+        self.load(pane);
+        if let Some(parent) = path.parent() {
+            self.reload_showing(&[parent.to_path_buf()], &[path.to_path_buf()]);
+        }
+    }
+
+    fn connect_failed(&mut self, uri: String, failure: Failure) {
+        self.toasts
+            .retain(|toast| !toast.text.starts_with("Connecting to "));
+        let asks = matches!(
+            failure.kind,
+            FailureKind::PasswordNeeded | FailureKind::WrongPassword
+        );
+        if !matches!(self.dialogs.last(), Some(Dialog::Connect(_))) {
+            if !asks {
+                self.toast(ToastKind::Error, failure.text);
+                return;
+            }
+            self.dialogs.push(Dialog::Connect(Connect {
+                uri,
+                ..Connect::default()
+            }));
+        }
+        if let Some(Dialog::Connect(connect)) = self.dialogs.last_mut() {
+            connect.busy = false;
+            if asks {
+                connect.ask_credentials = true;
+                connect.problem = (failure.kind == FailureKind::WrongPassword)
+                    .then(|| "The user name or password is wrong".to_string());
+                self.effects.push(Effect::Focus(ids::dialog_secret()));
+            } else {
+                connect.problem = Some(failure.text);
+            }
+        }
+    }
+}

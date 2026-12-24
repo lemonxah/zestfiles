@@ -1,0 +1,537 @@
+use super::dialog::{
+    BulkRename, ChooseFolder, ChooseFor, Compress, Confirm, Dialog, NewItem, NewKind,
+    OpenWithDialog, RenameForm,
+};
+use super::effect::{Effect, JobSpec};
+use super::message::{DropAction, OpenIn, PaneId};
+use super::pane::InlineRename;
+use super::{App, Drag, Thumb, ToastKind, ids};
+use std::path::{Path, PathBuf};
+use zestfiles_core::archive::{self, Destination, Format};
+use zestfiles_core::clipboard::{Contents, Files};
+use zestfiles_core::config::Executables;
+use zestfiles_core::nav::Location;
+use zestfiles_core::{Entry, thumbs};
+
+const THUMB_LIMIT: usize = 4000;
+
+pub fn runnable(entry: &Entry) -> bool {
+    entry.is_executable()
+        && (matches!(
+            entry.mime.as_ref(),
+            "application/x-executable"
+                | "application/x-sharedlib"
+                | "application/x-pie-executable"
+                | "application/x-shellscript"
+                | "application/vnd.appimage"
+                | "application/x-iso9660-appimage"
+                | "text/x-python"
+                | "text/x-python3"
+                | "application/x-perl"
+                | "application/x-ruby"
+                | "application/octet-stream"
+        ) || entry.extension().is_none())
+}
+
+impl App {
+    fn entries_for(&self, paths: &[PathBuf]) -> Vec<Entry> {
+        let pane = self.pane();
+        paths
+            .iter()
+            .filter_map(|path| {
+                pane.find(path)
+                    .cloned()
+                    .or_else(|| zestfiles_core::entry::read(path).ok())
+            })
+            .collect()
+    }
+
+    pub fn open_paths(&mut self, paths: &[PathBuf]) {
+        let entries = self.entries_for(paths);
+        let (folders, files): (Vec<Entry>, Vec<Entry>) =
+            entries.into_iter().partition(Entry::is_dir);
+        if files.len() == 1 && folders.is_empty() && runnable(&files[0]) {
+            match self.config.behaviour.executables {
+                Executables::Ask => {
+                    self.dialogs.push(Dialog::Executable(files[0].path.clone()));
+                    return;
+                }
+                Executables::Run => {
+                    self.effects
+                        .push(Effect::Execute(files[0].path.clone(), None));
+                    return;
+                }
+                Executables::Open => {}
+            }
+        }
+        if !files.is_empty() {
+            self.effects.push(Effect::Open(
+                files
+                    .into_iter()
+                    .map(|entry| (entry.path, entry.mime.to_string()))
+                    .collect(),
+                self.apps.clone(),
+                self.config.behaviour.terminal.clone(),
+            ));
+        }
+        let mut folders = folders.into_iter();
+        if let Some(first) = folders.next() {
+            let id = self.pane().id;
+            self.navigate(id, Location::Path(first.path));
+        }
+        for folder in folders {
+            self.open_behind(OpenIn::NewTab, Location::Path(folder.path));
+        }
+    }
+
+    pub fn open_selected(&mut self, open: OpenIn) {
+        let selected: Vec<(PathBuf, bool)> = self
+            .pane()
+            .selected()
+            .into_iter()
+            .map(|entry| (entry.path.clone(), entry.is_dir()))
+            .collect();
+        if open == OpenIn::Here {
+            let paths: Vec<PathBuf> = selected.into_iter().map(|(path, _)| path).collect();
+            self.open_paths(&paths);
+            return;
+        }
+        for (path, folder) in selected {
+            if folder {
+                self.open_behind(open, Location::Path(path));
+            }
+        }
+    }
+
+    pub fn start_rename(&mut self) {
+        let entries: Vec<Entry> = self.pane().selected().into_iter().cloned().collect();
+        if !self.pane().trashed.is_empty() {
+            return;
+        }
+        match entries.as_slice() {
+            [] => {}
+            [entry] => {
+                let length = match entry.extension() {
+                    Some(extension) if !entry.is_dir() => {
+                        entry.name.chars().count() - extension.chars().count() - 1
+                    }
+                    _ => entry.name.chars().count(),
+                };
+                let id = self.pane().id;
+                self.pane_mut().rename = Some(InlineRename {
+                    path: entry.path.clone(),
+                    text: entry.name.clone(),
+                });
+                self.scroll_to_cursor(id);
+                self.effects
+                    .push(Effect::SelectText(ids::rename(id), length));
+            }
+            _ => {
+                let mut dialog = BulkRename {
+                    entries,
+                    form: RenameForm::default(),
+                    previews: Vec::new(),
+                    problem: None,
+                };
+                refresh_rename(&mut dialog);
+                self.dialogs.push(Dialog::BulkRename(Box::new(dialog)));
+                self.effects.push(Effect::Focus(ids::dialog()));
+            }
+        }
+    }
+
+    pub fn finish_rename(&mut self, id: PaneId) {
+        let Some(rename) = self.find_pane_mut(id).and_then(|pane| pane.rename.take()) else {
+            return;
+        };
+        let unchanged = zestfiles_core::entry::display_name(&rename.path) == rename.text;
+        if unchanged || rename.text.is_empty() {
+            return;
+        }
+        self.effects.push(Effect::Rename {
+            pane: id,
+            path: rename.path,
+            name: rename.text,
+        });
+    }
+
+    pub(super) fn commit_rename(&mut self, id: PaneId) {
+        if self.find_pane(id).is_some_and(|pane| pane.rename.is_some()) {
+            self.finish_rename(id);
+        }
+    }
+
+    pub fn writable_folder(&mut self) -> Option<PathBuf> {
+        let pane = self.pane();
+        let Some(folder) = pane.folder().map(Path::to_path_buf) else {
+            self.toast(ToastKind::Error, "Files cannot be added here");
+            return None;
+        };
+        if !pane.writable {
+            self.toast(
+                ToastKind::Error,
+                format!("{} is read-only", folder.display()),
+            );
+            return None;
+        }
+        Some(folder)
+    }
+
+    pub fn new_item(&mut self, kind: NewKind) {
+        let Some(parent) = self.writable_folder() else {
+            return;
+        };
+        let sources = match kind {
+            NewKind::FolderWithSelection => self.pane().selected_paths(),
+            _ => Vec::new(),
+        };
+        if kind == NewKind::FolderWithSelection && sources.is_empty() {
+            return;
+        }
+        let name = match kind {
+            NewKind::File => "New file.txt",
+            _ => "New folder",
+        };
+        let name = zestfiles_core::ops::free_name(&parent, name);
+        let length = match kind {
+            NewKind::File => name.chars().count() - 4,
+            _ => usize::MAX,
+        };
+        self.dialogs.push(Dialog::New(NewItem {
+            pane: self.pane().id,
+            kind,
+            parent,
+            name,
+            sources,
+            problem: None,
+        }));
+        self.effects.push(Effect::SelectText(ids::dialog(), length));
+    }
+
+    pub fn new_from_template(&mut self, template: PathBuf) {
+        let Some(parent) = self.writable_folder() else {
+            return;
+        };
+        let name = zestfiles_core::entry::display_name(&template);
+        let name = zestfiles_core::ops::free_name(&parent, &name);
+        self.effects.push(Effect::NewFile {
+            pane: self.pane().id,
+            parent,
+            name,
+            template: Some(template),
+            contents: None,
+        });
+    }
+
+    pub fn copy_selection(&mut self, cut: bool) {
+        let paths = self.pane().selected_paths();
+        if paths.is_empty() || (cut && !self.pane().trashed.is_empty()) {
+            return;
+        }
+        let files = Files { paths, cut };
+        self.clipboard = Some(files.clone());
+        self.effects.push(Effect::CopyFiles(files));
+    }
+
+    pub fn paste(&mut self, link: bool) {
+        if self.writable_folder().is_some() {
+            self.effects.push(Effect::ReadClipboard {
+                pane: self.pane().id,
+                link,
+            });
+        }
+    }
+
+    pub(super) fn pasted(&mut self, id: PaneId, link: bool, contents: Option<Contents>) {
+        let Some(folder) = self
+            .find_pane(id)
+            .and_then(|pane| pane.folder())
+            .map(Path::to_path_buf)
+        else {
+            return;
+        };
+        match contents {
+            None => self.toast(ToastKind::Info, "The clipboard is empty"),
+            Some(Contents::Files(files)) => {
+                let action = match (link, files.cut) {
+                    (true, _) => DropAction::Link,
+                    (_, true) => DropAction::Move,
+                    _ => DropAction::Copy,
+                };
+                let job = self.start_job(JobSpec::Transfer {
+                    action,
+                    sources: files.paths,
+                    folder,
+                });
+                if action == DropAction::Move
+                    && let Some(job) = self.jobs.iter_mut().find(|known| known.id == job)
+                {
+                    job.clears_clipboard = true;
+                }
+            }
+            Some(_) if link => {
+                self.toast(ToastKind::Info, "The clipboard holds no files");
+            }
+            Some(Contents::Image { extension, bytes }) => {
+                self.effects.push(Effect::NewFile {
+                    pane: id,
+                    parent: folder,
+                    name: format!("Pasted image.{extension}"),
+                    template: None,
+                    contents: Some(bytes),
+                });
+            }
+            Some(Contents::Text(text)) => {
+                self.effects.push(Effect::NewFile {
+                    pane: id,
+                    parent: folder,
+                    name: "Pasted text.txt".into(),
+                    template: None,
+                    contents: Some(text.into_bytes()),
+                });
+            }
+        }
+    }
+
+    pub fn trash_selection(&mut self) {
+        let paths = self.pane().selected_paths();
+        if paths.is_empty() {
+            return;
+        }
+        if !self.pane().trashed.is_empty() {
+            self.delete_selection();
+        } else if self.config.behaviour.confirm_trash {
+            self.dialogs.push(Dialog::Confirm(Confirm::Trash(paths)));
+        } else {
+            self.start_job(JobSpec::Trash(paths));
+        }
+    }
+
+    pub fn delete_selection(&mut self) {
+        let paths = self.pane().selected_paths();
+        if paths.is_empty() {
+            return;
+        }
+        if self.config.behaviour.confirm_delete {
+            self.dialogs.push(Dialog::Confirm(Confirm::Delete(paths)));
+        } else {
+            self.delete_now(paths);
+        }
+    }
+
+    pub(super) fn delete_now(&mut self, paths: Vec<PathBuf>) {
+        let items: Vec<_> = paths
+            .iter()
+            .filter_map(|path| self.pane().trashed.get(path).cloned())
+            .collect();
+        if items.is_empty() {
+            self.start_job(JobSpec::Delete(paths));
+        } else {
+            self.start_job(JobSpec::Erase(items));
+        }
+    }
+
+    pub fn selected_archives(&self) -> Vec<PathBuf> {
+        self.pane()
+            .selected()
+            .into_iter()
+            .filter(|entry| !entry.is_dir() && archive::detect(&entry.path).is_some())
+            .map(|entry| entry.path.clone())
+            .collect()
+    }
+
+    pub fn extract(&mut self, archives: Vec<PathBuf>, destination: &Destination) {
+        for archive in archives {
+            self.start_job(JobSpec::Extract {
+                archive,
+                destination: destination.clone(),
+                password: None,
+            });
+        }
+    }
+
+    pub fn open_compress(&mut self) {
+        let sources = self.pane().selected_paths();
+        let Some(folder) = self.writable_folder() else {
+            return;
+        };
+        let name = match sources.as_slice() {
+            [] => return,
+            [one] => {
+                if one.is_dir() {
+                    zestfiles_core::entry::display_name(one)
+                } else {
+                    one.file_stem()
+                        .map(|stem| stem.to_string_lossy().into_owned())
+                        .unwrap_or_default()
+                }
+            }
+            _ => zestfiles_core::entry::display_name(&folder),
+        };
+        self.dialogs.push(Dialog::Compress(Compress {
+            sources,
+            folder,
+            name: if name == "/" { "Archive".into() } else { name },
+            format: Format::Zip,
+            level: 6,
+            password: String::new(),
+            problem: None,
+        }));
+        self.effects
+            .push(Effect::SelectText(ids::dialog(), usize::MAX));
+    }
+
+    pub fn choose_folder(&mut self, purpose: ChooseFor) {
+        let folder = self
+            .pane()
+            .folder()
+            .map_or_else(|| self.env.home.clone(), Path::to_path_buf);
+        self.effects.push(Effect::ListFolders(
+            folder.clone(),
+            self.config.view.show_hidden,
+        ));
+        self.dialogs.push(Dialog::Choose(ChooseFolder {
+            purpose,
+            folder,
+            folders: Vec::new(),
+        }));
+    }
+
+    pub fn open_with(&mut self) {
+        let entries: Vec<Entry> = self
+            .pane()
+            .selected()
+            .into_iter()
+            .filter(|entry| !entry.is_dir())
+            .cloned()
+            .collect();
+        let Some(first) = entries.first() else {
+            return;
+        };
+        let mime = zestfiles_core::mime::for_path(&first.path).to_string();
+        self.dialogs.push(Dialog::OpenWith(OpenWithDialog {
+            paths: entries.iter().map(|entry| entry.path.clone()).collect(),
+            selected: self.apps.default_for(&mime).map(|app| app.id.clone()),
+            mime,
+            filter: String::new(),
+            make_default: false,
+            command: String::new(),
+        }));
+        self.effects.push(Effect::Focus(ids::dialog()));
+    }
+
+    pub fn run_action(&mut self, index: usize) {
+        let Some(action) = self.config.actions.get(index).cloned() else {
+            return;
+        };
+        let selection: Vec<Entry> = self.pane().selected().into_iter().cloned().collect();
+        let references: Vec<&Entry> = selection.iter().collect();
+        if !action.applies(&references) {
+            return;
+        }
+        let folder = self
+            .pane()
+            .folder()
+            .map_or_else(|| self.env.home.clone(), Path::to_path_buf);
+        self.effects.push(Effect::RunAction {
+            action: Box::new(action),
+            folder,
+            selection,
+            terminal: self.config.behaviour.terminal.clone(),
+        });
+    }
+
+    pub fn terminal_folder(&self) -> PathBuf {
+        let pane = self.pane();
+        match pane.selected().as_slice() {
+            [entry] if entry.is_dir() => entry.path.clone(),
+            _ => pane
+                .folder()
+                .map_or_else(|| self.env.home.clone(), Path::to_path_buf),
+        }
+    }
+
+    pub(super) fn thumbs_changed(&mut self, id: PaneId, entries: &[Entry]) {
+        let Some(pane) = self.find_pane(id) else {
+            return;
+        };
+        let changed: Vec<PathBuf> = entries
+            .iter()
+            .filter(|entry| self.thumbs.contains_key(&entry.path))
+            .filter(|entry| {
+                pane.find(&entry.path)
+                    .is_none_or(|old| old.modified != entry.modified || old.size != entry.size)
+            })
+            .map(|entry| entry.path.clone())
+            .collect();
+        for path in changed {
+            self.thumbs.remove(&path);
+        }
+    }
+
+    pub(super) fn request_thumbnails(&mut self) {
+        if !self.config.view.thumbnails {
+            return;
+        }
+        if self.thumbs.len() > THUMB_LIMIT {
+            self.thumbs.clear();
+        }
+        let limit = self.config.view.thumbnail_limit_mb.saturating_mul(1 << 20);
+        let mut wanted = Vec::new();
+        for pane in &self.tab().panes {
+            if !self.config.view.remote_thumbnails
+                && pane
+                    .folder()
+                    .is_some_and(zestfiles_core::network::is_remote)
+            {
+                continue;
+            }
+            let geometry = pane.geometry(&self.config);
+            let size = thumbs::Size::for_pixels(
+                (pane.zoom as f32 * self.config.appearance.scale).ceil() as u32,
+            );
+            for index in geometry.visible(pane.offset, pane.viewport.height) {
+                let Some(entry) = pane.entry(index) else {
+                    continue;
+                };
+                if entry.is_dir()
+                    || entry.size == 0
+                    || entry.size > limit
+                    || matches!(
+                        self.thumbs.get(&entry.path),
+                        Some(Thumb::Ready(..) | Thumb::Missing)
+                    )
+                    || !self.env.thumbnailer.supports(&entry.mime)
+                {
+                    continue;
+                }
+                wanted.push((entry.clone(), size));
+            }
+        }
+        for (entry, _) in &wanted {
+            self.thumbs.insert(entry.path.clone(), Thumb::Waiting);
+        }
+        self.effects.push(Effect::Thumbnails(wanted));
+    }
+
+    pub fn dragging(&self) -> Option<&Drag> {
+        self.drag.as_ref().filter(|drag| drag.own)
+    }
+
+    pub fn is_cut(&self, path: &Path) -> bool {
+        self.clipboard
+            .as_ref()
+            .is_some_and(|files| files.cut && files.paths.iter().any(|cut| cut == path))
+    }
+}
+
+pub(super) fn refresh_rename(dialog: &mut BulkRename) {
+    match zestfiles_core::rename::preview(&dialog.entries, &[dialog.form.rule()], dialog.form.part)
+    {
+        Ok(previews) => {
+            dialog.previews = previews;
+            dialog.problem = None;
+        }
+        Err(error) => dialog.problem = Some(error.to_string()),
+    }
+}

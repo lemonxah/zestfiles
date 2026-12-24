@@ -1,0 +1,233 @@
+use super::App;
+use super::dialog::{Dialog, Password, PasswordFor};
+use super::effect::Effect;
+use super::ids;
+use super::menu::Menu;
+use super::message::{OpenIn, SidebarItem, SidebarMessage};
+use std::path::{Path, PathBuf};
+use zestfiles_core::nav::Location;
+use zestfiles_core::network::{Host, Protocol};
+use zestfiles_core::places::Bookmark;
+
+impl App {
+    pub fn discover(&mut self) {
+        if self.sidebar.discovering {
+            return;
+        }
+        self.sidebar.discovering = true;
+        self.effects.push(Effect::Discover);
+    }
+
+    pub fn servers(&self) -> Vec<Host> {
+        self.config
+            .servers
+            .iter()
+            .map(|server| Host {
+                name: if server.name.is_empty() {
+                    server.uri.clone()
+                } else {
+                    server.name.clone()
+                },
+                uri: server.uri.clone(),
+                protocol: match server.uri.split(':').next().unwrap_or_default() {
+                    "smb" => Protocol::Smb,
+                    "sftp" | "ssh" => Protocol::Sftp,
+                    "nfs" => Protocol::Nfs,
+                    "ftp" => Protocol::Ftp,
+                    "dav" => Protocol::Dav,
+                    "davs" => Protocol::Davs,
+                    _ => Protocol::Other,
+                },
+            })
+            .collect()
+    }
+
+    pub(super) fn save_bookmarks(&mut self, bookmarks: Vec<Bookmark>) {
+        self.sidebar.bookmarks.clone_from(&bookmarks);
+        self.effects.push(Effect::SaveBookmarks(bookmarks));
+    }
+
+    pub fn reveal_in_tree(&mut self) {
+        let Some(folder) = self.pane().folder().map(Path::to_path_buf) else {
+            return;
+        };
+        let hidden = self.config.view.show_hidden;
+        for ancestor in folder.ancestors().skip(1).map(Path::to_path_buf) {
+            if self.sidebar.tree_open.insert(ancestor.clone())
+                || !self.sidebar.tree.contains_key(&ancestor)
+            {
+                self.effects.push(Effect::Tree(ancestor, hidden));
+            }
+        }
+    }
+
+    pub(super) fn sidebar_message(&mut self, message: SidebarMessage) {
+        let hidden = self.config.view.show_hidden;
+        match message {
+            SidebarMessage::Open(open, item) => {
+                self.menu = None;
+                self.open_sidebar(open, item);
+            }
+            SidebarMessage::Menu(item, point) => {
+                self.menu = Some(Menu::new(point, self.sidebar_menu(&item)));
+            }
+            SidebarMessage::ToggleSection(section) => self.toggle_section(section),
+            SidebarMessage::HidePlace(place) => {
+                self.change_config(|config| {
+                    if !config.interface.hidden_places.contains(&place) {
+                        config.interface.hidden_places.push(place);
+                    }
+                });
+            }
+            SidebarMessage::ShowHiddenPlaces => {
+                self.change_config(|config| config.interface.hidden_places.clear());
+            }
+            SidebarMessage::AddBookmark(path) => {
+                let bookmark = Bookmark::for_path(&path);
+                if !self
+                    .sidebar
+                    .bookmarks
+                    .iter()
+                    .any(|known| known.uri == bookmark.uri)
+                {
+                    let mut bookmarks = self.sidebar.bookmarks.clone();
+                    bookmarks.push(bookmark);
+                    self.save_bookmarks(bookmarks);
+                }
+            }
+            SidebarMessage::RemoveBookmark(uri) => {
+                let mut bookmarks = self.sidebar.bookmarks.clone();
+                bookmarks.retain(|bookmark| bookmark.uri != uri);
+                self.save_bookmarks(bookmarks);
+            }
+            SidebarMessage::RenameBookmark(uri) => {
+                if let Some(bookmark) = self
+                    .sidebar
+                    .bookmarks
+                    .iter()
+                    .find(|bookmark| bookmark.uri == uri)
+                {
+                    let name = bookmark.title();
+                    self.dialogs.push(Dialog::BookmarkName { uri, name });
+                    self.effects
+                        .push(Effect::SelectText(ids::dialog(), usize::MAX));
+                }
+            }
+            SidebarMessage::MoveBookmark { uri, by } => {
+                let mut bookmarks = self.sidebar.bookmarks.clone();
+                if let Some(at) = bookmarks.iter().position(|known| known.uri == uri) {
+                    let to = (at as i32 + by).clamp(0, bookmarks.len() as i32 - 1) as usize;
+                    let bookmark = bookmarks.remove(at);
+                    bookmarks.insert(to, bookmark);
+                    self.save_bookmarks(bookmarks);
+                }
+            }
+            SidebarMessage::Mount(device) => {
+                self.menu = None;
+                self.open_sidebar(OpenIn::Here, SidebarItem::Device(device));
+            }
+            SidebarMessage::Unmount(device) => {
+                self.leave_mount(device.mount.as_deref());
+                self.sidebar.busy.insert(device.node.clone());
+                self.effects.push(Effect::Unmount(device));
+            }
+            SidebarMessage::Eject(device) => {
+                self.leave_mount(device.mount.as_deref());
+                self.sidebar.busy.insert(device.node.clone());
+                self.effects.push(Effect::Eject(device));
+            }
+            SidebarMessage::Disconnect(share) => {
+                self.leave_mount(Some(&share.path));
+                self.effects.push(Effect::Disconnect(share));
+            }
+            SidebarMessage::RemoveServer(uri) => {
+                self.change_config(|config| config.servers.retain(|server| server.uri != uri));
+            }
+            SidebarMessage::Discover => self.discover(),
+            SidebarMessage::Refresh => {
+                self.effects
+                    .extend([Effect::LoadPlaces, Effect::LoadDevices, Effect::LoadShares]);
+                let open: Vec<PathBuf> = self.sidebar.tree_open.iter().cloned().collect();
+                if self.config.interface.tree {
+                    self.effects
+                        .extend(open.into_iter().map(|folder| Effect::Tree(folder, hidden)));
+                }
+            }
+            SidebarMessage::Resized(width) => {
+                self.config.interface.sidebar_width = width.clamp(120.0, 480.0);
+                self.thumbs_stale = true;
+            }
+            SidebarMessage::PreviewResized(width) => {
+                self.config.interface.preview_width = width.clamp(180.0, 700.0);
+                self.thumbs_stale = true;
+            }
+            SidebarMessage::ResizeDone => self
+                .effects
+                .push(Effect::SaveConfig(Box::new(self.config.clone()))),
+            SidebarMessage::TreeToggle(folder) => {
+                if self.sidebar.tree_open.remove(&folder) {
+                    self.sidebar.tree.remove(&folder);
+                } else {
+                    self.sidebar.tree_open.insert(folder.clone());
+                    self.effects.push(Effect::Tree(folder, hidden));
+                }
+                self.effects.push(Effect::Watch(self.watched()));
+            }
+            SidebarMessage::TreeOpen(folder) => {
+                let id = self.pane().id;
+                self.navigate(id, Location::Path(folder));
+            }
+        }
+    }
+
+    fn leave_mount(&mut self, mount: Option<&Path>) {
+        self.menu = None;
+        let Some(mount) = mount else {
+            return;
+        };
+        let home = Location::Path(self.env.home.clone());
+        let inside: Vec<u64> = self
+            .tabs
+            .iter()
+            .flat_map(|tab| &tab.panes)
+            .filter(|pane| {
+                pane.folder()
+                    .is_some_and(|folder| folder.starts_with(mount))
+            })
+            .map(|pane| pane.id)
+            .collect();
+        for id in inside {
+            self.navigate(id, home.clone());
+        }
+        self.effects.push(Effect::Watch(self.watched()));
+    }
+
+    fn open_sidebar(&mut self, open: OpenIn, item: SidebarItem) {
+        match item {
+            SidebarItem::Place(location) => self.go(open, location),
+            SidebarItem::Tag(tag) => self.go(open, Location::Tag(tag)),
+            SidebarItem::Bookmark(bookmark) => match bookmark.path() {
+                Some(path) => self.go(open, Location::Path(path)),
+                None => self.connect(bookmark.uri, None, open),
+            },
+            SidebarItem::Share(share) => self.go(open, Location::Path(share.path)),
+            SidebarItem::Host(host) => self.connect(host.uri, None, open),
+            SidebarItem::Device(device) => {
+                if let Some(mount) = &device.mount {
+                    self.go(open, Location::Path(mount.clone()));
+                } else if device.locked {
+                    self.dialogs.push(Dialog::Password(Password {
+                        purpose: PasswordFor::Unlock(device),
+                        password: String::new(),
+                        wrong: false,
+                        busy: false,
+                    }));
+                    self.effects.push(Effect::Focus(ids::dialog()));
+                } else {
+                    self.sidebar.busy.insert(device.node.clone());
+                    self.effects.push(Effect::Mount(device, open));
+                }
+            }
+        }
+    }
+}

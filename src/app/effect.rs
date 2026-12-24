@@ -1,0 +1,1231 @@
+use crate::app::dialog::DialogMessage;
+use crate::app::message::{
+    DropAction, DropZone, Failure, Generation, JobDone, JobId, JobMessage, Listing, Loaded,
+    Message, OpenIn, PaneId, PaneMessage,
+};
+use iced::Point;
+use iced::widget::Id;
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::process::Command as Process;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::thread;
+use std::time::Duration;
+use zestfiles_core::actions::Action;
+use zestfiles_core::apps::Apps;
+use zestfiles_core::archive::{self, Compression, Destination};
+use zestfiles_core::clipboard::{self, Contents, Files};
+use zestfiles_core::config::{self, Config};
+use zestfiles_core::devices::{self, Device};
+use zestfiles_core::icons::IconTheme;
+use zestfiles_core::nav::{self, Location};
+use zestfiles_core::network::{self, Credentials, Share};
+use zestfiles_core::ops::{self, Conflict, Decision, Observer, OnFailure, Resolution, Transfer};
+use zestfiles_core::places::{self, Bookmark};
+use zestfiles_core::rename;
+use zestfiles_core::search::{self, Query};
+use zestfiles_core::session::{self, Session};
+use zestfiles_core::thumbs::{self, Thumbnailer};
+use zestfiles_core::trash::{Trash, TrashItem};
+use zestfiles_core::undo::{self, Record};
+use zestfiles_core::watch::Watcher;
+use zestfiles_core::{
+    Control, Entry, Error, Progress, actions, apps, entry, icons, preview, process, properties,
+    tags, theme, vcs,
+};
+
+#[derive(Clone, Debug)]
+pub enum JobSpec {
+    Transfer {
+        action: DropAction,
+        sources: Vec<PathBuf>,
+        folder: PathBuf,
+    },
+    Duplicate(Vec<PathBuf>),
+    Trash(Vec<PathBuf>),
+    Delete(Vec<PathBuf>),
+    EmptyTrash,
+    Restore(Vec<TrashItem>),
+    Erase(Vec<TrashItem>),
+    Extract {
+        archive: PathBuf,
+        destination: Destination,
+        password: Option<String>,
+    },
+    Compress {
+        sources: Vec<PathBuf>,
+        target: PathBuf,
+        compression: Compression,
+    },
+    Gather {
+        parent: PathBuf,
+        name: String,
+        sources: Vec<PathBuf>,
+    },
+    Mode {
+        paths: Vec<PathBuf>,
+        files: Option<u32>,
+        folders: Option<u32>,
+        recursive: bool,
+    },
+    Undo(Box<Record>),
+    Redo(Box<Record>),
+}
+
+#[derive(Clone, Debug)]
+pub enum Answer {
+    Decision(Decision),
+    Recovery(OnFailure),
+}
+
+#[derive(Clone, Debug)]
+pub struct Answers(pub Arc<Mutex<Receiver<Answer>>>);
+
+impl Answers {
+    fn wait(&self) -> Option<Answer> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .recv()
+            .ok()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Effect {
+    Focus(Id),
+    SelectText(Id, usize),
+    FocusNext(bool),
+    Scroll(PaneId, f32),
+    Locate {
+        point: Point,
+        zones: Vec<(Id, DropZone)>,
+        dropped: Option<(Vec<PathBuf>, DropAction)>,
+    },
+    StartDrag(Vec<PathBuf>),
+    AcceptDrop(Option<DropAction>),
+    Exit,
+
+    List {
+        pane: PaneId,
+        generation: Generation,
+        location: Location,
+        control: Control,
+        watch: Vec<PathBuf>,
+    },
+    Watch(Vec<PathBuf>),
+    Repository {
+        pane: PaneId,
+        generation: Generation,
+        folder: PathBuf,
+        control: Control,
+    },
+    Counts {
+        pane: PaneId,
+        generation: Generation,
+        folders: Vec<PathBuf>,
+        control: Control,
+    },
+    Tags {
+        pane: PaneId,
+        generation: Generation,
+        paths: Vec<PathBuf>,
+        control: Control,
+    },
+    Search {
+        pane: PaneId,
+        generation: Generation,
+        root: PathBuf,
+        query: Box<Query>,
+        control: Control,
+        delay: Duration,
+    },
+    Complete {
+        pane: PaneId,
+        text: String,
+        folder: PathBuf,
+    },
+    Thumbnails(Vec<(Entry, thumbs::Size)>),
+    Preview(Box<Entry>, Control),
+    Job {
+        id: JobId,
+        spec: JobSpec,
+        control: Control,
+        answers: Answers,
+    },
+    NewFolder {
+        pane: PaneId,
+        parent: PathBuf,
+        name: String,
+    },
+    NewFile {
+        pane: PaneId,
+        parent: PathBuf,
+        name: String,
+        template: Option<PathBuf>,
+        contents: Option<Vec<u8>>,
+    },
+    Rename {
+        pane: PaneId,
+        path: PathBuf,
+        name: String,
+    },
+    BulkRename(Vec<rename::Preview>),
+    Open(Vec<(PathBuf, String)>, Arc<Apps>, String),
+    OpenWith(Box<apps::App>, Vec<PathBuf>, String),
+    SetDefault(Vec<String>, String),
+    Shell {
+        command: String,
+        paths: Vec<PathBuf>,
+        folder: PathBuf,
+    },
+    Terminal(PathBuf, String),
+    Execute(PathBuf, Option<String>),
+    RunAction {
+        action: Box<Action>,
+        folder: PathBuf,
+        selection: Vec<Entry>,
+        terminal: String,
+    },
+    NewWindow(Option<String>),
+    CopyFiles(Files),
+    CopyText(String),
+    ReadClipboard {
+        pane: PaneId,
+        link: bool,
+    },
+    ClearClipboard,
+    LoadConfig,
+    SaveConfig(Box<Config>),
+    LoadTheme(String),
+    LoadIcons(String),
+    LoadApps,
+    LoadPlaces,
+    LoadDevices,
+    LoadShares,
+    Discover,
+    SaveBookmarks(Vec<Bookmark>),
+    SaveSession(Box<Session>),
+    ClearRecent,
+    Tree(PathBuf, bool),
+    Mount(Box<Device>, OpenIn),
+    Unmount(Box<Device>),
+    Eject(Box<Device>),
+    Unlock(Box<Device>, String),
+    Connect {
+        uri: String,
+        credentials: Option<Credentials>,
+        open: OpenIn,
+    },
+    Disconnect(Share),
+    ListFolders(PathBuf, bool),
+    Totals(Vec<PathBuf>, Control),
+    Details(Box<Entry>, Control),
+    Checksums(PathBuf, Control),
+    ToggleTag(Vec<PathBuf>, String),
+    PreferencesLists,
+    ImportThunar,
+    Notify {
+        title: String,
+        text: String,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct Env {
+    pub home: PathBuf,
+    pub config_file: PathBuf,
+    pub themes: PathBuf,
+    pub session_file: PathBuf,
+    pub bookmarks_file: PathBuf,
+    pub recent_file: PathBuf,
+    pub mimeapps_file: PathBuf,
+    pub thunar_file: PathBuf,
+    pub templates: PathBuf,
+    pub trash: Trash,
+    pub thumbnailer: Arc<Thumbnailer>,
+    pub system: bool,
+    pub clipboard: Arc<Mutex<Option<Contents>>>,
+}
+
+impl Env {
+    pub fn system() -> Self {
+        let home = places::home();
+        let templates = places::user_folders()
+            .into_iter()
+            .find(|place| place.icon == "folder-templates")
+            .map_or_else(|| home.join("Templates"), |place| place.path);
+        Self {
+            config_file: config::file(),
+            themes: theme::folder(),
+            session_file: session::file(),
+            bookmarks_file: places::bookmarks_file(),
+            recent_file: places::recent_file(),
+            mimeapps_file: apps::user_mimeapps(),
+            thunar_file: places::config_dir().join("Thunar/uca.xml"),
+            templates,
+            trash: Trash::system(),
+            thumbnailer: Arc::new(Thumbnailer::system()),
+            system: true,
+            clipboard: Arc::default(),
+            home,
+        }
+    }
+}
+
+pub type Emit = Arc<dyn Fn(Message) + Send + Sync>;
+
+#[derive(Default)]
+struct ThumbQueue {
+    waiting: Mutex<(VecDeque<(Entry, thumbs::Size)>, usize)>,
+}
+
+pub struct Runtime {
+    pub env: Arc<Env>,
+    pub emit: Emit,
+    pending: Arc<(Mutex<usize>, Condvar)>,
+    watcher: Arc<Mutex<Option<Watcher>>>,
+    thumbs: Arc<ThumbQueue>,
+}
+
+struct Pending(Arc<(Mutex<usize>, Condvar)>);
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        *self.0.0.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        self.0.1.notify_all();
+    }
+}
+
+const THUMB_WORKERS: usize = 6;
+
+impl Runtime {
+    pub fn new(env: Arc<Env>, emit: Emit) -> Self {
+        let sender = emit.clone();
+        let watcher =
+            Watcher::new(move |paths| sender(Message::Loaded(Loaded::Changed(paths)))).ok();
+        Self {
+            env,
+            emit,
+            pending: Arc::default(),
+            watcher: Arc::new(Mutex::new(watcher)),
+            thumbs: Arc::default(),
+        }
+    }
+
+    pub fn pending(&self) -> usize {
+        *self
+            .pending
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn background(&self, work: impl FnOnce() + Send + 'static) {
+        *self
+            .pending
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) += 1;
+        let pending = Pending(self.pending.clone());
+        let spawned = thread::Builder::new()
+            .name("zestfiles-work".into())
+            .spawn(move || {
+                let _pending = pending;
+                work();
+            });
+        if let Err(error) = spawned {
+            (self.emit)(Message::Loaded(Loaded::Notice(error.to_string())));
+        }
+    }
+
+    pub fn run(&self, effect: Effect) {
+        match effect {
+            Effect::Thumbnails(wanted) => self.thumbnails(wanted),
+            Effect::Watch(paths) => {
+                let watcher = self.watcher.clone();
+                self.background(move || watch(&watcher, &paths));
+            }
+            effect => {
+                let env = self.env.clone();
+                let emit = self.emit.clone();
+                let watcher = self.watcher.clone();
+                self.background(move || work(effect, &env, &emit, &watcher));
+            }
+        }
+    }
+
+    fn thumbnails(&self, wanted: Vec<(Entry, thumbs::Size)>) {
+        let mut waiting = self
+            .thumbs
+            .waiting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let dropped: Vec<PathBuf> = waiting
+            .0
+            .drain(..)
+            .map(|(entry, _)| entry.path)
+            .filter(|path| !wanted.iter().any(|(entry, _)| entry.path == *path))
+            .collect();
+        waiting.0.extend(wanted);
+        let missing = THUMB_WORKERS.min(waiting.0.len()).saturating_sub(waiting.1);
+        waiting.1 += missing;
+        drop(waiting);
+        for path in dropped {
+            (self.emit)(Message::Loaded(Loaded::Thumbnail {
+                path,
+                thumbnail: None,
+            }));
+        }
+        for _ in 0..missing {
+            let queue = self.thumbs.clone();
+            let env = self.env.clone();
+            let emit = self.emit.clone();
+            self.background(move || {
+                loop {
+                    let next = {
+                        let mut waiting =
+                            queue.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+                        let next = waiting.0.pop_front();
+                        if next.is_none() {
+                            waiting.1 -= 1;
+                        }
+                        next
+                    };
+                    let Some((entry, size)) = next else {
+                        return;
+                    };
+                    let thumbnail = env.thumbnailer.cached(&entry, size).or_else(|| {
+                        env.thumbnailer
+                            .create(&entry, size, &Control::default())
+                            .ok()
+                    });
+                    emit(Message::Loaded(Loaded::Thumbnail {
+                        path: entry.path,
+                        thumbnail: thumbnail.or_else(|| Some(PathBuf::new())),
+                    }));
+                }
+            });
+        }
+    }
+}
+
+fn watch(watcher: &Mutex<Option<Watcher>>, paths: &[PathBuf]) {
+    let local: Vec<PathBuf> = paths
+        .iter()
+        .filter(|path| !network::is_remote(path))
+        .cloned()
+        .collect();
+    if let Some(watcher) = watcher
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_mut()
+    {
+        watcher.set(&local);
+    }
+}
+
+struct JobObserver<'a> {
+    id: JobId,
+    emit: &'a Emit,
+    answers: &'a Answers,
+}
+
+impl Observer for JobObserver<'_> {
+    fn progress(&self, progress: &Progress) {
+        (self.emit)(Message::Job(
+            self.id,
+            JobMessage::Progress(progress.clone()),
+        ));
+    }
+
+    fn conflict(&self, conflict: &Conflict) -> Decision {
+        (self.emit)(Message::Job(
+            self.id,
+            JobMessage::Conflict(Box::new(conflict.clone())),
+        ));
+        loop {
+            match self.answers.wait() {
+                Some(Answer::Decision(decision)) => return decision,
+                Some(Answer::Recovery(OnFailure::Cancel)) | None => {
+                    return Decision {
+                        resolution: Resolution::Cancel,
+                        for_all: true,
+                    };
+                }
+                Some(Answer::Recovery(_)) => {}
+            }
+        }
+    }
+
+    fn failure(&self, path: &Path, error: &Error) -> OnFailure {
+        (self.emit)(Message::Job(
+            self.id,
+            JobMessage::Failed {
+                path: path.to_path_buf(),
+                text: error.to_string(),
+            },
+        ));
+        loop {
+            match self.answers.wait() {
+                Some(Answer::Recovery(choice)) => return choice,
+                Some(Answer::Decision(Decision {
+                    resolution: Resolution::Cancel,
+                    ..
+                }))
+                | None => return OnFailure::Cancel,
+                Some(Answer::Decision(_)) => {}
+            }
+        }
+    }
+}
+
+fn empty_done() -> JobDone {
+    JobDone {
+        targets: Vec::new(),
+        changes: Vec::new(),
+        skipped: 0,
+        failed: Vec::new(),
+        cancelled: false,
+        error: None,
+        reverted: None,
+        touched: Vec::new(),
+    }
+}
+
+fn finish(result: Result<ops::Outcome, Error>) -> JobDone {
+    match result {
+        Ok(outcome) => JobDone {
+            targets: outcome.targets,
+            changes: outcome.changes,
+            skipped: outcome.skipped.len(),
+            failed: outcome
+                .failed
+                .into_iter()
+                .map(|(path, error)| (path, error.to_string()))
+                .collect(),
+            cancelled: outcome.cancelled,
+            ..empty_done()
+        },
+        Err(error) => failed(error),
+    }
+}
+
+fn failed(error: Error) -> JobDone {
+    let failure = Failure::from(error);
+    JobDone {
+        cancelled: failure.kind == crate::app::message::FailureKind::Cancelled,
+        error: Some(failure),
+        ..empty_done()
+    }
+}
+
+fn revert(result: Result<undo::Reverted, Error>) -> JobDone {
+    match result {
+        Ok(reverted) => JobDone {
+            failed: reverted
+                .failed
+                .into_iter()
+                .map(|text| (PathBuf::new(), text))
+                .collect(),
+            reverted: Some(Box::new(reverted.record)),
+            touched: reverted.touched,
+            ..empty_done()
+        },
+        Err(error) => failed(error),
+    }
+}
+
+fn job(id: JobId, spec: JobSpec, control: &Control, answers: &Answers, env: &Env, emit: &Emit) {
+    let observer = JobObserver { id, emit, answers };
+    let progress = |progress: &Progress| observer.progress(progress);
+    let done = match spec {
+        JobSpec::Transfer {
+            action,
+            sources,
+            folder,
+        } => {
+            let kind = match action {
+                DropAction::Copy => Transfer::Copy,
+                DropAction::Move => Transfer::Move,
+                DropAction::Link => Transfer::Link,
+            };
+            finish(ops::transfer(kind, &sources, &folder, control, &observer))
+        }
+        JobSpec::Duplicate(sources) => finish(ops::duplicate(&sources, control, &observer)),
+        JobSpec::Trash(paths) => finish(ops::trash_with(&env.trash, &paths, control, &observer)),
+        JobSpec::Delete(paths) => finish(ops::delete(&paths, control, &observer)),
+        JobSpec::EmptyTrash => match env.trash.empty(control) {
+            Ok(_) => empty_done(),
+            Err(error) => failed(error),
+        },
+        JobSpec::Restore(items) => {
+            let mut done = empty_done();
+            for item in items {
+                if control.check().is_err() {
+                    done.cancelled = true;
+                    break;
+                }
+                match env.trash.restore(&item) {
+                    Ok(path) => {
+                        done.targets.push(path);
+                        done.changes.push(undo::Change::Restored(item));
+                    }
+                    Err(error) => done.failed.push((item.original, error.to_string())),
+                }
+            }
+            done
+        }
+        JobSpec::Erase(items) => {
+            let mut done = empty_done();
+            for item in items {
+                match env.trash.erase(&item, control) {
+                    Ok(()) => {}
+                    Err(Error::Cancelled) => {
+                        done.cancelled = true;
+                        break;
+                    }
+                    Err(error) => done.failed.push((item.original, error.to_string())),
+                }
+            }
+            done
+        }
+        JobSpec::Extract {
+            archive,
+            destination,
+            password,
+        } => match archive::extract(
+            &archive,
+            &destination,
+            password.as_deref(),
+            control,
+            &progress,
+        ) {
+            Ok(extracted) => JobDone {
+                changes: extracted
+                    .created
+                    .iter()
+                    .cloned()
+                    .map(undo::Change::Created)
+                    .collect(),
+                targets: extracted.created,
+                ..empty_done()
+            },
+            Err(error) => failed(error),
+        },
+        JobSpec::Compress {
+            sources,
+            target,
+            compression,
+        } => match archive::create(&sources, &target, &compression, control, &progress) {
+            Ok(path) => JobDone {
+                targets: vec![path.clone()],
+                changes: vec![undo::Change::Created(path)],
+                ..empty_done()
+            },
+            Err(error) => failed(error),
+        },
+        JobSpec::Gather {
+            parent,
+            name,
+            sources,
+        } => finish(ops::folder_from_selection(
+            &parent, &name, &sources, control, &observer,
+        )),
+        JobSpec::Mode {
+            paths,
+            files,
+            folders,
+            recursive,
+        } => match properties::set_mode(&paths, files, folders, recursive, control) {
+            Ok(changes) => JobDone {
+                changes,
+                ..empty_done()
+            },
+            Err(error) => failed(error),
+        },
+        JobSpec::Undo(record) => revert(undo::undo_with(&env.trash, *record, control)),
+        JobSpec::Redo(record) => revert(undo::redo_with(&env.trash, *record, control)),
+    };
+    emit(Message::Job(id, JobMessage::Done(Box::new(done))));
+}
+
+fn list(location: &Location, control: &Control, env: &Env) -> Result<Listing, Error> {
+    let plain = |entries| Listing {
+        entries,
+        trashed: Vec::new(),
+        usage: None,
+        writable: false,
+    };
+    match location {
+        Location::Path(path) => {
+            let entries = entry::list(path, control)?;
+            Ok(Listing {
+                entries,
+                trashed: Vec::new(),
+                usage: devices::usage(path).ok(),
+                writable: zestfiles_core::common::is_writable(path),
+            })
+        }
+        Location::Trash => {
+            let mut listing = plain(Vec::new());
+            for mut trashed in env.trash.list()? {
+                trashed.entry.name = entry::display_name(&trashed.item.original);
+                trashed.entry.hidden = false;
+                listing.entries.push(trashed.entry);
+                listing.trashed.push(trashed.item);
+            }
+            Ok(listing)
+        }
+        Location::Recent => Ok(plain(places::read_recent(&env.recent_file, 200)?)),
+        Location::Tag(tag) => Ok(plain(tags::find(&env.home, tag, control)?)),
+        Location::Network => Ok(plain(Vec::new())),
+        Location::Search { root, .. } => Ok(plain(entry::list(root, control)?)),
+    }
+}
+
+fn subfolders(folder: &Path, hidden: bool) -> Vec<(PathBuf, String)> {
+    let mut folders: Vec<(PathBuf, String)> = entry::list(folder, &Control::default())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|entry| entry.is_dir() && (hidden || !entry.hidden))
+        .map(|entry| (entry.path, entry.name))
+        .collect();
+    folders.sort_by(|a, b| zestfiles_core::view::natural_cmp(&a.1, &b.1, false));
+    folders
+}
+
+fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>) {
+    let loaded = |message| emit(Message::Loaded(message));
+    let launched = |result: Result<(), Error>| {
+        emit(Message::Loaded(Loaded::Launched(
+            result.map_err(Failure::from),
+        )))
+    };
+    let saved = |result: Result<(), Error>| {
+        emit(Message::Loaded(Loaded::Saved(
+            result.map_err(Failure::from),
+        )))
+    };
+    match effect {
+        Effect::Focus(_)
+        | Effect::FocusNext(_)
+        | Effect::SelectText(..)
+        | Effect::Scroll(..)
+        | Effect::Locate { .. }
+        | Effect::StartDrag(_)
+        | Effect::AcceptDrop(_)
+        | Effect::Exit
+        | Effect::Watch(_)
+        | Effect::Thumbnails(_) => {}
+        Effect::List {
+            pane,
+            generation,
+            location,
+            control,
+            watch: watched,
+        } => {
+            watch(watcher, &watched);
+            let result = list(&location, &control, env);
+            if !control.is_cancelled() {
+                emit(Message::Pane(
+                    pane,
+                    PaneMessage::Listed(generation, result.map(Box::new).map_err(Failure::from)),
+                ));
+            }
+        }
+        Effect::Repository {
+            pane,
+            generation,
+            folder,
+            control,
+        } => {
+            let repository = if network::is_remote(&folder) {
+                None
+            } else {
+                vcs::read(&folder, &control)
+            };
+            emit(Message::Pane(
+                pane,
+                PaneMessage::Repository(generation, repository.map(Box::new)),
+            ));
+        }
+        Effect::Counts {
+            pane,
+            generation,
+            folders,
+            control,
+        } => {
+            for batch in folders.chunks(64) {
+                let mut counts = Vec::with_capacity(batch.len());
+                for folder in batch {
+                    if control.is_cancelled() {
+                        return;
+                    }
+                    if let Ok(items) = std::fs::read_dir(folder) {
+                        counts.push((folder.clone(), items.count()));
+                    }
+                }
+                emit(Message::Pane(pane, PaneMessage::Counts(generation, counts)));
+            }
+        }
+        Effect::Tags {
+            pane,
+            generation,
+            paths,
+            control,
+        } => {
+            let mut found = Vec::new();
+            for path in paths {
+                if control.is_cancelled() {
+                    return;
+                }
+                let tags = tags::read(&path);
+                if !tags.is_empty() {
+                    found.push((path, tags));
+                }
+            }
+            emit(Message::Pane(pane, PaneMessage::Tags(generation, found)));
+        }
+        Effect::Search {
+            pane,
+            generation,
+            root,
+            query,
+            control,
+            delay,
+        } => {
+            thread::sleep(delay);
+            if control.is_cancelled() {
+                return;
+            }
+            let found = |hits| {
+                if !control.is_cancelled() {
+                    emit(Message::Pane(
+                        pane,
+                        PaneMessage::SearchHits(generation, hits),
+                    ));
+                }
+            };
+            let result = search::run(root, &query, &control, &found);
+            if !control.is_cancelled() {
+                emit(Message::Pane(
+                    pane,
+                    PaneMessage::SearchDone(generation, result.map_err(Failure::from)),
+                ));
+            }
+        }
+        Effect::Complete { pane, text, folder } => {
+            let completions = nav::complete(&text, &folder, &env.home);
+            emit(Message::Pane(
+                pane,
+                PaneMessage::Completions(text, completions),
+            ));
+        }
+        Effect::Preview(entry, control) => {
+            if let Ok(preview) = preview::load(&entry, &control)
+                && !control.is_cancelled()
+            {
+                loaded(Loaded::Preview(entry.path, Box::new(preview)));
+            }
+        }
+        Effect::Job {
+            id,
+            spec,
+            control,
+            answers,
+        } => job(id, spec, &control, &answers, env, emit),
+        Effect::NewFolder { pane, parent, name } => loaded(Loaded::Created {
+            pane,
+            rename: false,
+            result: ops::create_folder(&parent, &name).map_err(Failure::from),
+        }),
+        Effect::NewFile {
+            pane,
+            parent,
+            name,
+            template,
+            contents,
+        } => loaded(Loaded::Created {
+            pane,
+            rename: false,
+            result: match contents {
+                Some(contents) => ops::write_new_file(&parent, &name, &contents),
+                None => ops::create_file(&parent, &name, template.as_deref()),
+            }
+            .map_err(Failure::from),
+        }),
+        Effect::Rename { pane, path, name } => loaded(Loaded::Renamed(
+            pane,
+            ops::rename(&path, &name).map_err(Failure::from),
+        )),
+        Effect::BulkRename(previews) => loaded(Loaded::BulkRenamed(
+            rename::apply(&previews).map_err(Failure::from),
+        )),
+        Effect::Open(files, installed, terminal) => {
+            if env.system {
+                launched(open(&files, &installed, &terminal, env));
+            }
+        }
+        Effect::OpenWith(app, paths, terminal) => {
+            if env.system {
+                launched(apps::launch(
+                    &app,
+                    &paths,
+                    &apps::detect_terminal(&terminal),
+                ));
+            }
+        }
+        Effect::SetDefault(mimes, id) => {
+            let result = mimes
+                .iter()
+                .try_for_each(|mime| apps::set_default(&env.mimeapps_file, mime, &id));
+            saved(result);
+            if env.system {
+                loaded(Loaded::Apps(Arc::new(Apps::system())));
+            }
+        }
+        Effect::Shell {
+            command,
+            paths,
+            folder,
+        } => {
+            if env.system {
+                launched(process::spawn_detached(
+                    Process::new("sh")
+                        .arg("-c")
+                        .arg(format!("{command} \"$@\""))
+                        .arg("sh")
+                        .args(&paths)
+                        .current_dir(folder),
+                ));
+            }
+        }
+        Effect::Terminal(folder, terminal) => {
+            if env.system {
+                launched(apps::open_terminal(&folder, &terminal));
+            }
+        }
+        Effect::Execute(path, terminal) => {
+            if env.system {
+                launched(match terminal {
+                    None => apps::run_executable(&path),
+                    Some(terminal) => {
+                        let terminal = apps::detect_terminal(&terminal);
+                        match terminal.split_first() {
+                            Some((program, args)) => process::spawn_detached(
+                                Process::new(program)
+                                    .args(args)
+                                    .arg(&path)
+                                    .current_dir(path.parent().unwrap_or(Path::new("/"))),
+                            ),
+                            None => Err(Error::Invalid("No terminal was found".into())),
+                        }
+                    }
+                });
+            }
+        }
+        Effect::RunAction {
+            action,
+            folder,
+            selection,
+            terminal,
+        } => {
+            if env.system {
+                let selection: Vec<&Entry> = selection.iter().collect();
+                launched(action.run(&folder, &selection, &apps::detect_terminal(&terminal)));
+            }
+        }
+        Effect::NewWindow(location) => {
+            if env.system {
+                launched(
+                    std::env::current_exe()
+                        .map_err(|error| Error::Invalid(error.to_string()))
+                        .and_then(|program| {
+                            process::spawn_detached(
+                                Process::new(program).arg("--new-window").args(location),
+                            )
+                        }),
+                );
+            }
+        }
+        Effect::CopyFiles(files) => {
+            if env.system {
+                saved(clipboard::write(&files));
+            } else {
+                *lock(&env.clipboard) = Some(Contents::Files(files));
+            }
+        }
+        Effect::CopyText(text) => {
+            if env.system {
+                saved(clipboard::write_text(&text));
+            } else {
+                *lock(&env.clipboard) = Some(Contents::Text(text));
+            }
+        }
+        Effect::ReadClipboard { pane, link } => {
+            let contents = if env.system {
+                clipboard::read().map_err(Failure::from)
+            } else {
+                Ok(lock(&env.clipboard).clone())
+            };
+            loaded(Loaded::Clipboard {
+                pane,
+                link,
+                contents,
+            });
+        }
+        Effect::ClearClipboard => {
+            if env.system {
+                saved(clipboard::clear());
+            } else {
+                *lock(&env.clipboard) = None;
+            }
+        }
+        Effect::LoadConfig => loaded(Loaded::Config(
+            config::load(&env.config_file)
+                .map(|(config, warnings)| (Box::new(config), warnings))
+                .map_err(Failure::from),
+        )),
+        Effect::SaveConfig(config) => saved(config::save(&env.config_file, &config)),
+        Effect::LoadTheme(name) => {
+            let (theme, warning) = theme::load_or_default(&name, &env.themes);
+            loaded(Loaded::Theme(Box::new(theme), warning));
+        }
+        Effect::LoadIcons(name) => {
+            if env.system {
+                let name = match name.as_str() {
+                    "auto" | "" => icons::system_theme_name(),
+                    _ => name,
+                };
+                loaded(Loaded::Icons(Arc::new(IconTheme::load(&name))));
+            }
+        }
+        Effect::LoadApps => {
+            if env.system {
+                loaded(Loaded::Apps(Arc::new(Apps::system())));
+            }
+        }
+        Effect::LoadPlaces => loaded(Loaded::Places {
+            bookmarks: places::read_bookmarks(&env.bookmarks_file).unwrap_or_default(),
+            trash_empty: env.trash.is_empty(),
+        }),
+        Effect::LoadDevices => {
+            if env.system {
+                let devices = devices::list(&Control::default()).unwrap_or_default();
+                loaded(Loaded::Devices(
+                    devices
+                        .into_iter()
+                        .map(|device| {
+                            let usage = device
+                                .mount
+                                .as_deref()
+                                .and_then(|mount| devices::usage(mount).ok());
+                            (device, usage)
+                        })
+                        .collect(),
+                ));
+            }
+        }
+        Effect::LoadShares => {
+            if env.system {
+                loaded(Loaded::Shares(network::shares()));
+            }
+        }
+        Effect::Discover => {
+            if env.system {
+                let mut hosts = network::discover(&Control::default()).unwrap_or_default();
+                if let Ok(text) = std::fs::read_to_string(env.home.join(".ssh/config")) {
+                    hosts.extend(network::ssh_hosts(&text));
+                }
+                loaded(Loaded::Hosts(hosts));
+            } else {
+                loaded(Loaded::Hosts(Vec::new()));
+            }
+        }
+        Effect::SaveBookmarks(bookmarks) => {
+            saved(places::write_bookmarks(&env.bookmarks_file, &bookmarks));
+        }
+        Effect::SaveSession(session) => saved(session::save(&env.session_file, &session)),
+        Effect::ClearRecent => saved(places::clear_recent(&env.recent_file)),
+        Effect::Tree(folder, hidden) => {
+            let folders = subfolders(&folder, hidden);
+            loaded(Loaded::Tree(folder, folders));
+        }
+        Effect::Mount(device, open) => {
+            if env.system {
+                loaded(Loaded::Arrived(
+                    open,
+                    devices::mount(&device, &Control::default())
+                        .map(Location::Path)
+                        .map_err(Failure::from),
+                ));
+            }
+        }
+        Effect::Unmount(device) => {
+            if env.system {
+                let name = device.label.clone();
+                match devices::unmount(&device, &Control::default()) {
+                    Ok(()) => loaded(Loaded::Notice(format!("{name} was unmounted"))),
+                    Err(error) => launched(Err(error)),
+                }
+            }
+        }
+        Effect::Eject(device) => {
+            if env.system {
+                let name = device.label.clone();
+                match devices::eject(&device, &Control::default()) {
+                    Ok(()) => loaded(Loaded::Notice(format!("{name} can be removed"))),
+                    Err(error) => launched(Err(error)),
+                }
+            }
+        }
+        Effect::Unlock(device, passphrase) => {
+            if env.system {
+                match devices::unlock(&device, &passphrase, &Control::default()) {
+                    Ok(path) => {
+                        loaded(Loaded::Arrived(OpenIn::Here, Ok(Location::Path(path))));
+                    }
+                    Err(error) => loaded(Loaded::UnlockFailed(error.into())),
+                }
+            }
+        }
+        Effect::Connect {
+            uri,
+            credentials,
+            open,
+        } => {
+            if env.system {
+                match network::connect(&uri, credentials.as_ref(), &Control::default()) {
+                    Ok(path) => loaded(Loaded::Arrived(open, Ok(Location::Path(path)))),
+                    Err(error) => loaded(Loaded::ConnectFailed {
+                        uri,
+                        failure: error.into(),
+                    }),
+                }
+            }
+        }
+        Effect::Disconnect(share) => {
+            if env.system {
+                match network::disconnect(&share, &Control::default()) {
+                    Ok(()) => loaded(Loaded::Notice(format!("{} was disconnected", share.label))),
+                    Err(error) => launched(Err(error)),
+                }
+                loaded(Loaded::Shares(network::shares()));
+            }
+        }
+        Effect::ListFolders(folder, hidden) => {
+            let folders = subfolders(&folder, hidden);
+            emit(Message::Dialog(DialogMessage::ChooseListed(
+                folder, folders,
+            )));
+        }
+        Effect::Totals(paths, control) => {
+            let report = |totals| emit(Message::Dialog(DialogMessage::Totals(totals, true)));
+            if let Ok(totals) = properties::totals(&paths, &control, &report) {
+                emit(Message::Dialog(DialogMessage::Totals(totals, false)));
+            }
+        }
+        Effect::Details(entry, control) => {
+            if let Ok(preview) = preview::load(&entry, &control) {
+                emit(Message::Dialog(DialogMessage::Details(
+                    entry.path,
+                    preview.details,
+                )));
+            }
+        }
+        Effect::Checksums(path, control) => {
+            let report =
+                |fraction| emit(Message::Dialog(DialogMessage::ChecksumProgress(fraction)));
+            let result = properties::checksums(&path, &control, &report);
+            if !control.is_cancelled() {
+                emit(Message::Dialog(DialogMessage::Checksums(
+                    result.map_err(Failure::from),
+                )));
+            }
+        }
+        Effect::ToggleTag(paths, tag) => {
+            let paths: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+            match tags::toggle(&paths, &tag) {
+                Ok(_) => loaded(Loaded::Changed(
+                    paths.iter().map(|path| path.to_path_buf()).collect(),
+                )),
+                Err(error) => launched(Err(error)),
+            }
+        }
+        Effect::PreferencesLists => emit(Message::Dialog(DialogMessage::PreferencesLists {
+            themes: theme::available(&env.themes),
+            icon_themes: if env.system {
+                icons::installed()
+            } else {
+                Vec::new()
+            },
+        })),
+        Effect::ImportThunar => {
+            let result = std::fs::read_to_string(&env.thunar_file)
+                .map_err(|_| Error::Invalid("No Thunar actions were found".into()))
+                .and_then(|text| actions::import_thunar(&text));
+            emit(Message::Dialog(DialogMessage::ImportedActions(
+                result.map_err(Failure::from),
+            )));
+        }
+        Effect::Notify { title, text } => {
+            if env.system {
+                let _ = process::spawn_detached(
+                    Process::new("notify-send")
+                        .args(["-a", "zestfiles", "-i", "system-file-manager", "--"])
+                        .arg(title)
+                        .arg(text),
+                );
+            }
+        }
+    }
+}
+
+fn lock<T>(value: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn open(
+    files: &[(PathBuf, String)],
+    installed: &Apps,
+    terminal: &str,
+    env: &Env,
+) -> Result<(), Error> {
+    let mut groups: Vec<(&apps::App, Vec<PathBuf>)> = Vec::new();
+    let mut unknown = None;
+    for (path, mime) in files {
+        let exact = zestfiles_core::mime::for_path(path);
+        let app = installed
+            .default_for(&exact)
+            .or_else(|| installed.default_for(mime));
+        match app {
+            Some(app) => {
+                let _ = places::add_recent(&env.recent_file, path, &exact);
+                match groups.iter_mut().find(|(known, _)| known.id == app.id) {
+                    Some((_, paths)) => paths.push(path.clone()),
+                    None => groups.push((app, vec![path.clone()])),
+                }
+            }
+            None => unknown = Some(path),
+        }
+    }
+    let terminal = apps::detect_terminal(terminal);
+    for (app, paths) in groups {
+        apps::launch(app, &paths, &terminal)?;
+    }
+    match unknown {
+        Some(path) => Err(Error::Invalid(format!(
+            "No application opens {}",
+            entry::display_name(path)
+        ))),
+        None => Ok(()),
+    }
+}
+
+pub fn next_id() -> u64 {
+    static NEXT: AtomicUsize = AtomicUsize::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed) as u64
+}

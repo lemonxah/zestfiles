@@ -1,0 +1,536 @@
+use super::effect::{Effect, JobSpec};
+use super::menu::Menu;
+use super::message::{DragMessage, DropAction, DropZone, Message, OpenIn, PaneId, SidebarMessage};
+use super::pane::{Band, Press};
+use super::{App, Drag, DropTarget, ids};
+use crate::ui::pointer::{Kind, Pointer};
+use iced::keyboard::Modifiers;
+use iced::mouse::Button;
+use iced::{Point, Rectangle};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use zestfiles_core::nav::Location;
+
+const DRAG_DISTANCE: f32 = 6.0;
+
+impl App {
+    pub(super) fn pointer(&mut self, id: PaneId, pointer: Pointer) {
+        self.cursor = pointer.window;
+        let config = self.config.clone();
+        let modifiers = self.modifiers;
+        let Some(pane) = self.find_pane_mut(id) else {
+            return;
+        };
+        if pane.viewport.width != pointer.bounds.width {
+            pane.viewport = pointer.bounds;
+        }
+        let geometry = pane.geometry(&config);
+        let content = Point::new(pointer.point.x, pointer.point.y + pane.offset);
+        let index = geometry.item(content);
+        let path = index
+            .and_then(|index| pane.entry(index))
+            .map(|entry| entry.path.clone());
+        match pointer.kind {
+            Kind::Press(Button::Left) => {
+                self.focus_pane(id);
+                self.menu = None;
+                self.commit_rename(id);
+                let Some(pane) = self.find_pane_mut(id) else {
+                    return;
+                };
+                match path {
+                    Some(path) => {
+                        let mut collapse = false;
+                        if modifiers.shift() {
+                            pane.with_selection(|selection, order| {
+                                selection.extend_to(order, &path, modifiers.control());
+                            });
+                        } else if modifiers.control() {
+                            pane.selection.toggle(&path);
+                        } else if pane.selection.contains(&path) {
+                            collapse = true;
+                        } else {
+                            pane.selection.set_only(&path);
+                        }
+                        pane.press = Some(Press {
+                            path,
+                            start: pointer.window,
+                            collapse,
+                        });
+                    }
+                    None => {
+                        let keep = modifiers.control() || modifiers.shift();
+                        if !keep {
+                            pane.selection.clear();
+                        }
+                        pane.band = Some(Band {
+                            start: content,
+                            end: content,
+                            base: pane.selected_paths(),
+                        });
+                    }
+                }
+            }
+            Kind::Wheel(amount) => self.zoom(id, if amount > 0.0 { 1 } else { -1 }),
+            Kind::DoubleClick => {
+                if config.behaviour.single_click || modifiers.control() || modifiers.shift() {
+                    return;
+                }
+                if let Some(pane) = self.find_pane_mut(id) {
+                    pane.press = None;
+                    pane.band = None;
+                }
+                if let Some(path) = path {
+                    self.open_paths(&[path]);
+                }
+            }
+            Kind::Press(Button::Middle) => {
+                if let Some(entry) = index.and_then(|index| pane.entry(index))
+                    && entry.is_dir()
+                {
+                    let open = if config.behaviour.middle_click_opens_tab {
+                        OpenIn::NewTab
+                    } else {
+                        OpenIn::NewWindow
+                    };
+                    let location = Location::Path(entry.path.clone());
+                    self.open_behind(open, location);
+                }
+            }
+            Kind::Press(Button::Right) => {
+                self.focus_pane(id);
+                self.commit_rename(id);
+                let Some(pane) = self.find_pane_mut(id) else {
+                    return;
+                };
+                match path {
+                    Some(path) => {
+                        if !pane.selection.contains(&path) {
+                            pane.selection.set_only(&path);
+                        }
+                    }
+                    None => pane.selection.clear(),
+                }
+                self.menu = Some(Menu::new(pointer.window, self.context_menu()));
+            }
+            Kind::Press(Button::Back) => self.step_history(id, false),
+            Kind::Press(Button::Forward) => self.step_history(id, true),
+            Kind::Press(Button::Other(_)) | Kind::Release(_) if !left_release(pointer.kind) => {}
+            Kind::Move => self.pointer_moved(id, pointer, content, index),
+            Kind::Leave => {
+                if let Some(pane) = self.find_pane_mut(id) {
+                    pane.hovered = None;
+                }
+            }
+            _ => self.pointer_released(id, pointer),
+        }
+    }
+
+    fn pointer_moved(
+        &mut self,
+        id: PaneId,
+        pointer: Pointer,
+        content: Point,
+        index: Option<usize>,
+    ) {
+        let config = self.config.clone();
+        if self.drag.as_ref().is_some_and(|drag| !drag.native) {
+            self.drag_message(DragMessage::Motion(pointer.window));
+            return;
+        }
+        let Some(pane) = self.find_pane_mut(id) else {
+            return;
+        };
+        if let Some(press) = &pane.press {
+            if press.start.distance(pointer.window) > DRAG_DISTANCE {
+                pane.press = None;
+                let paths = pane.selected_paths();
+                if !paths.is_empty() {
+                    self.start_drag(paths, pointer.window);
+                }
+            }
+            return;
+        }
+        let Some(mut band) = pane.band.take() else {
+            pane.hovered = index;
+            return;
+        };
+        let geometry = pane.geometry(&config);
+        let limit = (geometry.height - pane.viewport.height).max(0.0);
+        let below = pointer.point.y - pane.viewport.height;
+        let scroll = if pointer.point.y < 0.0 {
+            pointer.point.y
+        } else if below > 0.0 {
+            below
+        } else {
+            0.0
+        };
+        let offset = (pane.offset + scroll.clamp(-60.0, 60.0)).clamp(0.0, limit);
+        if offset != pane.offset {
+            pane.offset = offset;
+            self.effects.push(Effect::Scroll(id, offset));
+            self.thumbs_stale = true;
+        }
+        let Some(pane) = self.find_pane_mut(id) else {
+            return;
+        };
+        band.end = content;
+        let mut paths: Vec<PathBuf> = geometry
+            .within(band.area())
+            .into_iter()
+            .filter_map(|index| pane.entry(index).map(|entry| entry.path.clone()))
+            .collect();
+        paths.extend(band.base.iter().cloned());
+        if paths.is_empty() {
+            pane.selection.clear();
+        } else {
+            pane.selection.set_many(paths);
+        }
+        pane.band = Some(band);
+    }
+
+    fn pointer_released(&mut self, id: PaneId, pointer: Pointer) {
+        let single = self.config.behaviour.single_click;
+        let modifiers = self.modifiers;
+        if self.drag.as_ref().is_some_and(|drag| !drag.native) {
+            if let Some(drag) = &self.drag {
+                let paths = drag.paths.clone();
+                let action = drag.action.unwrap_or(DropAction::Move);
+                self.drag_message(DragMessage::Drop {
+                    point: pointer.window,
+                    paths,
+                    action,
+                });
+            }
+            return;
+        }
+        let Some(pane) = self.find_pane_mut(id) else {
+            return;
+        };
+        pane.band = None;
+        if let Some(press) = pane.press.take() {
+            if press.collapse {
+                pane.selection.set_only(&press.path);
+            }
+            if single && !modifiers.control() && !modifiers.shift() {
+                self.open_paths(&[press.path]);
+            }
+        }
+    }
+
+    pub fn open_behind(&mut self, open: OpenIn, location: Location) {
+        let active = self.active;
+        self.go(open, location);
+        self.active = active;
+        self.thumbs_stale = true;
+    }
+
+    fn start_drag(&mut self, paths: Vec<PathBuf>, point: Point) {
+        self.menu = None;
+        self.drag = Some(Drag {
+            paths: paths.clone(),
+            own: true,
+            native: self.native_drag,
+            point,
+            over: None,
+            action: None,
+        });
+        if self.native_drag {
+            self.effects.push(Effect::StartDrag(paths));
+        }
+    }
+
+    fn zones(&self) -> Vec<(iced::widget::Id, DropZone)> {
+        let mut zones: Vec<DropZone> = self
+            .tab()
+            .panes
+            .iter()
+            .map(|pane| DropZone::Pane(pane.id))
+            .collect();
+        zones.extend((0..self.tabs.len()).map(DropZone::Tab));
+        for pane in &self.tab().panes {
+            if let Some(folder) = pane.folder() {
+                zones.extend(
+                    zestfiles_core::nav::crumbs(folder, &self.env.home)
+                        .into_iter()
+                        .map(|crumb| DropZone::Folder(crumb.path)),
+                );
+            }
+        }
+        zones.extend(
+            self.sidebar
+                .places
+                .iter()
+                .map(|place| DropZone::Folder(place.path.clone())),
+        );
+        zones.extend(
+            self.sidebar
+                .bookmarks
+                .iter()
+                .filter_map(|bookmark| bookmark.path())
+                .map(DropZone::Folder),
+        );
+        zones.extend(
+            self.sidebar
+                .devices
+                .iter()
+                .filter_map(|(device, _)| device.mount.clone())
+                .map(DropZone::Folder),
+        );
+        zones.extend(
+            self.sidebar
+                .shares
+                .iter()
+                .filter(|share| share.mounted)
+                .map(|share| DropZone::Folder(share.path.clone())),
+        );
+        for (folder, children) in &self.sidebar.tree {
+            zones.push(DropZone::Folder(folder.clone()));
+            zones.extend(
+                children
+                    .iter()
+                    .map(|(path, _)| DropZone::Folder(path.clone())),
+            );
+        }
+        zones.push(DropZone::Trash);
+        zones.push(DropZone::Bookmarks);
+        let mut seen = std::collections::HashSet::new();
+        zones
+            .into_iter()
+            .map(|zone| (ids::zone(&zone), zone))
+            .filter(|(id, _)| seen.insert(id.clone()))
+            .collect()
+    }
+
+    pub(super) fn drag_message(&mut self, message: DragMessage) {
+        match message {
+            DragMessage::Ready => self.native_drag = true,
+            DragMessage::Motion(point) => {
+                if self.drag.is_none() {
+                    self.drag = Some(Drag {
+                        paths: Vec::new(),
+                        own: false,
+                        native: true,
+                        point,
+                        over: None,
+                        action: None,
+                    });
+                }
+                if let Some(drag) = &mut self.drag {
+                    drag.point = point;
+                }
+                self.effects.push(Effect::Locate {
+                    point,
+                    zones: self.zones(),
+                    dropped: None,
+                });
+            }
+            DragMessage::Leave => match &mut self.drag {
+                Some(drag) if drag.own => {
+                    drag.over = None;
+                    drag.action = None;
+                }
+                _ => self.drag = None,
+            },
+            DragMessage::Drop {
+                point,
+                paths,
+                action,
+            } => self.effects.push(Effect::Locate {
+                point,
+                zones: self.zones(),
+                dropped: Some((paths, action)),
+            }),
+            DragMessage::Finished(_) => {
+                self.drag = None;
+            }
+            DragMessage::Located {
+                point,
+                zones,
+                dropped,
+            } => {
+                let target = self.target(point, &zones);
+                match dropped {
+                    None => self.drag_over(target),
+                    Some((paths, action)) => {
+                        let own = self.drop_drag().is_some_and(|drag| drag.own);
+                        if let Some(target) = target {
+                            self.dropped(&target, paths, (!own).then_some(action));
+                        }
+                    }
+                }
+            }
+            DragMessage::Perform {
+                action,
+                paths,
+                folder,
+            } => {
+                self.menu = None;
+                self.start_job(JobSpec::Transfer {
+                    action,
+                    sources: paths,
+                    folder,
+                });
+            }
+        }
+    }
+
+    pub fn target(&self, point: Point, zones: &[(DropZone, Rectangle)]) -> Option<DropTarget> {
+        let (zone, bounds) = zones
+            .iter()
+            .filter(|(_, bounds)| bounds.contains(point))
+            .min_by(|(_, a), (_, b)| a.area().total_cmp(&b.area()))?;
+        let mut target = DropTarget {
+            zone: zone.clone(),
+            folder: None,
+            item: None,
+        };
+        match zone {
+            DropZone::Trash | DropZone::Bookmarks => {}
+            DropZone::Folder(path) => target.folder = Some(path.clone()),
+            DropZone::Tab(index) => {
+                let pane = self.tabs.get(*index)?.pane();
+                target.folder = Some(pane.folder()?.to_path_buf());
+            }
+            DropZone::Pane(id) => {
+                let pane = self.find_pane(*id)?;
+                let content = Point::new(point.x - bounds.x, point.y - bounds.y + pane.offset);
+                let index = pane.geometry(&self.config).item(content);
+                let over = index.and_then(|index| pane.entry(index)).filter(|entry| {
+                    entry.is_dir()
+                        && !self
+                            .drag
+                            .as_ref()
+                            .is_some_and(|drag| drag.paths.contains(&entry.path))
+                });
+                match (over, pane.location()) {
+                    (Some(entry), _) if pane.trashed.is_empty() => {
+                        target.item = index;
+                        target.folder = Some(entry.path.clone());
+                    }
+                    (_, Location::Trash) => target.zone = DropZone::Trash,
+                    (_, Location::Path(path)) if pane.search.is_none() => {
+                        target.folder = Some(path.clone());
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        Some(target)
+    }
+
+    fn drag_over(&mut self, target: Option<DropTarget>) {
+        let modifiers = self.modifiers;
+        let Some(drag) = &mut self.drag else {
+            return;
+        };
+        if let Some(DropTarget {
+            zone: DropZone::Tab(index),
+            ..
+        }) = &target
+            && *index < self.tabs.len()
+        {
+            self.active = *index;
+        }
+        let action = target.as_ref().and_then(|target| match &target.zone {
+            DropZone::Trash => Some(DropAction::Move),
+            DropZone::Bookmarks => Some(DropAction::Link),
+            _ => {
+                let folder = target.folder.as_deref()?;
+                if drag.paths.iter().any(|path| folder.starts_with(path)) {
+                    return None;
+                }
+                let action = choose_action(modifiers, &drag.paths, folder);
+                let stays = action == DropAction::Move
+                    && !drag.paths.is_empty()
+                    && drag.paths.iter().all(|path| path.parent() == Some(folder));
+                (!stays).then_some(action)
+            }
+        });
+        let changed = drag.action != action;
+        drag.over = target;
+        drag.action = action;
+        if drag.native && (changed || !drag.own) {
+            self.effects.push(Effect::AcceptDrop(action));
+        }
+    }
+
+    pub(super) fn refresh_drop_action(&mut self) {
+        if let Some(target) = self.drag.as_ref().and_then(|drag| drag.over.clone()) {
+            self.drag_over(Some(target));
+        }
+    }
+
+    fn dropped(&mut self, target: &DropTarget, paths: Vec<PathBuf>, foreign: Option<DropAction>) {
+        if paths.is_empty() {
+            return;
+        }
+        match &target.zone {
+            DropZone::Trash => {
+                self.start_job(JobSpec::Trash(paths));
+            }
+            DropZone::Bookmarks => {
+                for path in paths.into_iter().filter(|path| path.is_dir()) {
+                    self.handle(Message::Sidebar(SidebarMessage::AddBookmark(path)));
+                }
+            }
+            _ => {
+                let Some(folder) = target.folder.clone() else {
+                    return;
+                };
+                if paths.iter().any(|path| folder.starts_with(path)) {
+                    return;
+                }
+                let action = match foreign {
+                    Some(action) if self.modifiers.is_empty() => action,
+                    _ => choose_action(self.modifiers, &paths, &folder),
+                };
+                if action == DropAction::Move
+                    && paths.iter().all(|path| path.parent() == Some(&folder))
+                {
+                    return;
+                }
+                if self.config.behaviour.ask_on_drop && self.modifiers.is_empty() {
+                    self.menu = Some(Menu::new(self.cursor, self.drop_menu(&paths, &folder)));
+                    return;
+                }
+                self.start_job(JobSpec::Transfer {
+                    action,
+                    sources: paths,
+                    folder,
+                });
+            }
+        }
+    }
+}
+
+fn left_release(kind: Kind) -> bool {
+    kind == Kind::Release(Button::Left)
+}
+
+pub fn choose_action(modifiers: Modifiers, sources: &[PathBuf], folder: &Path) -> DropAction {
+    if modifiers.control() && modifiers.shift() || modifiers.alt() {
+        return DropAction::Link;
+    }
+    if modifiers.control() {
+        return DropAction::Copy;
+    }
+    if modifiers.shift() {
+        return DropAction::Move;
+    }
+    if zestfiles_core::network::is_remote(folder) {
+        return DropAction::Copy;
+    }
+    let device = |path: &Path| std::fs::symlink_metadata(path).ok().map(|data| data.dev());
+    let target = device(folder);
+    let same = target.is_some()
+        && !sources.is_empty()
+        && sources
+            .iter()
+            .all(|path| path.parent().and_then(device) == target);
+    if same {
+        DropAction::Move
+    } else {
+        DropAction::Copy
+    }
+}

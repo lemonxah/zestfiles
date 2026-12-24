@@ -1,0 +1,180 @@
+pub mod dialogs;
+pub mod drag;
+pub mod files;
+pub mod icons;
+pub mod jobs;
+pub mod kit;
+pub mod menu;
+pub mod pointer;
+pub mod preview;
+pub mod searchbar;
+pub mod sidebar;
+pub mod splitter;
+pub mod statusbar;
+pub mod style;
+pub mod symbols;
+pub mod tabs;
+pub mod toasts;
+pub mod toolbar;
+
+use crate::app::App;
+use crate::app::ids;
+use crate::app::message::{DropZone, Message, SidebarMessage, TabMessage};
+use crate::app::pane::Pane;
+use iced::widget::{column, container, mouse_area, opaque, row, stack};
+use iced::{Color, Length};
+use kit::{Element, filled, nothing};
+use splitter::splitter;
+
+pub fn view(app: &App) -> Element<'_> {
+    let style = app.style;
+    let interface = &app.config.interface;
+    let window = app.window.width;
+
+    let (sidebar, sidebar_edge) = if interface.sidebar {
+        (
+            container(sidebar::view(app))
+                .width(interface.sidebar_width)
+                .height(Length::Fill)
+                .clip(true)
+                .style(move |_| filled(style.sidebar))
+                .into(),
+            splitter(
+                style,
+                |x| Message::Sidebar(SidebarMessage::Resized(x)),
+                Some(Message::Sidebar(SidebarMessage::ResizeDone)),
+            ),
+        )
+    } else {
+        (nothing(), nothing())
+    };
+    let (preview, preview_edge) = if interface.preview {
+        (
+            container(preview::view(app))
+                .width(interface.preview_width)
+                .height(Length::Fill)
+                .clip(true)
+                .style(move |_| filled(style.sidebar))
+                .into(),
+            splitter(
+                style,
+                move |x| Message::Sidebar(SidebarMessage::PreviewResized(window - x)),
+                Some(Message::Sidebar(SidebarMessage::ResizeDone)),
+            ),
+        )
+    } else {
+        (nothing(), nothing())
+    };
+    let status = if interface.status_bar {
+        statusbar::view(app)
+    } else {
+        nothing()
+    };
+
+    let main = column![
+        toolbar::view(app),
+        tabs::view(app),
+        row![sidebar, sidebar_edge, panes(app), preview_edge, preview].height(Length::Fill),
+        jobs::view(app),
+        status,
+    ];
+
+    stack![
+        container(main)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(move |_| filled(style.background)),
+        app.drag
+            .as_ref()
+            .map_or_else(nothing, |state| drag::view(app, state)),
+        app.dialogs.last().map_or_else(nothing, |dialog| {
+            opaque(
+                stack![
+                    mouse_area(
+                        container(nothing())
+                            .width(Length::Fill)
+                            .height(Length::Fill)
+                            .style(|_| filled(Color::from_rgba(0.0, 0.0, 0.0, 0.45)))
+                    ),
+                    container(opaque(dialogs::view(app, dialog)))
+                        .center(Length::Fill)
+                        .padding(24),
+                ]
+                .width(Length::Fill)
+                .height(Length::Fill),
+            )
+        }),
+        app.menu
+            .as_ref()
+            .map_or_else(nothing, |open| menu::view(app, open)),
+        toasts::view(app),
+    ]
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .into()
+}
+
+fn panes(app: &App) -> Element<'_> {
+    let style = app.style;
+    let tab = app.tab();
+    let sidebar = if app.config.interface.sidebar {
+        app.config.interface.sidebar_width + splitter::THICKNESS
+    } else {
+        0.0
+    };
+    let preview = if app.config.interface.preview {
+        app.config.interface.preview_width + splitter::THICKNESS
+    } else {
+        0.0
+    };
+    let width = (app.window.width - sidebar - preview).max(1.0);
+    let split = tab.panes.len() > 1;
+    let ratio = if split { tab.ratio } else { 1.0 };
+    let portion = |share: f32| Length::FillPortion((share * 1000.0).round().max(1.0) as u16);
+
+    let first = pane(
+        app,
+        &tab.panes[0],
+        split && tab.focused == 0,
+        portion(ratio),
+    );
+    let (edge, second) = match tab.panes.get(1) {
+        Some(other) => (
+            splitter(
+                style,
+                move |x| Message::Tab(TabMessage::SplitResized((x - sidebar) / width)),
+                None,
+            ),
+            pane(app, other, tab.focused == 1, portion(1.0 - ratio)),
+        ),
+        None => (nothing(), nothing()),
+    };
+    row![first, edge, second]
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
+
+fn pane<'a>(app: &'a App, pane: &'a Pane, marked: bool, width: Length) -> Element<'a> {
+    let style = app.style;
+    let accent = if marked {
+        style.accent
+    } else {
+        Color::TRANSPARENT
+    };
+    column![
+        container(nothing())
+            .width(Length::Fill)
+            .height(if app.tab().panes.len() > 1 { 2.0 } else { 0.0 })
+            .style(move |_| filled(accent)),
+        searchbar::view(app, pane),
+        container(files::view(app, pane))
+            .id(ids::zone(&DropZone::Pane(pane.id)))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .clip(true),
+    ]
+    .width(width)
+    .height(Length::Fill)
+    .into()
+}

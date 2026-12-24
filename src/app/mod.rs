@@ -1,0 +1,712 @@
+pub mod commands;
+pub mod dialog;
+mod dialogs;
+pub mod effect;
+pub mod files;
+pub mod ids;
+pub mod jobs;
+pub mod keys;
+pub mod layout;
+mod loaded;
+pub mod menu;
+pub mod menus;
+pub mod message;
+pub mod pane;
+mod panes;
+pub mod pointer;
+mod sidebar;
+mod tabs;
+
+use crate::ui::icons::Icons;
+use crate::ui::style::Style;
+use dialog::Dialog;
+use effect::{Effect, Env, JobSpec, next_id};
+use iced::keyboard::Modifiers;
+use iced::{Point, Size};
+use jobs::Job;
+use menu::{Menu, MenuMessage};
+use message::{DropAction, DropZone, Failure, Message, PaneId, PaneMessage, SidebarItem};
+use pane::Pane;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use zestfiles_core::Control;
+use zestfiles_core::apps::Apps;
+use zestfiles_core::clipboard::Files;
+use zestfiles_core::config::{Config, Section, StartIn};
+use zestfiles_core::devices::{Device, Usage};
+use zestfiles_core::keymap::Keymap;
+use zestfiles_core::nav::{self, Input, Location};
+use zestfiles_core::network::{Host, Share};
+use zestfiles_core::places::{Bookmark, Place};
+use zestfiles_core::preview::Preview;
+use zestfiles_core::session::{SavedTab, Session};
+use zestfiles_core::theme::Theme;
+use zestfiles_core::undo::Journal;
+
+pub struct Tab {
+    pub id: u64,
+    pub panes: Vec<Pane>,
+    pub focused: usize,
+    pub ratio: f32,
+}
+
+impl Tab {
+    pub fn pane(&self) -> &Pane {
+        &self.panes[self.focused.min(self.panes.len() - 1)]
+    }
+
+    pub fn pane_mut(&mut self) -> &mut Pane {
+        let index = self.focused.min(self.panes.len() - 1);
+        &mut self.panes[index]
+    }
+
+    pub fn other(&self) -> Option<&Pane> {
+        (self.panes.len() > 1).then(|| &self.panes[1 - self.focused.min(1)])
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToastKind {
+    Info,
+    Success,
+    Error,
+}
+
+#[derive(Clone, Debug)]
+pub struct Toast {
+    pub id: u64,
+    pub kind: ToastKind,
+    pub text: String,
+    pub action: Option<(String, Message)>,
+    pub expires: Instant,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Thumb {
+    Waiting,
+    Ready(PathBuf, iced::widget::image::Handle),
+    Missing,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Drag {
+    pub paths: Vec<PathBuf>,
+    pub own: bool,
+    pub native: bool,
+    pub point: Point,
+    pub over: Option<DropTarget>,
+    pub action: Option<DropAction>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DropTarget {
+    pub zone: DropZone,
+    pub folder: Option<PathBuf>,
+    pub item: Option<usize>,
+}
+
+#[derive(Default)]
+pub struct Sidebar {
+    pub places: Vec<Place>,
+    pub bookmarks: Vec<Bookmark>,
+    pub trash_empty: bool,
+    pub devices: Vec<(Device, Option<Usage>)>,
+    pub shares: Vec<Share>,
+    pub hosts: Vec<Host>,
+    pub discovering: bool,
+    pub discovered: bool,
+    pub collapsed: HashSet<Section>,
+    pub busy: HashSet<PathBuf>,
+    pub tree_open: HashSet<PathBuf>,
+    pub tree: HashMap<PathBuf, Vec<(PathBuf, String)>>,
+}
+
+pub struct App {
+    pub env: Arc<Env>,
+    pub config: Config,
+    pub theme: Theme,
+    pub style: Style,
+    pub icons: Icons,
+    pub keymap: Keymap,
+    pub session: Session,
+    pub apps: Arc<Apps>,
+    pub tabs: Vec<Tab>,
+    pub active: usize,
+    pub closed: Vec<(Location, usize)>,
+    pub sidebar: Sidebar,
+    pub jobs: Vec<Job>,
+    pub journal: Journal,
+    pub dialogs: Vec<Dialog>,
+    pub menu: Option<Menu>,
+    pub toasts: Vec<Toast>,
+    pub clipboard: Option<Files>,
+    pub thumbs: HashMap<PathBuf, Thumb>,
+    pub drag: Option<Drag>,
+    pub native_drag: bool,
+    pub preview: Option<(PathBuf, Preview)>,
+    preview_path: Option<PathBuf>,
+    preview_control: Control,
+    dialog_control: Control,
+    pub window: Size,
+    pub focused: bool,
+    pub modifiers: Modifiers,
+    pub cursor: Point,
+    pub now: Instant,
+    thumbs_stale: bool,
+    session_stale: bool,
+    pub closing: bool,
+    effects: Vec<Effect>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Start {
+    pub locations: Vec<String>,
+    pub select: Vec<PathBuf>,
+    pub properties: bool,
+    pub fresh: bool,
+}
+
+pub const TOOLBAR_HEIGHT: f32 = 48.0;
+pub const TABS_HEIGHT: f32 = 36.0;
+pub const STATUS_HEIGHT: f32 = 28.0;
+pub const DETAILS_HEADER: f32 = 30.0;
+
+impl App {
+    pub fn new(env: Arc<Env>, config: Config, session: Session, start: Start) -> Self {
+        let (theme, warning) =
+            zestfiles_core::theme::load_or_default(&config.appearance.theme, &env.themes);
+        let (keymap, mut warnings) = Keymap::with_overrides(&config.keys);
+        warnings.extend(warning);
+        let mut app = Self {
+            style: Style::new(&theme, &config),
+            theme,
+            icons: Icons::default(),
+            keymap,
+            window: Size::new(session.width, session.height),
+            apps: Arc::default(),
+            tabs: Vec::new(),
+            active: 0,
+            closed: Vec::new(),
+            sidebar: Sidebar::default(),
+            jobs: Vec::new(),
+            journal: Journal::default(),
+            dialogs: Vec::new(),
+            menu: None,
+            toasts: Vec::new(),
+            clipboard: None,
+            thumbs: HashMap::new(),
+            drag: None,
+            native_drag: false,
+            preview: None,
+            preview_path: None,
+            preview_control: Control::default(),
+            dialog_control: Control::default(),
+            focused: true,
+            modifiers: Modifiers::empty(),
+            cursor: Point::ORIGIN,
+            now: Instant::now(),
+            thumbs_stale: true,
+            session_stale: false,
+            closing: false,
+            effects: Vec::new(),
+            env,
+            config,
+            session,
+        };
+        for warning in warnings {
+            app.toast(ToastKind::Error, warning);
+        }
+        app.start(start);
+        app
+    }
+
+    fn start(&mut self, start: Start) {
+        self.effects.extend([
+            Effect::LoadIcons(self.config.appearance.icon_theme.clone()),
+            Effect::LoadApps,
+            Effect::LoadPlaces,
+            Effect::LoadDevices,
+            Effect::LoadShares,
+        ]);
+        if self.env.system {
+            self.sidebar.places = zestfiles_core::places::user_folders();
+        }
+        let restore = start.locations.is_empty()
+            && start.select.is_empty()
+            && !start.fresh
+            && self.config.behaviour.start_in == StartIn::LastSession;
+        if restore {
+            let saved = self.session.tabs.clone();
+            for tab in saved {
+                let location = self.parse(&tab.location);
+                self.add_tab(location);
+                if let Some(split) = tab.split {
+                    let location = self.parse(&split);
+                    self.add_pane(location);
+                    if let Some(tab) = self.tabs.last_mut() {
+                        tab.focused = 0;
+                    }
+                }
+            }
+            self.active = self.session.active.min(self.tabs.len().saturating_sub(1));
+        }
+        let mut remote = Vec::new();
+        for text in &start.locations {
+            let current = std::env::current_dir().unwrap_or_else(|_| self.env.home.clone());
+            match nav::parse_input(text, &current, &self.env.home) {
+                Input::Location(location) => {
+                    self.add_tab(location);
+                }
+                Input::File(path) => self.add_tab_showing(vec![path]),
+                Input::Remote(uri) => remote.push(uri),
+                Input::Missing(path) => {
+                    self.toast(
+                        ToastKind::Error,
+                        format!("{} does not exist", path.display()),
+                    );
+                }
+            }
+        }
+        if !start.select.is_empty() {
+            self.add_tab_showing(start.select.clone());
+        }
+        if self.tabs.is_empty() {
+            self.add_tab(Location::Path(self.env.home.clone()));
+        }
+        for uri in remote {
+            self.connect(uri, None, message::OpenIn::Here);
+        }
+        if start.properties {
+            let entries: Vec<_> = start
+                .select
+                .iter()
+                .filter_map(|path| zestfiles_core::entry::read(path).ok())
+                .collect();
+            if !entries.is_empty() {
+                self.open_properties(entries);
+            }
+        }
+    }
+
+    fn parse(&self, text: &str) -> Location {
+        match nav::parse_input(text, &self.env.home, &self.env.home) {
+            Input::Location(location) => location,
+            Input::File(path) => Location::Path(
+                path.parent()
+                    .map_or_else(|| self.env.home.clone(), Path::to_path_buf),
+            ),
+            _ => Location::Path(self.env.home.clone()),
+        }
+    }
+
+    pub fn title(&self) -> String {
+        format!(
+            "{} — zestfiles",
+            self.pane().location().title(&self.env.home)
+        )
+    }
+
+    pub fn tab(&self) -> &Tab {
+        &self.tabs[self.active.min(self.tabs.len() - 1)]
+    }
+
+    pub fn tab_mut(&mut self) -> &mut Tab {
+        let index = self.active.min(self.tabs.len() - 1);
+        &mut self.tabs[index]
+    }
+
+    pub fn pane(&self) -> &Pane {
+        self.tab().pane()
+    }
+
+    pub fn pane_mut(&mut self) -> &mut Pane {
+        self.tab_mut().pane_mut()
+    }
+
+    pub fn find_pane(&self, id: PaneId) -> Option<&Pane> {
+        self.tabs
+            .iter()
+            .flat_map(|tab| &tab.panes)
+            .find(|pane| pane.id == id)
+    }
+
+    pub fn find_pane_mut(&mut self, id: PaneId) -> Option<&mut Pane> {
+        self.tabs
+            .iter_mut()
+            .flat_map(|tab| &mut tab.panes)
+            .find(|pane| pane.id == id)
+    }
+
+    pub fn toast(&mut self, kind: ToastKind, text: impl Into<String>) {
+        self.toast_with(kind, text, None);
+    }
+
+    pub fn toast_with(
+        &mut self,
+        kind: ToastKind,
+        text: impl Into<String>,
+        action: Option<(String, Message)>,
+    ) {
+        let text = text.into();
+        self.toasts.retain(|toast| toast.text != text);
+        if self.toasts.len() >= 4 {
+            self.toasts.remove(0);
+        }
+        let seconds = match kind {
+            ToastKind::Error => 9,
+            _ if action.is_some() => 8,
+            _ => 4,
+        };
+        self.toasts.push(Toast {
+            id: next_id(),
+            kind,
+            text,
+            action,
+            expires: self.now + Duration::from_secs(seconds),
+        });
+    }
+
+    pub fn report(&mut self, result: Result<(), Failure>) {
+        if let Err(failure) = result {
+            self.toast(ToastKind::Error, failure.text);
+        }
+    }
+
+    pub fn start_job(&mut self, spec: JobSpec) -> u64 {
+        let id = next_id();
+        let (job, answers) = Job::new(id, spec.title(), spec.clone(), self.now);
+        self.effects.push(Effect::Job {
+            id,
+            spec,
+            control: job.control.clone(),
+            answers,
+        });
+        self.jobs.push(job);
+        id
+    }
+
+    pub fn needs_tick(&self) -> bool {
+        !self.jobs.is_empty() || !self.toasts.is_empty()
+    }
+
+    pub fn take_effects(&mut self) -> Vec<Effect> {
+        std::mem::take(&mut self.effects)
+    }
+
+    pub fn handle(&mut self, message: Message) {
+        match message {
+            Message::Nothing => {}
+            Message::Command(command) => {
+                self.menu = None;
+                self.command(command);
+            }
+            Message::Key {
+                key,
+                modified,
+                modifiers,
+                text,
+            } => {
+                self.modifiers = modifiers;
+                self.key(&key, &modified, modifiers, text.as_deref());
+            }
+            Message::Modifiers(modifiers) => {
+                self.modifiers = modifiers;
+                self.refresh_drop_action();
+            }
+            Message::Resized(size) => {
+                self.window = size;
+                self.menu = None;
+                self.thumbs_stale = true;
+            }
+            Message::Focused(focused) => {
+                self.focused = focused;
+                if focused {
+                    self.effects.push(Effect::LoadDevices);
+                    self.effects.push(Effect::LoadShares);
+                } else {
+                    self.modifiers = Modifiers::empty();
+                }
+            }
+            Message::CloseRequested => {
+                if self.jobs.is_empty() {
+                    self.close();
+                } else {
+                    let jobs = self.jobs.len();
+                    self.dialogs
+                        .retain(|dialog| !matches!(dialog, Dialog::Confirm(_)));
+                    self.dialogs
+                        .push(Dialog::Confirm(dialog::Confirm::Close { jobs }));
+                }
+            }
+            Message::CloseNow => {
+                for job in &mut self.jobs {
+                    job.control.cancel();
+                }
+                self.close();
+            }
+            Message::Tick => {
+                let now = self.now;
+                self.toasts.retain(|toast| toast.expires > now);
+            }
+            Message::Go(open, location) => {
+                self.menu = None;
+                self.go(open, location);
+            }
+            Message::GoInput(pane, text) => self.go_input(pane, &text),
+            Message::OpenPaths(paths) => {
+                self.menu = None;
+                self.open_paths(&paths);
+            }
+            Message::OpenWith { app, paths } => {
+                self.menu = None;
+                if let Some(app) = self.apps.get(&app).cloned() {
+                    self.effects.push(Effect::OpenWith(
+                        Box::new(app),
+                        paths,
+                        self.config.behaviour.terminal.clone(),
+                    ));
+                }
+            }
+            Message::RunAction(index) => {
+                self.menu = None;
+                self.run_action(index);
+            }
+            Message::NewFromTemplate(template) => {
+                self.menu = None;
+                self.new_from_template(template);
+            }
+            Message::SetViewDefault => {
+                self.menu = None;
+                self.set_view_default();
+            }
+            Message::ToggleTag(tag) => {
+                self.menu = None;
+                let paths = self.pane().selected_paths();
+                if !paths.is_empty() {
+                    self.effects.push(Effect::ToggleTag(paths, tag));
+                }
+            }
+            Message::Restore(items) => {
+                self.menu = None;
+                self.start_job(JobSpec::Restore(items));
+            }
+            Message::Erase(items) => {
+                self.menu = None;
+                self.start_job(JobSpec::Erase(items));
+            }
+            Message::ShowContaining(path) => {
+                self.menu = None;
+                self.show_containing(&path);
+            }
+            Message::CopyText(text) => {
+                self.menu = None;
+                self.effects.push(Effect::CopyText(text));
+            }
+            Message::Pane(id, message) => self.pane_message(id, message),
+            Message::Tab(message) => self.tab_message(message),
+            Message::Sidebar(message) => self.sidebar_message(message),
+            Message::Dialog(message) => self.dialog_message(message),
+            Message::Menu(message) => self.menu_message(message),
+            Message::Job(id, message) => self.job_message(id, message),
+            Message::Drag(message) => self.drag_message(message),
+            Message::CloseToast(id) => self.toasts.retain(|toast| toast.id != id),
+            Message::Configure(config) => self.configure(*config, true),
+            Message::Loaded(loaded) => self.loaded(loaded),
+        }
+        self.settle();
+    }
+
+    fn settle(&mut self) {
+        if self.closing {
+            return;
+        }
+        self.refresh_preview();
+        if std::mem::take(&mut self.thumbs_stale) {
+            self.request_thumbnails();
+        }
+        if std::mem::take(&mut self.session_stale) {
+            self.store_session();
+            self.effects
+                .push(Effect::SaveSession(Box::new(self.session.clone())));
+        }
+    }
+
+    fn close(&mut self) {
+        self.closing = true;
+        self.store_session();
+        if let Err(error) = zestfiles_core::session::save(&self.env.session_file, &self.session) {
+            self.toast(ToastKind::Error, error.to_string());
+        }
+        self.effects.push(Effect::Exit);
+    }
+
+    pub fn store_session(&mut self) {
+        self.session.width = self.window.width;
+        self.session.height = self.window.height;
+        self.session.active = self.active;
+        self.session.tabs = self
+            .tabs
+            .iter()
+            .map(|tab| SavedTab {
+                location: tab.panes[0].location().to_text(),
+                split: tab.panes.get(1).map(|pane| pane.location().to_text()),
+            })
+            .collect();
+    }
+
+    fn menu_message(&mut self, message: MenuMessage) {
+        match message {
+            MenuMessage::Close => self.menu = None,
+            MenuMessage::Hover(path) => {
+                if let Some(menu) = &mut self.menu {
+                    menu.open = path;
+                }
+            }
+            MenuMessage::Choose(path) => {
+                let chosen = match self.menu.as_ref().and_then(|menu| menu.get(&path)) {
+                    Some(menu::MenuEntry::Item {
+                        message,
+                        enabled: true,
+                        ..
+                    }) => Some(message.clone()),
+                    Some(menu::MenuEntry::Submenu { .. }) => {
+                        if let Some(menu) = &mut self.menu {
+                            menu.open = path;
+                        }
+                        None
+                    }
+                    _ => None,
+                };
+                if let Some(message) = chosen {
+                    self.menu = None;
+                    self.handle(message);
+                }
+            }
+        }
+    }
+
+    pub fn configure(&mut self, config: Config, save: bool) {
+        if config == self.config {
+            return;
+        }
+        let old = std::mem::replace(&mut self.config, config);
+        let new = &self.config;
+        if old.appearance.theme != new.appearance.theme {
+            self.effects
+                .push(Effect::LoadTheme(new.appearance.theme.clone()));
+            self.effects.push(Effect::Watch(self.watched()));
+        }
+        if old.appearance.icon_theme != self.config.appearance.icon_theme {
+            self.effects
+                .push(Effect::LoadIcons(self.config.appearance.icon_theme.clone()));
+        }
+        if old.keys != self.config.keys {
+            let (keymap, warnings) = Keymap::with_overrides(&self.config.keys);
+            self.keymap = keymap;
+            for warning in warnings {
+                self.toast(ToastKind::Error, warning);
+            }
+        }
+        self.style = Style::new(&self.theme, &self.config);
+        let view_changed = old.view != self.config.view;
+        let hidden_changed = old.view.show_hidden != self.config.view.show_hidden;
+        let config = self.config.clone();
+        for pane in self.tabs.iter_mut().flat_map(|tab| &mut tab.panes) {
+            if view_changed {
+                if old.view.mode != config.view.mode
+                    || old.view.sort != config.view.sort
+                    || old.view.group != config.view.group
+                    || pane::default_zoom(pane.mode, &old) != pane::default_zoom(pane.mode, &config)
+                {
+                    pane.apply_view(&self.session, &config);
+                }
+                pane.arrange(&config);
+            }
+        }
+        if hidden_changed {
+            let open: Vec<PathBuf> = self.sidebar.tree_open.iter().cloned().collect();
+            for folder in open {
+                self.effects
+                    .push(Effect::Tree(folder, config.view.show_hidden));
+            }
+        }
+        if old.interface.tree != config.interface.tree && config.interface.tree {
+            self.reveal_in_tree();
+        }
+        if !old.view.thumbnails && config.view.thumbnails {
+            self.thumbs
+                .retain(|_, thumb| matches!(thumb, Thumb::Ready(..)));
+        }
+        self.thumbs_stale = true;
+        if save {
+            self.effects.push(Effect::SaveConfig(Box::new(config)));
+        }
+    }
+
+    pub fn change_config(&mut self, change: impl FnOnce(&mut Config)) {
+        let mut config = self.config.clone();
+        change(&mut config);
+        self.configure(config, true);
+    }
+
+    fn watched(&self) -> Vec<PathBuf> {
+        let mut paths: Vec<PathBuf> = self
+            .tabs
+            .iter()
+            .flat_map(|tab| &tab.panes)
+            .filter_map(|pane| match pane.location() {
+                Location::Path(path) => Some(path.clone()),
+                _ => None,
+            })
+            .collect();
+        paths.extend(self.sidebar.tree_open.iter().cloned());
+        paths.extend(self.config_paths());
+        if self.env.system {
+            paths.extend(zestfiles_core::icons::watch_paths(self.icons.name()));
+            paths.push("/proc/self/mountinfo".into());
+        }
+        paths.sort();
+        paths.dedup();
+        paths
+    }
+
+    fn config_paths(&self) -> Vec<PathBuf> {
+        let mut paths = vec![
+            self.env.config_file.clone(),
+            self.env
+                .themes
+                .join(format!("{}.toml", self.config.appearance.theme)),
+            self.env.bookmarks_file.clone(),
+        ];
+        paths.extend(
+            self.env
+                .trash
+                .folders()
+                .into_iter()
+                .map(|trash| trash.join("files")),
+        );
+        paths
+    }
+
+    pub fn is_current_place(&self, item: &SidebarItem) -> bool {
+        let current = self.pane().location();
+        match item {
+            SidebarItem::Place(location) => location == current,
+            SidebarItem::Bookmark(bookmark) => bookmark
+                .path()
+                .is_some_and(|path| current.path() == Some(&path)),
+            SidebarItem::Device(device) => {
+                device.mount.is_some() && current.path() == device.mount.as_deref()
+            }
+            SidebarItem::Share(share) => current.path() == Some(&share.path),
+            SidebarItem::Host(_) => false,
+            SidebarItem::Tag(tag) => *current == Location::Tag(tag.clone()),
+        }
+    }
+}
+
+pub fn pane_message(id: PaneId, message: PaneMessage) -> Message {
+    Message::Pane(id, message)
+}
