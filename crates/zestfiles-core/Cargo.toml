@@ -1,0 +1,37 @@
+[package]
+name = "zestfiles-core"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "File operations, places, archives, icons and settings used by zestfiles"
+
+[lints]
+workspace = true
+
+[dependencies]
+blake3 = "1.8.9"
+chrono = "0.4.46"
+globset = "0.4.22"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "qoi", "tga", "pnm"] }
+libc = "0.2.192"
+md-5 = "0.11.0"
+notify = "9.0.1"
+percent-encoding = "2.3.2"
+quick-xml = "0.43.0"
+regex = "1.13.2"
+rustix = { version = "1.1.7", features = ["fs", "process", "thread"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha1 = "0.11.0"
+sha2 = "0.11.3"
+thiserror = "2.0.24"
+toml = "1.2.3"
+toml_edit = "0.25.22"
+unicode-normalization = "0.1.26"
+walkdir = "3.1.1"
+wl-clipboard-rs = "0.9.5"
+xattr = "1.7.0"
+
+[dev-dependencies]
+filetime = "0.2.30"
+tempfile = "3.27.0"

@@ -1,0 +1,11 @@
+[package]
+name = "zestfiles-dnd"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Wayland drag and drop of files for a window owned by another toolkit"
+
+[lints]
+workspace = true
+
+[dependencies]
