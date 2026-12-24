@@ -1,8 +1,11 @@
+use crate::common::IoContext;
 use crate::{Error, Result};
 use notify::event::{AccessKind, AccessMode, EventKind, ModifyKind};
 use notify::{
     Config, ErrorKind, Event, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher as _,
 };
+use rustix::event::{PollFd, PollFlags, poll};
+use rustix::io::Errno;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::ffi::OsString;
 use std::fs;
@@ -527,6 +530,26 @@ impl Worker {
         problems.extend(self.faults.iter().cloned());
         *self.problems.lock().unwrap_or_else(PoisonError::into_inner) = problems;
     }
+}
+
+pub fn mounts(changed: impl Fn() -> bool + Send + 'static) -> Result<()> {
+    let table = PathBuf::from("/proc/self/mountinfo");
+    let file = std::fs::File::open(&table).at(&table)?;
+    std::thread::Builder::new()
+        .name("zestfiles-mounts".into())
+        .spawn(move || {
+            loop {
+                let mut waiting = [PollFd::new(&file, PollFlags::PRI | PollFlags::ERR)];
+                match poll(&mut waiting, None) {
+                    Err(Errno::INTR) => {}
+                    Err(_) => return,
+                    Ok(_) if !changed() => return,
+                    Ok(_) => {}
+                }
+            }
+        })
+        .at(&table)?;
+    Ok(())
 }
 
 #[cfg(test)]

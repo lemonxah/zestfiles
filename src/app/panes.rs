@@ -104,6 +104,7 @@ impl App {
             pane.select_after = select.into_iter().collect();
         }
         self.session = session;
+        self.scroll_stale = true;
         self.load(id);
         if self.config.interface.tree {
             self.reveal_in_tree();

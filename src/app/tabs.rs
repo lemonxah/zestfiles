@@ -11,6 +11,11 @@ use zestfiles_core::nav::Location;
 const TAB_LIMIT: usize = 100;
 
 impl App {
+    fn tab_shown(&mut self) {
+        self.thumbs_stale = true;
+        self.scroll_stale = true;
+    }
+
     fn estimated_viewport(&self) -> Size {
         let interface = &self.config.interface;
         let mut width = self.window.width;
@@ -53,7 +58,7 @@ impl App {
         self.tabs.insert(at, tab);
         self.active = at;
         self.load(id);
-        self.thumbs_stale = true;
+        self.tab_shown();
         id
     }
 
@@ -98,7 +103,7 @@ impl App {
             let location = self.pane().location().clone();
             self.add_pane(location);
         }
-        self.thumbs_stale = true;
+        self.tab_shown();
     }
 
     pub fn close_tab(&mut self, index: usize) {
@@ -120,7 +125,7 @@ impl App {
         if self.active > index || self.active >= self.tabs.len() {
             self.active = self.active.saturating_sub(1);
         }
-        self.thumbs_stale = true;
+        self.tab_shown();
     }
 
     pub fn reopen_tab(&mut self) {
@@ -150,7 +155,7 @@ impl App {
     pub fn step_tab(&mut self, by: isize) {
         let count = self.tabs.len() as isize;
         self.active = (self.active as isize + by).rem_euclid(count) as usize;
-        self.thumbs_stale = true;
+        self.tab_shown();
     }
 
     pub(super) fn tab_message(&mut self, message: TabMessage) {
@@ -158,7 +163,7 @@ impl App {
             TabMessage::Select(index) => {
                 if index < self.tabs.len() {
                     self.active = index;
-                    self.thumbs_stale = true;
+                    self.tab_shown();
                 }
             }
             TabMessage::Close(index) => {

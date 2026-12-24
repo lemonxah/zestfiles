@@ -1,5 +1,5 @@
 use super::dialog::{Connect, Dialog, Password, PasswordFor};
-use super::effect::{Effect, JobSpec};
+use super::effect::{DISKS, Effect, JobSpec, MOUNTS};
 use super::jobs::Job;
 use super::message::{Failure, FailureKind, JobDone, Loaded, Message, PaneId};
 use super::{App, Thumb, ToastKind, ids};
@@ -196,7 +196,7 @@ impl App {
                     .push(Effect::LoadTheme(self.config.appearance.theme.clone()));
             } else if *path == self.env.bookmarks_file {
                 self.effects.push(Effect::LoadPlaces);
-            } else if path.starts_with("/proc") {
+            } else if path.as_path() == Path::new(MOUNTS) || path.starts_with(DISKS) {
                 self.effects.push(Effect::LoadDevices);
                 self.effects.push(Effect::LoadShares);
             } else if trash.iter().any(|trash| path.starts_with(trash)) {

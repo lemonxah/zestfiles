@@ -155,6 +155,7 @@ pub struct App {
     pub cursor: Point,
     pub now: Instant,
     thumbs_stale: bool,
+    scroll_stale: bool,
     session_stale: bool,
     pub closing: bool,
     effects: Vec<Effect>,
@@ -208,6 +209,7 @@ impl App {
             cursor: Point::ORIGIN,
             now: Instant::now(),
             thumbs_stale: true,
+            scroll_stale: false,
             session_stale: false,
             closing: false,
             effects: Vec::new(),
@@ -526,6 +528,15 @@ impl App {
         if std::mem::take(&mut self.thumbs_stale) {
             self.request_thumbnails();
         }
+        if std::mem::take(&mut self.scroll_stale) {
+            let offsets: Vec<Effect> = self
+                .tab()
+                .panes
+                .iter()
+                .map(|pane| Effect::Scroll(pane.id, pane.offset))
+                .collect();
+            self.effects.extend(offsets);
+        }
         if std::mem::take(&mut self.session_stale) {
             self.store_session();
             self.effects
@@ -665,7 +676,7 @@ impl App {
         paths.extend(self.config_paths());
         if self.env.system {
             paths.extend(zestfiles_core::icons::watch_paths(self.icons.name()));
-            paths.push("/proc/self/mountinfo".into());
+            paths.push(effect::DISKS.into());
         }
         paths.sort();
         paths.dedup();

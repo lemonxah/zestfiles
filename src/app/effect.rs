@@ -300,12 +300,24 @@ impl Drop for Pending {
 }
 
 const THUMB_WORKERS: usize = 6;
+pub const MOUNTS: &str = "/proc/self/mountinfo";
+pub const DISKS: &str = "/dev/disk/by-uuid";
 
 impl Runtime {
     pub fn new(env: Arc<Env>, emit: Emit) -> Self {
         let sender = emit.clone();
         let watcher =
             Watcher::new(move |paths| sender(Message::Loaded(Loaded::Changed(paths)))).ok();
+        if env.system {
+            let sender = emit.clone();
+            let followed = zestfiles_core::watch::mounts(move || {
+                sender(Message::Loaded(Loaded::Changed(vec![MOUNTS.into()])));
+                true
+            });
+            if let Err(error) = followed {
+                emit(Message::Loaded(Loaded::Notice(error.to_string())));
+            }
+        }
         Self {
             env,
             emit,
