@@ -243,9 +243,16 @@ pub enum DropZone {
     Bookmarks,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum Dropped {
+    Files(Vec<PathBuf>, DropAction),
+    Text(String),
+}
+
 #[derive(Clone, Debug)]
 pub enum DragMessage {
     Ready,
+    Refused,
     Motion(Point),
     Leave,
     Drop {
@@ -253,11 +260,15 @@ pub enum DragMessage {
         paths: Vec<PathBuf>,
         action: DropAction,
     },
+    DropText {
+        point: Point,
+        text: String,
+    },
     Finished(Option<DropAction>),
     Located {
         point: Point,
         zones: Vec<(DropZone, Rectangle)>,
-        dropped: Option<(Vec<PathBuf>, DropAction)>,
+        dropped: Option<Dropped>,
     },
     Perform {
         action: DropAction,

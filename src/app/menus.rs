@@ -241,7 +241,7 @@ impl App {
         if files {
             entries.push(self.open_with_menu(selected));
         }
-        if one && folders {
+        if one && (folders || pane.folder().is_some()) {
             entries.push(self.entry_as(Command::OpenTerminal, "Open terminal here"));
         }
         if one && let Some(entry) = selected.first() {

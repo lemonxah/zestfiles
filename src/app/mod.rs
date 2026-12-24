@@ -587,6 +587,30 @@ impl App {
     fn menu_message(&mut self, message: MenuMessage) {
         match message {
             MenuMessage::Close => self.menu = None,
+            MenuMessage::Pointer(pointer) => {
+                let levels = self.menu_levels();
+                if let Some(message) = self
+                    .menu
+                    .as_mut()
+                    .and_then(|menu| menu.pointer(&levels, pointer))
+                {
+                    self.menu_message(message);
+                }
+            }
+            MenuMessage::Scroll(lines) => {
+                let levels = self.menu_levels();
+                if let Some(menu) = &mut self.menu {
+                    let depth = match menu::spot(&levels, menu.pointer) {
+                        menu::Spot::Row(path) => path.len() - 1,
+                        menu::Spot::Above(depth)
+                        | menu::Spot::Below(depth)
+                        | menu::Spot::Gap(depth) => depth,
+                        menu::Spot::Outside => return,
+                    };
+                    let by = if lines > 0.0 { -1 } else { 1 };
+                    menu.scroll(&levels, depth, by * lines.abs().ceil().max(1.0) as isize);
+                }
+            }
             MenuMessage::Hover(path) => {
                 if let Some(menu) = &mut self.menu {
                     menu.open = path;

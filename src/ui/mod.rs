@@ -4,6 +4,7 @@ pub mod files;
 pub mod icons;
 pub mod jobs;
 pub mod kit;
+pub mod measure;
 pub mod menu;
 pub mod pointer;
 pub mod preview;

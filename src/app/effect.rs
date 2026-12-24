@@ -1,7 +1,7 @@
 use crate::app::dialog::DialogMessage;
 use crate::app::message::{
-    DropAction, DropZone, Failure, Generation, JobDone, JobId, JobMessage, Listing, Loaded,
-    Message, OpenIn, PaneId, PaneMessage,
+    DropAction, DropZone, Dropped, Failure, Generation, JobDone, JobId, JobMessage, Listing,
+    Loaded, Message, OpenIn, PaneId, PaneMessage,
 };
 use iced::Point;
 use iced::widget::Id;
@@ -102,7 +102,7 @@ pub enum Effect {
     Locate {
         point: Point,
         zones: Vec<(Id, DropZone)>,
-        dropped: Option<(Vec<PathBuf>, DropAction)>,
+        dropped: Option<Dropped>,
     },
     StartDrag(Vec<PathBuf>),
     AcceptDrop(Option<DropAction>),

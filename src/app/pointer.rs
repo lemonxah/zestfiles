@@ -1,6 +1,8 @@
 use super::effect::{Effect, JobSpec};
 use super::menu::Menu;
-use super::message::{DragMessage, DropAction, DropZone, Message, OpenIn, PaneId, SidebarMessage};
+use super::message::{
+    DragMessage, DropAction, DropZone, Dropped, Message, OpenIn, PaneId, SidebarMessage,
+};
 use super::pane::{Band, Pane, Press};
 use super::{App, Drag, DropTarget, ids};
 use crate::ui::pointer::{Kind, Pointer};
@@ -389,6 +391,11 @@ impl App {
     pub(super) fn drag_message(&mut self, message: DragMessage) {
         match message {
             DragMessage::Ready => self.native_drag = true,
+            DragMessage::Refused => {
+                if let Some(drag) = &mut self.drag {
+                    drag.native = false;
+                }
+            }
             DragMessage::Motion(point) => {
                 if self.drag.is_none() {
                     self.drag = Some(Drag {
@@ -426,7 +433,12 @@ impl App {
             } => self.effects.push(Effect::Locate {
                 point,
                 zones: self.zones(),
-                dropped: Some((paths, action)),
+                dropped: Some(Dropped::Files(paths, action)),
+            }),
+            DragMessage::DropText { point, text } => self.effects.push(Effect::Locate {
+                point,
+                zones: self.zones(),
+                dropped: Some(Dropped::Text(text)),
             }),
             DragMessage::Finished(_) => {
                 self.drag = None;
@@ -445,10 +457,22 @@ impl App {
                         }
                         self.drag_over(target);
                     }
-                    Some((paths, action)) => {
+                    Some(Dropped::Files(paths, action)) => {
                         let own = self.drop_drag().is_some_and(|drag| drag.own);
                         if let Some(target) = target {
                             self.dropped(&target, paths, (!own).then_some(action));
+                        }
+                    }
+                    Some(Dropped::Text(text)) => {
+                        self.drop_drag();
+                        if let Some(parent) = target.and_then(|target| target.folder) {
+                            self.effects.push(Effect::NewFile {
+                                pane: self.pane().id,
+                                parent,
+                                name: "Dropped text.txt".into(),
+                                template: None,
+                                contents: Some(text.into_bytes()),
+                            });
                         }
                     }
                 }
