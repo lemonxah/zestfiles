@@ -141,6 +141,7 @@ pub(crate) struct Engine<'a> {
     own_rules: Rules,
     brought: HashSet<String>,
     sources: Vec<PathBuf>,
+    home: Option<PathBuf>,
     merging: usize,
     older: usize,
     scanned: bool,
@@ -173,6 +174,7 @@ impl<'a> Engine<'a> {
             own_rules: Rules::default(),
             brought: HashSet::new(),
             sources: Vec::new(),
+            home: std::env::home_dir(),
             merging: 0,
             older: 0,
             scanned: false,
@@ -199,6 +201,12 @@ impl<'a> Engine<'a> {
         let mut engine = Self::new(kind, control, &Quiet);
         engine.strict = true;
         engine
+    }
+
+    #[cfg(test)]
+    pub(crate) fn at_home(mut self, home: &Path) -> Self {
+        self.home = Some(home.to_path_buf());
+        self
     }
 
     #[cfg(test)]
@@ -452,8 +460,8 @@ impl<'a> Engine<'a> {
             return Ok(false);
         }
         if self.moving() {
-            let home = std::env::home_dir().filter(|_| top);
-            files::protect(source, home.as_deref(), "moved")?;
+            let home = self.home.as_deref().filter(|_| top);
+            files::protect(source, home, "moved")?;
         }
         let is_folder = metadata.is_dir() && self.kind != Transfer::Link;
         if is_folder && files::is_inside(folder, source) {
@@ -548,7 +556,7 @@ impl<'a> Engine<'a> {
         if !existing.is_dir() {
             return Ok(());
         }
-        files::protect(target, std::env::home_dir().as_deref(), "replaced")?;
+        files::protect(target, self.home.as_deref(), "replaced")?;
         let waiting = self.sources.iter().skip(self.resume.at + 1);
         let holds = |source: &Path| {
             source
@@ -1355,6 +1363,53 @@ mod tests {
             fs::read(root.path().join(".b.zestfiles-part")).unwrap(),
             b"other"
         );
+    }
+
+    #[test]
+    fn a_folder_comes_back_when_its_replacement_cannot_take_its_place() {
+        let root = tempdir().unwrap();
+        let outer = root.path().join("a");
+        let target = outer.join("b/c");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("file"), "old").unwrap();
+        let seen = lstat(&target).unwrap();
+        let control = Control::new();
+        let mut engine = Engine::strict(Transfer::Move, &control);
+        assert!(engine.install(&outer, &target, Some(&seen)).is_err());
+        assert_eq!(fs::read(target.join("file")).unwrap(), b"old");
+        assert_eq!(files::names_in(&outer.join("b")).unwrap(), ["c"]);
+    }
+
+    #[test]
+    fn brought_items_are_known_on_drives_that_ignore_case() {
+        let control = Control::new();
+        let mut engine = Engine::strict(Transfer::Move, &control);
+        engine.brought.insert(folded(Path::new("/to/Album")));
+        for (path, known) in [
+            ("/to/album", true),
+            ("/to/ALBUM/cover", true),
+            ("/to/album 2", false),
+            ("/to", false),
+        ] {
+            assert_eq!(engine.has_brought(Path::new(path)), known, "{path}");
+        }
+    }
+
+    #[test]
+    fn mount_points_are_neither_removed_nor_carried_away() {
+        let root = tempdir().unwrap();
+        let mount = Path::new("/proc");
+        let control = Control::new();
+        let mut engine = Engine::strict(Transfer::Move, &control);
+        let error = engine.remove(mount).unwrap_err().to_string();
+        assert_eq!(error, "proc is a mount point and cannot be deleted");
+        let part = root.path().join("part");
+        let error = engine.build(mount, &part, root.path()).err().unwrap();
+        assert_eq!(
+            error.to_string(),
+            "proc is a mount point and cannot be moved"
+        );
+        assert!(!exists(&part));
     }
 
     #[test]

@@ -262,6 +262,7 @@ fn files_over_the_limit_of_fat_are_named_first_and_can_be_left_out() {
         }]
     );
     assert_eq!(outcome.skipped, std::slice::from_ref(&huge));
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
     assert_eq!(names(world.to.join("d")), ["small"]);
     assert_eq!(names(&folder), ["huge.iso"]);
     let asked = Asked::one(Reply::Skip);

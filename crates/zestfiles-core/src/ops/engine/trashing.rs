@@ -76,7 +76,7 @@ impl Engine<'_> {
                 _ => return Err(error),
             }
         }
-        files::protect(path, std::env::home_dir().as_deref(), "deleted")?;
+        files::protect(path, self.home.as_deref(), "deleted")?;
         self.remove(path).map(drop)
     }
 

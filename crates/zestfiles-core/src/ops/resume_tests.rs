@@ -314,7 +314,16 @@ fn merging_a_folder_again_asks_nothing_about_equal_files() {
     fs::File::open(&one).unwrap().set_modified(time).unwrap();
     let merge = answers(OnFailure::Cancel, false);
     world.copy(&merge);
-    assert_eq!(merge.conflicts.borrow()[1..], [one], "the contents differ");
+    let asked = merge.conflicts.borrow()[1..].to_vec();
+    assert_eq!(asked, std::slice::from_ref(&one), "the contents differ");
+    fs::write(&one, "file 1").unwrap();
+    fs::File::open(&one).unwrap().set_modified(time).unwrap();
+    let copy = world.to.join("album/0001");
+    fs::write(&copy, "file 1 and more").unwrap();
+    fs::File::open(&copy).unwrap().set_modified(time).unwrap();
+    let merge = answers(OnFailure::Cancel, false);
+    world.copy(&merge);
+    assert_eq!(merge.conflicts.borrow()[1..], [one], "the lengths differ");
 }
 
 #[test]

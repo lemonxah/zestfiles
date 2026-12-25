@@ -2,6 +2,7 @@ use super::names::exists;
 use super::*;
 use crate::drives::Place;
 use std::cell::RefCell;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::sync::{Arc, Mutex};
 use tempfile::{TempDir, tempdir};
 
@@ -366,4 +367,99 @@ fn rights_of_single_users_do_not_go_to_the_whole_group() {
     assert_eq!(fs::metadata(&target).unwrap().mode() & 0o777, 0o660);
     let kept = xattr::get(&target, "system.posix_acl_access").unwrap();
     assert_eq!(kept, Some(list));
+}
+
+#[test]
+fn the_home_folder_is_neither_moved_nor_replaced() {
+    let world = world();
+    let home = world.base.join("people/me");
+    world.file("people/me/letter", "mine");
+    world.file("other/me/letter", "new");
+    let script = Script::deciding(|_, _| (Resolution::Overwrite, false));
+    let control = Control::new();
+    for (source, to) in [
+        (world.base.join("other/me"), world.base.join("people")),
+        (home.clone(), world.to.clone()),
+        (world.base.join("people"), world.to.clone()),
+    ] {
+        let engine = Engine::new(Transfer::Move, &control, &script).at_home(&home);
+        let sources = std::slice::from_ref(&source);
+        let outcome = transfer_with(engine, Transfer::Move, sources, &to).unwrap();
+        assert_eq!(outcome.failed.len(), 1);
+        assert!(outcome.changes.is_empty());
+        assert_eq!(text(home.join("letter")), "mine");
+        assert!(exists(&source));
+    }
+}
+
+#[test]
+fn a_move_that_is_stopped_while_the_drive_is_written_changes_nothing() {
+    let world = world();
+    let source = world.file("from/a", "a");
+    let (script, control) = (Script::default(), Control::new());
+    let held = control.clone();
+    let drives = Drives::none().syncing(move |_| {
+        held.cancel();
+        Ok(())
+    });
+    let engine = Engine::new(Transfer::Move, &control, &script)
+        .on(&drives)
+        .without_renames();
+    let sources = std::slice::from_ref(&source);
+    let outcome = transfer_with(engine, Transfer::Move, sources, &world.to).unwrap();
+    assert!(outcome.cancelled && outcome.changes.is_empty());
+    assert_eq!(text(&source), "a");
+    assert!(names_in(&world.to).unwrap().is_empty());
+}
+
+#[test]
+fn unfinished_copies_are_private() {
+    let world = world();
+    let secret = world.file("from/one", "secret");
+    let inner = world.file("from/two/inner", "secret");
+    for path in [&secret, &inner] {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    for source in [secret, world.base.join("from/two")] {
+        let (to, seen) = (world.to.clone(), Arc::new(Mutex::new(0)));
+        let count = seen.clone();
+        let script = Script::default().acting(move |progress| {
+            for name in names_in(&to).unwrap() {
+                let unfinished = progress.done_items < progress.total_items
+                    && name.to_string_lossy().ends_with(".zestfiles-part");
+                if unfinished {
+                    let mode = fs::metadata(to.join(&name)).unwrap().mode();
+                    assert_eq!(mode & 0o077, 0, "{name:?}");
+                    *count.lock().unwrap() += 1;
+                }
+            }
+        });
+        let control = Control::new();
+        let engine = Engine::new(Transfer::Copy, &control, &script).reporting_always();
+        let sources = std::slice::from_ref(&source);
+        let outcome = transfer_with(engine, Transfer::Copy, sources, &world.to).unwrap();
+        assert!(outcome.failed.is_empty());
+        assert!(*seen.lock().unwrap() > 0, "{source:?}");
+    }
+}
+
+#[test]
+fn a_program_does_not_get_the_rights_of_another_group() {
+    let world = world();
+    let source = world.file("from/a", "a");
+    let own = fs::metadata(&source).unwrap().gid();
+    let groups = crate::ownership::own_groups();
+    let Some(other) = groups.iter().find(|group| group.id != own) else {
+        return;
+    };
+    std::os::unix::fs::chown(&source, None, Some(other.id)).unwrap();
+    fs::set_permissions(&source, fs::Permissions::from_mode(0o2755)).unwrap();
+    let outcome = world.run(
+        Transfer::Copy,
+        std::slice::from_ref(&source),
+        &Script::default(),
+    );
+    assert!(outcome.failed.is_empty());
+    let copy = fs::metadata(world.to.join("a")).unwrap();
+    assert_eq!((copy.gid(), copy.mode() & 0o7777), (own, 0o755));
 }
