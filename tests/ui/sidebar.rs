@@ -1642,6 +1642,19 @@ fn a_folder_without_folders_loses_its_expander() {
 }
 
 #[test]
+fn a_late_answer_does_not_fill_a_folder_that_was_closed() {
+    let mut screen = Screen::new();
+    let folder = screen.path("Music");
+    let inside = vec![(folder.join("Old"), "Old".to_string())];
+    let answer = Message::Loaded(Loaded::Tree(folder.clone(), inside));
+    screen.send(answer.clone());
+    assert!(screen.app.sidebar.tree.is_empty());
+    screen.app.sidebar.tree_open.insert(folder.clone());
+    screen.send(answer);
+    assert!(screen.app.sidebar.tree.contains_key(&folder));
+}
+
+#[test]
 fn the_tree_opens_down_to_the_current_folder() {
     let mut screen = tree(deep);
     screen.go(screen.path("Documents/Projects/One/Two"));

@@ -192,5 +192,8 @@ fn missing_programs_are_named() {
         ] {
             assert_eq!(problem, format!("{program} is not installed"));
         }
+        let refused = network::attempt("smb://server/films", None, false, &control);
+        let problem = refused.unwrap_err().to_string();
+        assert!(problem.contains("nstall"), "{problem}");
     });
 }
