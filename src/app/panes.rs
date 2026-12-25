@@ -452,9 +452,7 @@ impl App {
                     entry.width = width.clamp(40.0, 1200.0);
                 }
             }
-            PaneMessage::ResizeColumnDone => self
-                .effects
-                .push(Effect::SaveConfig(Box::new(self.config.clone()))),
+            PaneMessage::ResizeColumnDone => self.save_config(),
             PaneMessage::ToggleColumn(column) => {
                 self.menu = None;
                 self.change_config(|config| {

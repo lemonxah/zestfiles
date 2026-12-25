@@ -242,9 +242,7 @@ impl App {
                 self.config.interface.preview_width = width.clamp(180.0, 700.0);
                 self.thumbs_stale = true;
             }
-            SidebarMessage::ResizeDone => self
-                .effects
-                .push(Effect::SaveConfig(Box::new(self.config.clone()))),
+            SidebarMessage::ResizeDone => self.save_config(),
             SidebarMessage::TreeToggle(folder) => {
                 if self.sidebar.tree_open.remove(&folder) {
                     self.sidebar.tree.remove(&folder);

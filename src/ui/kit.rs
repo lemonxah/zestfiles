@@ -434,7 +434,7 @@ pub fn check<'a>(
                     color: if on || hovered {
                         style.accent
                     } else {
-                        style.border
+                        fade(style.text, 0.3)
                     },
                     width: 1.0,
                     radius: Radius::from(style.radius.min(5.0)),
@@ -463,7 +463,7 @@ pub fn switch<'a>(style: Style, on: bool, change: impl Fn(bool) -> Message + 'a)
                 }),
                 background_border_width: 0.0,
                 background_border_color: Color::TRANSPARENT,
-                foreground: Background::Color(if on { style.accent_text } else { style.text }),
+                foreground: Background::Color(if on { style.accent_text } else { style.muted }),
                 foreground_border_width: 0.0,
                 foreground_border_color: Color::TRANSPARENT,
                 text_color: Some(style.text),
@@ -483,8 +483,34 @@ pub fn choice<'a, T>(
 where
     T: ToString + PartialEq + Clone + 'a,
 {
+    picker(style, options, selected, change, Length::Shrink)
+}
+
+pub fn wide_choice<'a, T>(
+    style: Style,
+    options: Vec<T>,
+    selected: Option<T>,
+    change: impl Fn(T) -> Message + 'a,
+) -> Element<'a>
+where
+    T: ToString + PartialEq + Clone + 'a,
+{
+    picker(style, options, selected, change, Length::Fill)
+}
+
+fn picker<'a, T>(
+    style: Style,
+    options: Vec<T>,
+    selected: Option<T>,
+    change: impl Fn(T) -> Message + 'a,
+    width: Length,
+) -> Element<'a>
+where
+    T: ToString + PartialEq + Clone + 'a,
+{
     let label = selected.as_ref().map(ToString::to_string);
     let list = pick_list(options, selected, change)
+        .width(width)
         .text_size(style.size)
         .font(style.font)
         .padding([6, 10])

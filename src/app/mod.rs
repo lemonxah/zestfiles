@@ -160,12 +160,12 @@ pub struct App {
     preview_of: Option<(PathBuf, Option<SystemTime>, u64)>,
     preview_control: Control,
     dialog_control: Control,
+    saving: Option<Config>,
     pub window: Size,
     pub focused: bool,
     pub modifiers: Modifiers,
     pub cursor: Point,
     pub now: Instant,
-    config_version: u64,
     thumbs_stale: bool,
     scroll_stale: bool,
     session_stale: bool,
@@ -218,11 +218,11 @@ impl App {
             preview_of: None,
             preview_control: Control::default(),
             dialog_control: Control::default(),
+            saving: None,
             focused: true,
             modifiers: Modifiers::empty(),
             cursor: Point::ORIGIN,
             now: Instant::now(),
-            config_version: 0,
             thumbs_stale: true,
             scroll_stale: false,
             session_stale: false,
@@ -757,9 +757,14 @@ impl App {
         }
         self.thumbs_stale = true;
         if save {
-            self.config_version += 1;
-            self.effects.push(Effect::SaveConfig(Box::new(config)));
+            self.save_config();
         }
+    }
+
+    pub(super) fn save_config(&mut self) {
+        self.saving = Some(self.config.clone());
+        self.effects
+            .push(Effect::SaveConfig(Box::new(self.config.clone())));
     }
 
     pub fn change_config(&mut self, change: impl FnOnce(&mut Config)) {

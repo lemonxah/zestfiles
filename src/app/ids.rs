@@ -81,6 +81,10 @@ pub fn nothing() -> Id {
     Id::new("nothing")
 }
 
+pub fn setting(name: &str) -> Id {
+    Id::from(format!("setting:{name}"))
+}
+
 pub fn zone(zone: &DropZone) -> Id {
     Id::from(match zone {
         DropZone::Pane(pane) => format!("zone:pane:{pane}"),

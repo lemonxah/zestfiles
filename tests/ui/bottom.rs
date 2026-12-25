@@ -798,13 +798,7 @@ fn settings_changed_in_a_row_are_saved_in_order() {
     for _ in 0..21 {
         screen.app.handle(Message::Command(Command::TogglePreview));
     }
-    let mut old = screen.app.config.clone();
-    old.interface.preview = false;
     screen.send(Message::Nothing);
-    screen.send(Message::Loaded(Loaded::Config(
-        3,
-        Ok((Box::new(old), Vec::new())),
-    )));
     assert!(screen.app.config.interface.preview);
     let (saved, _) = zestfiles_core::config::load(&screen.app.env.config_file).unwrap();
     assert!(saved.interface.preview);

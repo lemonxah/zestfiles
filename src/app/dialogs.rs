@@ -1,6 +1,6 @@
 use super::dialog::{
     ChooseFolder, ChooseFor, Confirm, Connect, Dialog, DialogMessage, NewKind, PasswordFor,
-    Preferences, PropertiesPage, RunChoice, conflict_name,
+    Preferences, Properties, PropertiesPage, RunChoice, conflict_name,
 };
 use super::effect::{Answer, Effect, JobSpec};
 use super::files::refresh_rename;
@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use zestfiles_core::Control;
 use zestfiles_core::archive::{Compression, Destination};
+use zestfiles_core::format::DateStyle;
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::{self, Input, Location};
 use zestfiles_core::network::{Credentials, Server};
@@ -34,7 +35,10 @@ impl App {
             }
             Some(Dialog::Properties(_) | Dialog::Connect(_)) => self.dialog_control.cancel(),
             Some(Dialog::Preferences(mut preferences)) => {
-                if preferences.recording.take().is_some() || preferences.action.take().is_some() {
+                if preferences.recording.take().is_some()
+                    || preferences.action.take().is_some()
+                    || preferences.server.take().is_some()
+                {
                     self.dialogs.push(Dialog::Preferences(preferences));
                 }
             }
@@ -53,6 +57,16 @@ impl App {
             Some(Dialog::Preferences(preferences)) => Some(preferences),
             _ => None,
         }
+    }
+
+    pub(super) fn properties(&mut self) -> Option<&mut Properties> {
+        self.dialogs
+            .iter_mut()
+            .rev()
+            .find_map(|dialog| match dialog {
+                Dialog::Properties(properties) => Some(&mut **properties),
+                _ => None,
+            })
     }
 
     pub(super) fn dialog_message(&mut self, message: DialogMessage) {
@@ -107,6 +121,82 @@ impl App {
                 });
                 return;
             }
+            DialogMessage::Record(command) => {
+                if let Some(preferences) = self.preferences() {
+                    preferences.recording = command;
+                    preferences.another = false;
+                }
+                return;
+            }
+            DialogMessage::RecordAnother(command) => {
+                if let Some(preferences) = self.preferences() {
+                    preferences.recording = Some(command);
+                    preferences.another = true;
+                }
+                return;
+            }
+            DialogMessage::DateFormat(format) => {
+                if zestfiles_core::format::is_date_format(&format) {
+                    let style = DateStyle::Custom(format.clone());
+                    self.change_config(|config| config.view.date_style = style);
+                }
+                if let Some(preferences) = self.preferences() {
+                    preferences.date_format = Some(format);
+                }
+                return;
+            }
+            DialogMessage::ConfigFolder => {
+                self.dialogs
+                    .retain(|dialog| !matches!(dialog, Dialog::Preferences(_)));
+                let file = self.env.config_file.clone();
+                if let Some(folder) = file.parent()
+                    && let Err(error) = std::fs::create_dir_all(folder)
+                {
+                    self.toast(ToastKind::Error, error.to_string());
+                    return;
+                }
+                self.show_containing(&file);
+                return;
+            }
+            DialogMessage::EditServer(index) => {
+                let server = index
+                    .and_then(|index| self.config.servers.get(index).cloned())
+                    .unwrap_or_default();
+                if let Some(preferences) = self.preferences() {
+                    preferences.server = Some((index, server));
+                }
+                self.effects.push(Effect::Focus(ids::dialog()));
+                return;
+            }
+            DialogMessage::ServerSaved => {
+                self.save_server();
+                return;
+            }
+            DialogMessage::OpensWith(id) => {
+                let Some(properties) = self.properties() else {
+                    return;
+                };
+                if let Some(mime) = properties.mime.clone() {
+                    properties.opens_with = Some(id.clone());
+                    self.effects.push(Effect::SetDefault(vec![mime], id));
+                }
+                return;
+            }
+            DialogMessage::Facts(path, facts) => {
+                if let Some(properties) = self.properties()
+                    && properties
+                        .entries
+                        .first()
+                        .is_some_and(|entry| entry.path == path)
+                {
+                    if facts.mime.is_some() {
+                        properties.mime.clone_from(&facts.mime);
+                    }
+                    properties.facts = Some(*facts);
+                    self.refresh_applications();
+                }
+                return;
+            }
             DialogMessage::ActionRemoved(index) => {
                 self.change_config(|config| {
                     if index < config.actions.len() {
@@ -129,7 +219,13 @@ impl App {
                 let edited = self
                     .preferences()
                     .and_then(|preferences| preferences.action.take());
-                if let Some((index, action)) = edited {
+                if let Some((index, mut action)) = edited {
+                    for list in [&mut action.patterns, &mut action.mimes] {
+                        for text in list.iter_mut() {
+                            *text = text.trim().to_string();
+                        }
+                        list.retain(|text| !text.is_empty());
+                    }
                     if action.name.trim().is_empty() || action.command.trim().is_empty() {
                         self.toast(ToastKind::Error, "An action needs a name and a command");
                         if let Some(preferences) = self.preferences() {
@@ -266,6 +362,7 @@ impl App {
                     && !entry.is_dir()
                 {
                     properties.checksum_progress = Some(0.0);
+                    properties.problem = None;
                     self.effects
                         .push(Effect::Checksums(entry.path.clone(), control));
                 }
@@ -277,7 +374,22 @@ impl App {
     }
 
     fn edit_dialog(&mut self, message: DialogMessage) {
-        let Some(dialog) = self.dialogs.last_mut() else {
+        let last = self.dialogs.len().checked_sub(1);
+        let place = match &message {
+            DialogMessage::Totals(..)
+            | DialogMessage::ChecksumProgress(_)
+            | DialogMessage::Checksums(_)
+            | DialogMessage::Details(..) => self
+                .dialogs
+                .iter()
+                .rposition(|dialog| matches!(dialog, Dialog::Properties(_))),
+            DialogMessage::PreferencesLists { .. } => self
+                .dialogs
+                .iter()
+                .rposition(|dialog| matches!(dialog, Dialog::Preferences(_))),
+            _ => last,
+        };
+        let Some(dialog) = place.and_then(|place| self.dialogs.get_mut(place)) else {
             return;
         };
         match (dialog, message) {
@@ -366,8 +478,12 @@ impl App {
                     properties.totals = totals;
                     properties.counting = counting;
                 }
-                DialogMessage::Mode(mode) => properties.mode = mode & 0o7777,
-                DialogMessage::Recursive(recursive) => properties.recursive = recursive,
+                DialogMessage::Permission(bits, on) => properties.permit(bits, on),
+                DialogMessage::Octal(text) => properties.type_octal(&text),
+                DialogMessage::Recursive(recursive) => {
+                    properties.recursive = recursive;
+                    properties.show_octal();
+                }
                 DialogMessage::ChecksumProgress(progress) => {
                     properties.checksum_progress = Some(progress);
                 }
@@ -391,22 +507,30 @@ impl App {
                     preferences.page = page;
                     preferences.recording = None;
                     preferences.action = None;
+                    preferences.server = None;
                 }
                 DialogMessage::PreferencesFilter(filter) => preferences.filter = filter,
                 DialogMessage::PreferencesLists {
                     themes,
                     icon_themes,
+                    fonts,
                 } => {
                     preferences.themes = themes;
                     preferences.icon_themes = icon_themes;
+                    preferences.fonts = fonts;
                 }
-                DialogMessage::Record(command) => preferences.recording = command,
                 DialogMessage::ActionEdited(action) => {
                     if let Some((_, edited)) = &mut preferences.action {
                         *edited = *action;
                     }
                 }
                 DialogMessage::ActionClosed => preferences.action = None,
+                DialogMessage::ServerEdited(server) => {
+                    if let Some((_, edited)) = &mut preferences.server {
+                        *edited = *server;
+                    }
+                }
+                DialogMessage::ServerClosed => preferences.server = None,
                 _ => {}
             },
             _ => {}
@@ -434,8 +558,12 @@ impl App {
             return;
         }
         let shortcut = keys::shortcuts(key, modified, modifiers).pop();
-        if let Some(preferences) = self.preferences() {
+        let another = self.preferences().is_some_and(|preferences| {
             preferences.recording = None;
+            preferences.another
+        });
+        if *key == Key::Named(Named::Escape) && modifiers.is_empty() {
+            return;
         }
         let Some(shortcut) = shortcut else {
             return;
@@ -453,10 +581,19 @@ impl App {
                 .map(ToString::to_string)
                 .collect()
         });
+        let mut shortcuts: Vec<String> = if another {
+            self.keymap
+                .shortcuts(command)
+                .into_iter()
+                .filter(|bound| **bound != shortcut)
+                .map(ToString::to_string)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        shortcuts.push(text.clone());
         self.change_config(|config| {
-            config
-                .keys
-                .insert(command.name().to_string(), vec![text.clone()]);
+            config.keys.insert(command.name().to_string(), shortcuts);
             if let (Some(other), Some(remaining)) = (taken, remaining) {
                 config.keys.insert(other.name().to_string(), remaining);
             }
@@ -696,36 +833,16 @@ impl App {
             }
             Dialog::Properties(properties) => {
                 self.dismiss();
-                let changed = properties
-                    .entries
-                    .iter()
-                    .any(|entry| entry.mode != properties.mode);
-                if properties.page != PropertiesPage::Permissions
-                    || !(changed || properties.recursive)
-                {
-                    return;
+                let changes = properties.mode_changes();
+                if !changes.is_empty() {
+                    self.start_job(JobSpec::Mode(changes));
                 }
-                let paths: Vec<PathBuf> = properties
-                    .entries
-                    .iter()
-                    .map(|entry| entry.path.clone())
-                    .collect();
-                let folders_only = properties.entries.iter().all(|entry| entry.is_dir());
-                let (files, folders) = if folders_only && properties.recursive {
-                    (Some(properties.mode & !0o111), Some(properties.mode))
-                } else {
-                    (Some(properties.mode), Some(properties.mode))
-                };
-                self.start_job(JobSpec::Mode {
-                    paths,
-                    files,
-                    folders,
-                    recursive: properties.recursive,
-                });
             }
             Dialog::Preferences(preferences) => {
                 if preferences.action.is_some() {
                     self.dialog_message(DialogMessage::ActionSaved);
+                } else if preferences.server.is_some() {
+                    self.save_server();
                 }
             }
         }
@@ -776,6 +893,33 @@ impl App {
             Some([only]) => *only != conflict.source.path || self.can_merge(job, conflict),
             _ => true,
         }
+    }
+
+    fn save_server(&mut self) {
+        let Some((index, server)) = self
+            .preferences()
+            .and_then(|preferences| preferences.server.clone())
+        else {
+            return;
+        };
+        let uri = match zestfiles_core::network::normalise_uri(&server.uri) {
+            Ok(uri) => uri,
+            Err(error) => {
+                self.toast(ToastKind::Error, error.to_string());
+                return;
+            }
+        };
+        if let Some(preferences) = self.preferences() {
+            preferences.server = None;
+        }
+        let server = Server {
+            name: server.name.trim().to_string(),
+            uri,
+        };
+        self.change_config(|config| match index {
+            Some(index) if index < config.servers.len() => config.servers[index] = server,
+            _ => config.servers.push(server),
+        });
     }
 
     pub(super) fn remember_server(&mut self, connect: &Connect) {

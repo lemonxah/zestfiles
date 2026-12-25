@@ -204,7 +204,7 @@ impl App {
         let mut folders = Vec::new();
         for path in paths {
             if *path == self.env.config_file {
-                self.effects.push(Effect::LoadConfig(self.config_version));
+                self.effects.push(Effect::LoadConfig);
             } else if *path == theme_file {
                 self.effects
                     .push(Effect::LoadTheme(self.config.appearance.theme.clone()));
@@ -275,14 +275,20 @@ impl App {
     pub(super) fn loaded(&mut self, loaded: Loaded) {
         match loaded {
             Loaded::Changed(paths) => self.changed(&paths),
-            Loaded::Config(version, _) if version != self.config_version => {}
-            Loaded::Config(_, Ok((config, warnings))) => {
+            Loaded::ConfigSaved(config, result) => {
+                if self.saving.as_ref() == Some(&*config) {
+                    self.saving = None;
+                }
+                self.report(result);
+            }
+            Loaded::Config(Ok(_)) if self.saving.is_some() => {}
+            Loaded::Config(Ok((config, warnings))) => {
                 self.configure(*config, false);
                 for warning in warnings {
                     self.toast(ToastKind::Error, warning);
                 }
             }
-            Loaded::Config(_, Err(failure)) => self.toast(ToastKind::Error, failure.text),
+            Loaded::Config(Err(failure)) => self.toast(ToastKind::Error, failure.text),
             Loaded::Theme(theme, warning) => {
                 self.theme = *theme;
                 self.style = Style::new(&self.theme, &self.config);
@@ -294,7 +300,10 @@ impl App {
                 self.icons = Icons::new(theme);
                 self.effects.push(Effect::Watch(self.watched()));
             }
-            Loaded::Apps(apps) => self.apps = apps,
+            Loaded::Apps(apps) => {
+                self.apps = apps;
+                self.refresh_applications();
+            }
             Loaded::Places {
                 bookmarks,
                 trash_empty,

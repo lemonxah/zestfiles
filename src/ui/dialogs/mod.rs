@@ -11,6 +11,7 @@ mod pieces;
 pub mod preferences;
 pub mod properties;
 mod rename;
+mod sheet;
 mod shorten;
 
 use crate::app::App;
