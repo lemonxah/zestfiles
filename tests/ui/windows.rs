@@ -1,5 +1,7 @@
 mod folder_icon;
 mod quick_look;
+mod web_drop;
+mod wheel;
 
 use crate::support::{Screen, plain, sample, test_env, write};
 use iced::futures::StreamExt;

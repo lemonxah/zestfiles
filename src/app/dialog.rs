@@ -1,5 +1,6 @@
 use crate::app::folder_icon::ChangeIcon;
 use crate::app::message::{DropAction, Failure, JobId, PaneId};
+use crate::app::web_drop::WebDrop;
 use std::path::PathBuf;
 use std::time::Instant;
 use zestfiles_core::Entry;
@@ -541,6 +542,7 @@ pub enum Dialog {
         text: String,
     },
     ChangeIcon(Box<ChangeIcon>),
+    WebDrop(WebDrop),
     Confirm(Confirm),
     New(NewItem),
     BulkRename(Box<BulkRename>),

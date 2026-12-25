@@ -875,11 +875,7 @@ fn lists_without_local_files_are_not_drops() {
             return;
         };
         let (dnd, handler) = rig.attach(0);
-        let lists: [&[u8]; 3] = [
-            b"https://example.org/a\r\nfile://other-host/b\r\n",
-            b"",
-            b"#",
-        ];
+        let lists: [&[u8]; 3] = [b"ftp://example.org/a\r\nfile://other-host/b\r\n", b"", b"#"];
         for list in lists {
             let source = External::files(list, ANY);
             rig.drag_in(&source);
@@ -916,11 +912,11 @@ fn text_is_delivered_when_there_are_no_files() {
         ),
         (
             vec![
-                (text, bytes("https://example.org")),
-                ("text/uri-list", bytes("https://example.org\r\n")),
+                (text, bytes("ftp://example.org")),
+                ("text/uri-list", bytes("ftp://example.org\r\n")),
             ],
             "text/uri-list",
-            "https://example.org",
+            "ftp://example.org",
         ),
     ];
     for style in BOTH_STYLES {
@@ -957,12 +953,100 @@ fn text_is_delivered_when_there_are_no_files() {
 }
 
 #[test]
+fn links_and_pictures_of_browsers_are_delivered() {
+    let bytes = |data: &[u8]| Reply::Bytes(Arc::from(data));
+    let wide: Vec<u8> = "https://a.example/b\nA page"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let url = "text/x-moz-url";
+    let list = "text/uri-list";
+    let web_list = bytes(b"https://a.example/b\r\n");
+    let text = ("text/plain", bytes(b"https://a.example/b"));
+    let link = |title: Option<&str>| Event::DropLink {
+        x: 10.0,
+        y: 20.0,
+        url: "https://a.example/b".into(),
+        title: title.map(str::to_string),
+    };
+    let picture = |mime: &str, name: Option<&str>| Event::DropData {
+        x: 10.0,
+        y: 20.0,
+        mime: mime.into(),
+        name: name.map(str::to_string),
+        data: b"\x89PNG\0\xff".to_vec(),
+    };
+    let data = bytes(b"\x89PNG\0\xff");
+    let cases = [
+        (
+            vec![text.clone(), (url, bytes(&wide))],
+            url,
+            link(Some("A page")),
+        ),
+        (
+            vec![text.clone(), (list, web_list.clone())],
+            list,
+            link(None),
+        ),
+        (
+            vec![
+                (list, web_list.clone()),
+                (url, bytes(&wide)),
+                ("image/bmp", bytes(b"other")),
+                ("image/png", data.clone()),
+            ],
+            list,
+            picture("image/png", None),
+        ),
+        (
+            vec![
+                (url, bytes(&wide)),
+                ("application/octet-stream;name=\"a b.png\"", data.clone()),
+            ],
+            "application/octet-stream;name=\"a b.png\"",
+            picture("application/octet-stream", Some("a b.png")),
+        ),
+        (
+            vec![(url, bytes(&wide)), ("image/png", Reply::Nothing)],
+            "image/png",
+            link(Some("A page")),
+        ),
+        (
+            vec![(url, bytes(b"about:blank")), text.clone()],
+            url,
+            Event::DropText {
+                x: 10.0,
+                y: 20.0,
+                text: "https://a.example/b".into(),
+            },
+        ),
+    ];
+    for style in BOTH_STYLES {
+        for (mimes, accepted, expected) in &cases {
+            let Some(mut rig) = Rig::new(style) else {
+                return;
+            };
+            let (dnd, handler) = rig.attach(0);
+            let source = External::new(mimes, Some(DndAction::Copy));
+            rig.drag_in(&source);
+            handler.next();
+            dnd.set_target(Some(Action::Copy));
+            rig.wait_accepted(Some(accepted));
+            assert!(rig.drop_drag());
+            assert_eq!(handler.next(), *expected);
+            wait_for("the end", || source.has("finished"));
+            rig.sync();
+        }
+    }
+}
+
+#[test]
 fn unusable_types_are_ignored() {
     let Some(mut rig) = Rig::new(Style::Strict) else {
         return;
     };
     let (dnd, handler) = rig.attach(0);
-    let source = External::new(&[("image/png", Reply::Nothing)], Some(ANY));
+    let source = External::new(&[("text/html", Reply::Nothing)], Some(ANY));
     rig.drag_in(&source);
     dnd.set_target(Some(Action::Copy));
     rig.server.run(|state| state.motion(1.0, 1.0));

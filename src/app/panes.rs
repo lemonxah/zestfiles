@@ -266,7 +266,11 @@ impl App {
     }
 
     pub fn zoom(&mut self, id: PaneId, by: i32) {
-        self.change_view(id, |pane| pane.zoom = zoom_step(pane.zoom, by));
+        self.change_view(id, |pane| {
+            for _ in 0..by.unsigned_abs() {
+                pane.zoom = zoom_step(pane.zoom, by);
+            }
+        });
     }
 
     pub fn reset_zoom(&mut self, id: PaneId) {

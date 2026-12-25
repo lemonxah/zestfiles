@@ -80,7 +80,7 @@ impl App {
                     }
                 }
             }
-            Kind::Wheel(amount) => self.zoom(id, if amount > 0.0 { 1 } else { -1 }),
+            Kind::Wheel(steps) => self.zoom(id, steps),
             Kind::DoubleClick => {
                 if config.behaviour.single_click || modifiers.control() || modifiers.shift() {
                     return;
@@ -442,6 +442,11 @@ impl App {
                 zones: self.zones(),
                 dropped: Some(Dropped::Text(text)),
             }),
+            DragMessage::DropOther { point, dropped } => self.effects.push(Effect::Locate {
+                point,
+                zones: self.zones(),
+                dropped: Some(dropped),
+            }),
             DragMessage::Finished(_) => {
                 self.drag = None;
             }
@@ -475,6 +480,19 @@ impl App {
                                 template: None,
                                 contents: Some(text.into_bytes()),
                             });
+                        }
+                    }
+                    Some(Dropped::Link { url, title }) => {
+                        self.drop_drag();
+                        if let Some(folder) = target.and_then(|target| target.folder) {
+                            self.link_dropped(folder, &url, title);
+                        }
+                    }
+                    Some(Dropped::Data { mime, name, data }) => {
+                        self.drop_drag();
+                        if let Some(folder) = target.and_then(|target| target.folder) {
+                            let name = zestfiles_core::web::picture_name(&mime, name.as_deref());
+                            self.write_dropped(folder, name, data);
                         }
                     }
                 }

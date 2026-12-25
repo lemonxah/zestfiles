@@ -20,6 +20,8 @@ pub mod quick_look;
 mod sidebar;
 mod tabs;
 pub mod toolbar;
+pub mod web_drop;
+pub mod wheel;
 pub mod windows;
 
 use crate::ui::icons::Icons;
@@ -588,6 +590,7 @@ impl App {
             Message::Window(message) => self.window_message(message),
             Message::QuickLook(message) => self.quick_look_message(message),
             Message::FolderIcon(message) => self.folder_icon_message(message),
+            Message::WebDrop(message) => self.web_drop_message(message),
             Message::Sidebar(message) => self.sidebar_message(message),
             Message::Dialog(message) => self.dialog_message(message),
             Message::Menu(message) => self.menu_message(message),
@@ -706,8 +709,8 @@ impl App {
                         | menu::Spot::Gap(depth) => depth,
                         menu::Spot::Outside => return,
                     };
-                    let by = if lines > 0.0 { -1 } else { 1 };
-                    menu.scroll(&levels, depth, by * lines.abs().ceil().max(1.0) as isize);
+                    let steps = menu.wheel.take(lines);
+                    menu.scroll(&levels, depth, -steps as isize);
                 }
             }
             MenuMessage::Hover(path) => {

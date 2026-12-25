@@ -1,5 +1,6 @@
 use crate::app::message::Message;
 use crate::app::quick_look::{self, QuickLook, QuickLookMessage, STEP, Sheet, Shown, View};
+use crate::app::wheel::PIXELS_PER_STEP;
 use crate::app::{App, Thumb, ids};
 use crate::ui::fresh::fresh;
 use crate::ui::kit::{self, Element, SMALL, filled, nothing};
@@ -16,7 +17,6 @@ use iced::{Alignment, Event, Length, Point, Rectangle, Size, Vector};
 use zestfiles_core::entry::Kind;
 use zestfiles_core::{format, mime};
 
-const PIXELS_PER_STEP: f32 = 60.0;
 const WIDEST_LIST: f32 = 900.0;
 
 pub fn view<'a>(app: &'a App, look: &'a QuickLook) -> Element<'a> {

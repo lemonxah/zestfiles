@@ -138,6 +138,9 @@ impl JobSpec {
                     "items"
                 )
             ),
+            Self::Download { address, .. } => {
+                format!("Save “{}”", zestfiles_core::web::name(address))
+            }
             Self::Undo(record) => format!("Undo {}", record.label),
             Self::Redo(record) => format!("Redo {}", record.label),
         }

@@ -9,6 +9,7 @@ mod selection;
 mod state;
 mod transfer;
 mod uri;
+mod web;
 mod worker;
 
 #[cfg(test)]
@@ -64,6 +65,19 @@ pub enum Event {
         x: f64,
         y: f64,
         text: String,
+    },
+    DropLink {
+        x: f64,
+        y: f64,
+        url: String,
+        title: Option<String>,
+    },
+    DropData {
+        x: f64,
+        y: f64,
+        mime: String,
+        name: Option<String>,
+        data: Vec<u8>,
     },
     SourceFinished {
         action: Option<Action>,

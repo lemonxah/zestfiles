@@ -44,6 +44,7 @@ pub fn strip<'a>(
 #[derive(Default)]
 struct State {
     offset: f32,
+    rest: f32,
     limit: f32,
     shown: Option<(usize, usize, f32)>,
     held: Option<Held>,
@@ -152,6 +153,7 @@ impl Widget<Message, Theme, iced::Renderer> for Strip<'_> {
         let shown = (self.active, count, window);
         if state.shown != Some(shown) {
             state.shown = Some(shown);
+            state.rest = 0.0;
             let left = self.active as f32 * self.width;
             state.offset = state.offset.min(left).max(left + self.width - window);
         }
@@ -299,7 +301,9 @@ impl Widget<Message, Theme, iced::Renderer> for Strip<'_> {
                     mouse::ScrollDelta::Lines { x, y } => (x + y) * WHEEL_STEP,
                     mouse::ScrollDelta::Pixels { x, y } => x + y,
                 };
-                let offset = (state.offset - by).clamp(0.0, state.limit);
+                let wanted = (state.offset + state.rest - by).clamp(0.0, state.limit);
+                let offset = wanted.round();
+                state.rest = wanted - offset;
                 if offset != state.offset {
                     state.offset = offset;
                     shell.invalidate_layout();

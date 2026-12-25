@@ -1,5 +1,5 @@
 use crate::app::effect::Emit;
-use crate::app::message::{DragMessage, DropAction, Message};
+use crate::app::message::{DragMessage, DropAction, Dropped, Message};
 use crate::drag_icon::Picture;
 use iced::{Point, Task, window};
 use std::path::PathBuf;
@@ -51,6 +51,20 @@ pub fn translate(event: Event, scale: f32) -> DragMessage {
         Event::DropText { x, y, text } => DragMessage::DropText {
             point: point(x, y),
             text,
+        },
+        Event::DropLink { x, y, url, title } => DragMessage::DropOther {
+            point: point(x, y),
+            dropped: Dropped::Link { url, title },
+        },
+        Event::DropData {
+            x,
+            y,
+            mime,
+            name,
+            data,
+        } => DragMessage::DropOther {
+            point: point(x, y),
+            dropped: Dropped::Data { mime, name, data },
         },
         Event::SourceFinished { action } => DragMessage::Finished(action.map(from_action)),
     }
@@ -151,6 +165,43 @@ mod tests {
                 assert_eq!(action, DropAction::Link);
             }
             other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn links_and_data_are_passed_on() {
+        let link = Event::DropLink {
+            x: 3.0,
+            y: 6.0,
+            url: "https://a.example".into(),
+            title: Some("A".into()),
+        };
+        let data = Event::DropData {
+            x: 3.0,
+            y: 6.0,
+            mime: "image/png".into(),
+            name: None,
+            data: vec![1, 2],
+        };
+        let expected = [
+            Dropped::Link {
+                url: "https://a.example".into(),
+                title: Some("A".into()),
+            },
+            Dropped::Data {
+                mime: "image/png".into(),
+                name: None,
+                data: vec![1, 2],
+            },
+        ];
+        for (event, expected) in [link, data].into_iter().zip(expected) {
+            match translate(event, 1.5) {
+                DragMessage::DropOther { point, dropped } => {
+                    assert_eq!(point, Point::new(2.0, 4.0));
+                    assert_eq!(dropped, expected);
+                }
+                other => panic!("{other:?}"),
+            }
         }
     }
 

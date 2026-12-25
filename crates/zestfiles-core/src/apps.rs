@@ -428,9 +428,54 @@ fn script_argument(app: &App, word: &str, files: &[PathBuf]) -> Result<String> {
     })
 }
 
+pub fn address_args(app: &App, address: &str, terminal: &[String]) -> Result<Vec<OsString>> {
+    let words = shell::split(&app.exec)
+        .filter(|words| words.first().is_some_and(|word| !word.is_empty()))
+        .ok_or_else(|| Error::Invalid(format!("The start command of {} is not valid", app.name)))?;
+    let mut argv: Vec<OsString> = Vec::new();
+    if app.terminal {
+        if terminal.is_empty() {
+            return Err(terminal::no_terminal());
+        }
+        argv.extend(terminal.iter().map(OsString::from));
+    }
+    let mut passed = false;
+    for (index, word) in words.iter().enumerate() {
+        let script = shell::takes_script(&words[..index]);
+        let place = ["%u", "%U", "%f", "%F"]
+            .iter()
+            .find_map(|code| word.split_once(code));
+        match place {
+            Some(_) if script => {
+                return Err(Error::Invalid(format!(
+                    "{} cannot open an address",
+                    app.name
+                )));
+            }
+            Some((before, after)) => {
+                argv.push(format!("{before}{address}{after}").into());
+                passed = true;
+            }
+            None => argv.extend(arguments(app, &[(word.clone(), script)], &[])?),
+        }
+    }
+    if !passed {
+        argv.push(address.into());
+    }
+    Ok(argv)
+}
+
+pub fn launch_address(app: &App, address: &str, terminal: &[String]) -> Result<()> {
+    start(app, vec![address_args(app, address, terminal)?])
+}
+
 pub fn launch(app: &App, files: &[PathBuf], terminal: &[String]) -> Result<()> {
+    start(app, command_args(app, files, terminal)?)
+}
+
+fn start(app: &App, commands: Vec<Vec<OsString>>) -> Result<()> {
     let folder = working_folder(app);
-    for argv in command_args(app, files, terminal)? {
+    for argv in commands {
         let Some((program, arguments)) = argv.split_first() else {
             continue;
         };
@@ -985,6 +1030,33 @@ mod tests {
         assert_eq!(
             command_lines(&app("view %u"), &files, &[]).unwrap(),
             [["view", "file:///a%FF"]]
+        );
+    }
+
+    #[test]
+    fn an_address_is_passed_as_it_is() {
+        let address = "https://a.example/%F0%u?b='c' d";
+        let args = |exec: &str| address_args(&app(exec), address, &[]).unwrap();
+        assert_eq!(
+            args("browse --name %c %u"),
+            ["browse", "--name", "Test App", address]
+        );
+        assert_eq!(args("browse %U"), ["browse", address]);
+        assert_eq!(args("browse"), ["browse", address]);
+        assert_eq!(
+            args("browse --url=%u --new"),
+            ["browse", &format!("--url={address}"), "--new"]
+        );
+        assert!(address_args(&app("sh -c 'browse %u'"), address, &[]).is_err());
+        assert!(address_args(&app("  "), address, &[]).is_err());
+        let text = App {
+            terminal: true,
+            ..app("browse %u")
+        };
+        assert!(address_args(&text, address, &[]).is_err());
+        assert_eq!(
+            address_args(&text, address, &["foot".into()]).unwrap(),
+            ["foot", "browse", address]
         );
     }
 

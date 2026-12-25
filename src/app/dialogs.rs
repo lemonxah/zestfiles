@@ -786,6 +786,7 @@ impl App {
                 }
             }
             Dialog::ChangeIcon(_) => {}
+            Dialog::WebDrop(state) => self.save_dropped(state.curl.is_some()),
             Dialog::Executable(_) => {
                 self.dialog_message(DialogMessage::Execute(RunChoice::Run));
             }

@@ -88,6 +88,7 @@ pub fn test_env(root: &Path) -> Env {
             programs: Vec::new(),
         }),
         folder_icons: zestfiles_core::folder_icons::Store::new(root.join("data/zestfiles")),
+        curl: root.join("bin/curl"),
         system: false,
         clipboard: Arc::new(Mutex::new(None)),
         home,

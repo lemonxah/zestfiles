@@ -36,6 +36,7 @@ use zestfiles_core::thumbs::{self, Thumbnailer};
 use zestfiles_core::trash::{Trash, TrashItem};
 use zestfiles_core::undo::{self, Record};
 use zestfiles_core::watch::Watcher;
+use zestfiles_core::web;
 use zestfiles_core::{
     Control, Entry, Error, Kind, Progress, actions, apps, entry, icons, preview, process,
     properties, tags, theme, vcs, wallpaper,
@@ -70,6 +71,10 @@ pub enum JobSpec {
         sources: Vec<PathBuf>,
     },
     Mode(Vec<ModeChange>),
+    Download {
+        address: String,
+        folder: PathBuf,
+    },
     Undo(Box<Record>),
     Redo(Box<Record>),
 }
@@ -264,6 +269,7 @@ pub struct Env {
     pub trash: Trash,
     pub thumbnailer: Arc<Thumbnailer>,
     pub folder_icons: Store,
+    pub curl: PathBuf,
     pub system: bool,
     pub clipboard: Arc<Mutex<Option<Contents>>>,
 }
@@ -287,6 +293,7 @@ impl Env {
             trash: Trash::system(),
             thumbnailer: Arc::new(Thumbnailer::system()),
             folder_icons: Store::new(places::data_dir().join("zestfiles")),
+            curl: web::CURL.into(),
             system: true,
             clipboard: Arc::default(),
             home,
@@ -846,6 +853,19 @@ fn job(id: JobId, spec: JobSpec, control: &Control, answers: &Answers, env: &Env
                 }
             }
             done
+        }
+        JobSpec::Download { address, folder } => {
+            match process::find_program(&env.curl)
+                .ok_or_else(|| Error::MissingProgram(web::CURL.into()))
+                .and_then(|curl| web::save(&curl, &address, &folder, control, &progress))
+            {
+                Ok((path, change)) => JobDone {
+                    targets: vec![path],
+                    changes: vec![change],
+                    ..empty_done()
+                },
+                Err(error) => failed(error),
+            }
         }
         JobSpec::Undo(record) => revert(undo::undo_with(&env.trash, *record, control)),
         JobSpec::Redo(record) => revert(undo::redo_with(&env.trash, *record, control)),
@@ -1541,10 +1561,15 @@ fn open(
     terminal: &str,
     env: &Env,
 ) -> Result<Vec<PathBuf>, Error> {
+    let prefix = apps::detect_terminal(terminal);
     let mut groups: Vec<(&apps::App, Vec<PathBuf>)> = Vec::new();
     let mut unknown = Vec::new();
     for (path, mime) in files {
         let exact = zestfiles_core::mime::for_path(path);
+        if let Some((browser, address)) = web::opened_by(path, &exact, installed) {
+            apps::launch_address(browser, &address, &prefix)?;
+            continue;
+        }
         let app = installed
             .default_for(&exact)
             .or_else(|| installed.default_for(mime));
@@ -1559,9 +1584,8 @@ fn open(
             None => unknown.push(path.clone()),
         }
     }
-    let terminal = apps::detect_terminal(terminal);
     for (app, paths) in groups {
-        apps::launch(app, &paths, &terminal)?;
+        apps::launch(app, &paths, &prefix)?;
     }
     Ok(unknown)
 }

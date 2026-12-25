@@ -1,6 +1,6 @@
 mod engine;
 mod files;
-mod names;
+pub(crate) mod names;
 
 pub(crate) use engine::{Engine, remove_tree, transfer_exact};
 pub(crate) use files::{
@@ -266,15 +266,28 @@ fn write_part(
 }
 
 pub fn write_new_file(parent: &Path, name: &str, contents: &[u8]) -> Result<(PathBuf, Change)> {
-    let wanted = new_path(parent, name)?;
-    let folder = wanted.parent().unwrap_or(Path::new("/"));
-    let part = write_part(&wanted, 0o666, |output| {
+    receive(parent, name, |output, wanted| {
         output
             .write_all(contents)
-            .map_err(|error| explain(&wanted, error))
+            .map_err(|error| explain(wanted, error))?;
+        Ok(name.to_string())
+    })
+}
+
+pub(crate) fn receive(
+    parent: &Path,
+    name: &str,
+    fill: impl FnOnce(&mut fs::File, &Path) -> Result<String>,
+) -> Result<(PathBuf, Change)> {
+    let wanted = new_path(parent, name)?;
+    let folder = wanted.parent().unwrap_or(Path::new("/"));
+    let mut name = String::new();
+    let part = write_part(&wanted, 0o666, |output| {
+        name = fill(output, &wanted)?;
+        check_name(&name)
     })?;
     loop {
-        let path = folder.join(free(folder, OsStr::new(name), false));
+        let path = folder.join(free(folder, OsStr::new(&name), false));
         match relocated(&part.path, &path) {
             Err(Error::Exists(_)) => {}
             Err(error) => return Err(error),

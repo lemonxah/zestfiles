@@ -11,6 +11,7 @@ use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum, event_crea
 use crate::outgoing::Outgoing;
 use crate::state::{Offer, OfferData, Purpose, State, URI_LIST, text_from};
 use crate::transfer::Reader;
+use crate::web::{self, Choice, Content};
 use crate::{Action, Event, Incoming, uri};
 
 const MOTION_INTERVAL: Duration = Duration::from_millis(8);
@@ -19,8 +20,7 @@ pub struct Drag {
     pub window: Option<u64>,
     pub offer: WlDataOffer,
     serial: u32,
-    files: Option<String>,
-    text: Option<String>,
+    choices: Vec<Choice>,
     own: bool,
     x: f64,
     y: f64,
@@ -35,7 +35,7 @@ pub struct Drag {
 pub struct Dropped {
     drag: Drag,
     target: Action,
-    mime: String,
+    choice: usize,
 }
 
 impl Drag {
@@ -47,7 +47,7 @@ impl Drag {
     fn accept(&mut self, target: Option<Action>) {
         let source = offer_data(&self.offer).and_then(|data| data.lock().source_actions);
         let wire = target.and_then(|action| wire_actions(action, source, self.own));
-        let mime = self.files.as_ref().or(self.text.as_ref());
+        let mime = self.choices.first().map(|choice| &choice.mime);
         let target = target.filter(|_| wire.is_some() && mime.is_some());
         if target == self.target {
             return;
@@ -275,15 +275,15 @@ impl State {
             .rfind(|window| window.surface == *surface)
             .map(|window| window.id);
         let own = self.outgoing.iter().any(Outgoing::is_active);
-        let (files, text, source) = offer_data(&offer).map_or((None, None, None), |data| {
+        let (files, choices, source) = offer_data(&offer).map_or_else(Default::default, |data| {
             let offer = data.lock();
             (
                 offer.find(URI_LIST),
-                offer.find_text(),
+                web::choices(&offer),
                 offer.source_actions,
             )
         });
-        let window = window.filter(|_| files.is_some() || text.is_some());
+        let window = window.filter(|_| !choices.is_empty());
         let incoming = Incoming {
             files: files.is_some(),
             actions: offered_actions(source),
@@ -303,8 +303,7 @@ impl State {
             window,
             offer,
             serial,
-            files,
-            text,
+            choices,
             own,
             x,
             y,
@@ -346,54 +345,73 @@ impl State {
             self.leave(&drag);
             return;
         };
-        let mime = drag.files.clone().or_else(|| drag.text.clone());
-        self.read_drop(drag, target, mime);
+        self.read_drop(drag, target, 0);
     }
 
-    fn read_drop(&mut self, drag: Drag, target: Action, mime: Option<String>) {
+    fn read_drop(&mut self, drag: Drag, target: Action, choice: usize) {
+        let mime = drag.choices.get(choice).map(|choice| choice.mime.clone());
         let opened = mime.and_then(|mime| Some((mime, Reader::open().ok()?)));
         let Some((mime, (reader, write))) = opened else {
             drag.refuse_drop();
             self.leave(&drag);
             return;
         };
-        drag.offer.receive(mime.clone(), write.as_fd());
-        let dropped = Dropped { drag, target, mime };
+        drag.offer.receive(mime, write.as_fd());
+        let dropped = Dropped {
+            drag,
+            target,
+            choice,
+        };
         self.readers.push((reader, Purpose::Drop(dropped)));
     }
 
     pub fn finish_drop(&mut self, dropped: Dropped, data: Option<Vec<u8>>) {
-        let Dropped { drag, target, mime } = dropped;
+        let Dropped {
+            drag,
+            target,
+            choice,
+        } = dropped;
         let has_window = self
             .windows
             .iter()
             .any(|window| Some(window.id) == drag.window);
         let data = data.filter(|_| has_window);
-        if drag.files.as_ref() == Some(&mime) {
-            let host = rustix::system::uname();
-            let paths = data
-                .as_ref()
-                .map(|data| uri::decode(data, host.nodename().to_bytes()))
-                .unwrap_or_default();
-            if paths.is_empty() && data.is_some() && drag.text.is_some() {
-                let text = drag.text.clone();
-                self.read_drop(drag, target, text);
-                return;
-            }
-            let event = (!paths.is_empty()).then(|| Event::Drop {
-                x: drag.x,
-                y: drag.y,
-                paths,
-                action: drag.action(target),
-            });
-            self.conclude_drop(&drag, target, event);
+        let used = drag.choices.get(choice);
+        let picture = used.is_some_and(|used| matches!(used.content, Content::Picture { .. }));
+        let goes_on = has_window && (data.is_some() || picture);
+        let event = data.zip(used).and_then(|(data, used)| {
+            let (x, y) = (drag.x, drag.y);
+            Some(match &used.content {
+                Content::Files => {
+                    let host = rustix::system::uname();
+                    let paths = uri::decode(&data, host.nodename().to_bytes());
+                    (!paths.is_empty()).then(|| Event::Drop {
+                        x,
+                        y,
+                        paths,
+                        action: drag.action(target),
+                    })?
+                }
+                Content::Picture { mime, name } => (!data.is_empty()).then(|| Event::DropData {
+                    x,
+                    y,
+                    mime: mime.clone(),
+                    name: name.clone(),
+                    data,
+                })?,
+                Content::Link(format) => {
+                    let (url, title) = web::link(*format, &data)?;
+                    Event::DropLink { x, y, url, title }
+                }
+                Content::Text => {
+                    let text = text_from(&used.mime, &data);
+                    (!text.is_empty()).then_some(Event::DropText { x, y, text })?
+                }
+            })
+        });
+        if event.is_none() && goes_on && choice + 1 < drag.choices.len() {
+            self.read_drop(drag, target, choice + 1);
         } else {
-            let text = data.map(|data| text_from(&mime, &data)).unwrap_or_default();
-            let event = (!text.is_empty()).then_some(Event::DropText {
-                x: drag.x,
-                y: drag.y,
-                text,
-            });
             self.conclude_drop(&drag, target, event);
         }
     }

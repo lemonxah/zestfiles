@@ -33,6 +33,7 @@ pub mod vcs;
 pub mod view;
 pub mod wallpaper;
 pub mod watch;
+pub mod web;
 
 pub use common::{Control, Error, IoContext, Progress, Result};
 pub use entry::{Entry, Kind};
