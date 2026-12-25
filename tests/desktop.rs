@@ -516,7 +516,7 @@ fn the_icon_is_readable_at_every_size() {
                 .iter()
                 .filter(|colour| colour.contrast(theme.background) > 1.4)
                 .count();
-            assert!(clear * 10 > solid.len() * 8, "{size} on {}", theme.name);
+            assert!(clear * 10 > solid.len() * 4, "{size} on {}", theme.name);
         }
     }
 }

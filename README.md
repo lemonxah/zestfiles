@@ -1,6 +1,10 @@
+<p align="center"><img src="images/zestfiles-logo.png" width="320" alt="ZestFiles, file browser for Linux"></p>
+
 # zestfiles
 
 A file browser for Wayland, written in Rust with iced. The interface is small, settings are in one text file, and the colours can come from a theme file that is generated from the wallpaper.
+
+![A folder of pictures with the preview panel](images/zestfiles.webp)
 
 ## Features
 
