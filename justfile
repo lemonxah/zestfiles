@@ -28,7 +28,7 @@ install: build
     install -Dm644 data/completions/zestfiles.fish {{ share }}/fish/vendor_completions.d/zestfiles.fish
     install -Dm644 data/completions/zestfiles.zsh {{ share }}/zestfiles/zestfiles.zsh
     touch {{ share }}/icons/hicolor
-    @if command -v update-desktop-database > /dev/null; then update-desktop-database -q {{ share }}/applications; fi
+    @if test -z {{ quote(destdir) }} && command -v update-desktop-database > /dev/null; then update-desktop-database -q {{ share }}/applications; fi
     @echo "Installed {{ program }}"
     @echo "To open folders with zestfiles, run:"
     @echo "  xdg-mime default zestfiles.desktop inode/directory"
@@ -54,5 +54,5 @@ uninstall: uninstall-service
     rm -f {{ share }}/bash-completion/completions/zestfiles
     rm -f {{ share }}/fish/vendor_completions.d/zestfiles.fish
     rm -rf {{ share }}/zestfiles
-    @if command -v update-desktop-database > /dev/null && test -d {{ share }}/applications; then update-desktop-database -q {{ share }}/applications; fi
+    @if test -z {{ quote(destdir) }} && command -v update-desktop-database > /dev/null && test -d {{ share }}/applications; then update-desktop-database -q {{ share }}/applications; fi
     @echo "Uninstalled {{ program }}"
