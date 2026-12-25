@@ -1,3 +1,4 @@
+use crate::chooser;
 use crate::dialogs::{LONG, OPENINGS, Opening, awkward, crowded, show};
 use crate::jobs::QUESTIONS;
 use crate::pictures::NEW;
@@ -5,18 +6,22 @@ use crate::support::{Screen, plain, write};
 use iced::Rectangle;
 use iced::widget::selector::Candidate;
 use std::collections::BTreeSet;
+use std::fs;
 use std::path::PathBuf;
+use zestfiles::app::ToastKind;
 use zestfiles::app::dialog::{
     Confirm, Dialog, DialogMessage, FolderName, OpenHow, Opening as Many, PreferencesPage,
     PropertiesPage,
 };
 use zestfiles::app::message::Message;
+use zestfiles::app::pane::Status;
 use zestfiles::app::tags::{TagDialog, TagMessage};
 use zestfiles::ui::measure;
 use zestfiles::ui::style::Style;
 use zestfiles_core::actions::Action;
 use zestfiles_core::config::Config;
 use zestfiles_core::keymap::Command;
+use zestfiles_core::nav::Location;
 use zestfiles_core::network::Server;
 use zestfiles_core::tags::Tag;
 
@@ -182,19 +187,20 @@ fn full(size: f32) -> Config {
     config
 }
 
+fn every_text(screen: &mut Screen) -> Vec<(String, Rectangle)> {
+    screen.find_all(|candidate| match candidate {
+        Candidate::Text {
+            content, bounds, ..
+        } => Some((content.to_string(), bounds)),
+        _ => None,
+    })
+}
+
 fn written(screen: &mut Screen) -> Vec<(String, Rectangle)> {
-    let all = |screen: &mut Screen| {
-        screen.find_all(|candidate| match candidate {
-            Candidate::Text {
-                content, bounds, ..
-            } => Some((content.to_string(), bounds)),
-            _ => None,
-        })
-    };
     let dialogs = std::mem::take(&mut screen.app.dialogs);
-    let below = all(screen).len();
+    let below = every_text(screen).len();
     screen.app.dialogs = dialogs;
-    all(screen).split_off(below)
+    every_text(screen).split_off(below)
 }
 
 fn names(screen: &Screen) -> Vec<String> {
@@ -217,6 +223,9 @@ fn names(screen: &Screen) -> Vec<String> {
         "https://a.example/files/report.pdf?key=1",
         "Convert",
         "File system",
+        "Plain text document",
+        "Connect to server",
+        "Documents",
     ] {
         names.push(name.into());
     }
@@ -279,6 +288,176 @@ fn kind(dialog: &Dialog) -> &'static str {
 
 const KINDS: usize = 24;
 
+const MOUNT: &str = "Error mounting /dev/sdb1 at /run/media/me/x: wrong fs type, bad option, bad superblock on /dev/sdb1, missing codepage or helper program, or other error";
+const DENIED: &str = "You do not have permission to open this folder";
+const WRITING: &str =
+    "Copy to Music was cancelled. The drive may still be writing, eject it before you remove it";
+
+fn place(screen: &mut Screen, location: Location) {
+    let id = screen.app.pane().id;
+    screen.app.navigate(id, location);
+    screen.send(Message::Nothing);
+}
+
+fn failed(screen: &mut Screen, text: &str) {
+    screen.app.pane_mut().entries = Vec::new().into();
+    screen.app.pane_mut().status = Status::Failed(text.into());
+    screen.send(Message::Nothing);
+}
+
+fn told(screen: &mut Screen, text: &str, action: bool) {
+    let action = action.then(|| ("Try again".into(), Message::Nothing));
+    screen.app.toast_with(ToastKind::Error, text, action);
+    screen.send(Message::Nothing);
+}
+
+fn looked_at(screen: &mut Screen, name: &str) {
+    screen.select(&[name]);
+    screen.key("shift+space");
+    assert!(screen.app.quick_look.is_some());
+    screen.settle();
+}
+
+const PLACES: [Opening; 17] = [
+    ("trash", |screen| place(screen, Location::Trash)),
+    ("recent", |screen| place(screen, Location::Recent)),
+    ("network", |screen| place(screen, Location::Network)),
+    ("tag", |screen| place(screen, Location::Tag("Work".into()))),
+    ("empty", |screen| {
+        let empty = screen.path("Documents/empty");
+        fs::create_dir_all(&empty).unwrap();
+        write(empty.join(".hidden"), "x");
+        place(screen, Location::Path(empty));
+    }),
+    ("filter", |screen| {
+        screen.command(Command::Filter);
+        screen.write("letters");
+    }),
+    ("denied", |screen| failed(screen, DENIED)),
+    ("not mounted", |screen| failed(screen, MOUNT)),
+    ("message", |screen| told(screen, WRITING, false)),
+    ("offer", |screen| told(screen, WRITING, true)),
+    ("long message", |screen| told(screen, MOUNT, false)),
+    ("messages", |screen| {
+        told(screen, DENIED, false);
+        told(screen, WRITING, true);
+    }),
+    ("file", |screen| {
+        let text = "a line of text\n".repeat(80_000);
+        write(screen.path("alpha.txt"), text);
+        looked_at(screen, "alpha.txt");
+    }),
+    ("data", |screen| {
+        fs::write(screen.path("alpha.txt"), [0, 159, 146, 150]).unwrap();
+        looked_at(screen, "alpha.txt");
+    }),
+    ("no preview", |screen| {
+        looked_at(screen, "alpha.txt");
+        let look = screen.app.quick_look.as_mut().unwrap();
+        look.preview = Some(Err(MOUNT.into()));
+        screen.send(Message::Nothing);
+    }),
+    ("panel", |screen| {
+        let text = "a line of text\n".repeat(80_000);
+        write(screen.path("alpha.txt"), text);
+        screen.command(Command::TogglePreview);
+        screen.select(&["alpha.txt"]);
+        screen.settle();
+    }),
+    ("search", |screen| {
+        screen.command(Command::Search);
+        screen.write("letter");
+        screen.key("enter");
+        screen.settle();
+    }),
+];
+
+fn faults(screen: &mut Screen, names: &[String], shown: Vec<(String, Rectangle)>) -> Vec<String> {
+    let style = screen.app.style;
+    let fault = |(text, bounds): (String, Rectangle)| {
+        let what = if text.contains('…') && !is_a_name(&text, names) {
+            "shortened"
+        } else if is_cut(style, &text, bounds) {
+            "cut"
+        } else if bounds.height < 1.0 && !text.is_empty() {
+            "without a place"
+        } else {
+            return None;
+        };
+        Some(format!("{what} “{text}” {bounds:?}"))
+    };
+    shown.into_iter().filter_map(fault).collect()
+}
+
+fn places_are_whole(size: f32) {
+    let mut wrong = BTreeSet::new();
+    for (name, open) in &PLACES {
+        for (width, height) in WINDOWS {
+            let mut config = full(size);
+            config.interface.status_bar = false;
+            let mut screen = crowded(config);
+            screen.resize(width, height);
+            open(&mut screen);
+            let names = names(&screen);
+            let shown = every_text(&mut screen);
+            let seen = screen.texts();
+            for (text, bounds) in &shown {
+                let button = ["Try again", "Clear filter"].contains(&text.as_str());
+                let whole = |known: &(String, Rectangle)| {
+                    known.0 == *text && known.1.height > bounds.height - 0.5
+                };
+                if button && !seen.iter().any(whole) {
+                    wrong.insert(format!("{name} {width}: “{text}” is out of sight"));
+                }
+            }
+            for fault in faults(&mut screen, &names, shown) {
+                wrong.insert(format!("{name} {width}: {fault}"));
+            }
+        }
+    }
+    let list: Vec<&str> = wrong.iter().map(String::as_str).collect();
+    assert!(
+        wrong.is_empty(),
+        "{} texts\n{}",
+        list.len(),
+        list.join("\n")
+    );
+}
+
+#[test]
+fn every_message_is_shown_whole_in_normal_letters() {
+    places_are_whole(14.0);
+}
+
+#[test]
+fn every_message_is_shown_whole_in_large_letters() {
+    places_are_whole(20.0);
+}
+
+#[test]
+fn the_problems_of_the_file_chooser_are_shown_whole() {
+    for size in [11.0, 14.0, 20.0, 24.0] {
+        for (width, height) in WINDOWS {
+            for text in [
+                "Items in an archive cannot be chosen. Extract them first",
+                "Folders are selected. Select only files",
+                "Choose a folder to save in",
+            ] {
+                let mut screen = chooser::with(full(size), |_| chooser::saving("letter.txt"));
+                screen.resize(width, height);
+                screen.app.chooser.as_mut().unwrap().problem = Some(text.into());
+                screen.send(Message::Nothing);
+                assert!(screen.shows(text), "{size} {width}: {:?}", screen.texts());
+            }
+        }
+    }
+}
+
+#[test]
+fn every_message_is_shown_whole_in_the_largest_letters() {
+    places_are_whole(24.0);
+}
+
 fn dialogs_are_whole(size: f32) {
     let mut wrong = BTreeSet::new();
     let mut seen = BTreeSet::new();
@@ -292,16 +471,9 @@ fn dialogs_are_whole(size: f32) {
         let names = names(&screen);
         for (width, height) in WINDOWS {
             screen.resize(width, height);
-            let style = screen.app.style;
-            for (text, bounds) in written(&mut screen) {
-                let what = if text.contains('…') && !is_a_name(&text, &names) {
-                    "shortened"
-                } else if is_cut(style, &text, bounds) {
-                    "cut"
-                } else {
-                    continue;
-                };
-                wrong.insert(format!("{name} {width}: {what} “{text}” {bounds:?}"));
+            let shown = written(&mut screen);
+            for fault in faults(&mut screen, &names, shown) {
+                wrong.insert(format!("{name} {width}: {fault}"));
             }
         }
     }

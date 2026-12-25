@@ -6,6 +6,9 @@ use iced::widget::{Id, column, container, keyed_column, opaque, row};
 use iced::{Alignment, Length, Padding};
 
 const MARGIN: f32 = 12.0;
+const SPACE: f32 = 8.0;
+const LINES: f32 = 6.0;
+const FEW_LINES: f32 = 3.0;
 
 pub fn toast_id(toast: u64) -> Id {
     Id::from(format!("toast:{toast}"))
@@ -29,23 +32,24 @@ pub fn view(app: &App) -> Element<'_> {
     } else {
         MARGIN + status + jobs::height(app)
     };
-    let line = app.style.size * 1.3;
-    let fitting = ((app.window.height - below - MARGIN) / (line * 2.0 + 32.0)).max(1.0) as usize;
-    let first = app.toasts.len().saturating_sub(fitting);
-    let lines = if app.window.height < line * 24.0 {
-        3
-    } else {
-        6
-    };
     let above = MARGIN + app.top_height();
+    let mut room = app.window.height - below - MARGIN;
+    let mut shown = Vec::new();
+    for toast in app.toasts.iter().rev() {
+        let shape = Shape::new(app, toast);
+        let taken = shape.around + shape.text;
+        if taken > room && !shown.is_empty() {
+            break;
+        }
+        let most = (room - shape.around).max(app.style.size * 1.3);
+        shown.push((toast.id, card(app, toast, &shape, most)));
+        room -= taken + SPACE;
+    }
+    shown.reverse();
     let list = container(
-        keyed_column(
-            app.toasts[first..]
-                .iter()
-                .map(|toast| (toast.id, card(app, toast, lines))),
-        )
-        .spacing(8)
-        .align_items(Alignment::End),
+        keyed_column(shown)
+            .spacing(SPACE)
+            .align_items(Alignment::End),
     )
     .width(Length::Fill)
     .height(Length::Fill)
@@ -59,7 +63,47 @@ pub fn view(app: &App) -> Element<'_> {
     }
 }
 
-fn card<'a>(app: &'a App, toast: &'a Toast, lines: usize) -> Element<'a> {
+struct Shape {
+    under: bool,
+    whole: bool,
+    widest: f32,
+    text: f32,
+    around: f32,
+}
+
+impl Shape {
+    fn new(app: &App, toast: &Toast) -> Self {
+        let style = app.style;
+        let labels: f32 = [&toast.action, &toast.other]
+            .into_iter()
+            .flatten()
+            .map(|(label, _)| label.chars().count() as f32 * style.size * 0.65 + 32.0)
+            .sum();
+        let around = 2.0 * MARGIN + style.size * 2.2 + 48.0;
+        let under = labels > 0.0 && app.window.width - around - labels < style.size * 12.0;
+        let beside = if under { around } else { around + labels };
+        let widest = (style.size * 24.0)
+            .min(app.window.width - beside)
+            .max(style.size * 4.0);
+        let line = style.size * 1.3;
+        let lines = if app.window.height < line * 24.0 {
+            FEW_LINES
+        } else {
+            LINES
+        };
+        let text = shorten::height(style, &toast.text, widest);
+        let whole = shorten::is_sentence(&toast.text);
+        Self {
+            under,
+            widest,
+            whole,
+            text: if whole { text } else { text.min(line * lines) },
+            around: if under { line + 30.0 } else { 16.0 },
+        }
+    }
+}
+
+fn card<'a>(app: &'a App, toast: &'a Toast, shape: &Shape, most: f32) -> Element<'a> {
     let style = app.style;
     let (symbol, colour) = match toast.kind {
         ToastKind::Info => ("information", style.accent),
@@ -73,16 +117,6 @@ fn card<'a>(app: &'a App, toast: &'a Toast, lines: usize) -> Element<'a> {
     .into_iter()
     .filter_map(|(action, message)| Some((action.as_ref()?.0.as_str(), message)))
     .collect();
-    let labels: f32 = buttons
-        .iter()
-        .map(|(label, _)| label.chars().count() as f32 * style.size * 0.65 + 32.0)
-        .sum();
-    let around = 2.0 * MARGIN + style.size * 2.2 + 48.0;
-    let under = buttons.len() > 1 && app.window.width - around - labels < style.size * 12.0;
-    let beside = if under { around } else { around + labels };
-    let widest = (style.size * 24.0)
-        .min(app.window.width - beside)
-        .max(style.size * 4.0);
     let actions = |space: Padding| -> Element<'a> {
         if buttons.is_empty() {
             return nothing();
@@ -98,10 +132,21 @@ fn card<'a>(app: &'a App, toast: &'a Toast, lines: usize) -> Element<'a> {
         .padding(space)
         .into()
     };
-    let text = container(shorten::name(style, toast.text.as_str()).lines(lines))
-        .max_width(widest)
+    let text = toast.text.as_str();
+    let text: Element<'a> = if !shape.whole {
+        let lines = (shape.text.min(most) / (style.size * 1.3)).round() as usize;
+        shorten::name(style, text).lines(lines).into()
+    } else if shape.text > most + 0.5 {
+        let text = kit::wrapped(style, shorten::tidy(text.into()));
+        kit::scroll(style, container(text).padding(Padding::ZERO.right(12))).into()
+    } else {
+        kit::wrapped(style, shorten::tidy(text.into())).into()
+    };
+    let text = container(text)
+        .max_width(shape.widest)
+        .max_height(most)
         .padding(Padding::ZERO.left(10));
-    let content: Element<'a> = if under {
+    let content: Element<'a> = if shape.under {
         column![text, actions(Padding::ZERO.left(10).top(6))].into()
     } else {
         row![text, actions(Padding::ZERO.left(12))]

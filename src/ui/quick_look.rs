@@ -18,6 +18,7 @@ use zestfiles_core::entry::Kind;
 use zestfiles_core::{format, mime};
 
 const WIDEST_LIST: f32 = 900.0;
+const AROUND: f32 = 24.0;
 
 pub fn view<'a>(app: &'a App, look: &'a QuickLook) -> Element<'a> {
     let style = app.style;
@@ -257,22 +258,39 @@ fn plain<'a>(app: &'a App, look: &'a QuickLook, lines: Vec<String>) -> Element<'
         (mime::icon_names(&entry.mime), "file")
     };
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    let lines = column(
-        lines
-            .into_iter()
-            .map(|line| shorten::name(style, line).lines(4).into()),
-    )
+    let area = quick_look::area(app);
+    let width = (area.width - 2.0 * AROUND).max(1.0);
+    let text: f32 = lines
+        .iter()
+        .map(|line| shorten::height(style, line, width) + 4.0)
+        .sum();
+    let room = area.height - 2.0 * AROUND - text - 16.0;
+    let size = (style.size * 9.0).min(room).round();
+    let icon = if size < style.size * 2.0 {
+        nothing()
+    } else {
+        kit::themed(app, &names, symbol, size)
+    };
+    let lines = column(lines.into_iter().map(|line| {
+        if shorten::is_sentence(&line) {
+            kit::wrapped(style, shorten::tidy(line.into()))
+                .align_x(Alignment::Center)
+                .into()
+        } else {
+            shorten::name(style, line).lines(4).into()
+        }
+    }))
     .spacing(4)
     .align_x(Alignment::Center);
     container(
         column![
-            kit::themed(app, &names, symbol, (style.size * 9.0).round()),
-            container(lines).id(ids::quick_look_details()),
+            icon,
+            container(kit::scroll(style, lines)).id(ids::quick_look_details()),
         ]
         .spacing(16)
         .align_x(Alignment::Center),
     )
-    .padding(24)
+    .padding(AROUND)
     .center(Length::Fill)
     .into()
 }

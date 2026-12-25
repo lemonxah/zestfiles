@@ -151,15 +151,19 @@ pub fn view(app: &App) -> Element<'_> {
     let (accept, width) = fit::shorten(style, request.accept(), room * 0.35);
     let buttons = width + fit::width(style, "Cancel") + 4.0 * EDGE + 2.0 * GAP;
     let problem = chooser.problem.as_ref().map(|problem| {
-        Element::from(
-            container(
-                shorten::name(style, problem.as_str())
-                    .colour(style.danger)
-                    .lines(2)
-                    .width(Length::Fill),
-            )
-            .id(ids::chooser("problem")),
-        )
+        let text: Element<'_> = if shorten::is_sentence(problem) {
+            kit::wrapped(style, shorten::tidy(problem.as_str().into()))
+                .color(style.danger)
+                .width(Length::Fill)
+                .into()
+        } else {
+            shorten::name(style, problem.as_str())
+                .colour(style.danger)
+                .lines(3)
+                .width(Length::Fill)
+                .into()
+        };
+        Element::from(container(text).id(ids::chooser("problem")))
     });
     let title = || {
         shorten::line(style, request.title())
@@ -190,6 +194,7 @@ pub fn view(app: &App) -> Element<'_> {
     });
     let (above, first, second) = match filter {
         Some(filter) if narrow => (problem, filter, None),
+        None if narrow => (problem, title(), None),
         filter => (None, problem.unwrap_or_else(title), filter),
     };
     let last = Row::new()

@@ -11,6 +11,7 @@ use std::borrow::Cow;
 type Plain = paragraph::Plain<<iced::Renderer as iced::advanced::text::Renderer>::Paragraph>;
 
 const LONGEST: usize = 2000;
+const SENTENCE: usize = 200;
 
 pub struct Shorten<'a> {
     text: Cow<'a, str>,
@@ -115,6 +116,18 @@ impl<'a> Shorten<'a> {
         }
         cut(&letters, low, self.middle, &self.tail)
     }
+}
+
+pub fn is_sentence(content: &str) -> bool {
+    content.chars().nth(SENTENCE).is_none()
+}
+
+pub fn height(style: Style, content: &str, width: f32) -> f32 {
+    let content = tidy(content.into());
+    <<iced::Renderer as iced::advanced::text::Renderer>::Paragraph>::with_text(
+        line(style, "").lines(2).shape(&content, width),
+    )
+    .min_height()
 }
 
 pub fn tidy(content: Cow<'_, str>) -> Cow<'_, str> {
