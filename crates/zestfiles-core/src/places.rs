@@ -9,10 +9,13 @@ use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Write};
 use std::ops::Range;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
+
+mod recent;
+
+pub use recent::{clear_recent, move_recent, remove_recent};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Place {
@@ -471,40 +474,15 @@ pub fn read_recent(file: &Path, limit: usize) -> Result<Vec<Entry>> {
 }
 
 pub fn add_recent(file: &Path, path: &Path, mime: &str) -> Result<()> {
-    static WRITING: Mutex<()> = Mutex::new(());
-    let _guard = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     let path = std::path::absolute(path).at(path)?;
     let now = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
-    let version = || {
-        fs::metadata(file)
-            .ok()
-            .map(|data| (data.ino(), data.len(), data.mtime(), data.mtime_nsec()))
-    };
-    let mut attempt = 0;
-    loop {
-        attempt += 1;
-        let before = version();
-        let text = read_text(file)?.unwrap_or_default();
-        let updated = if text.trim().is_empty() {
-            insert_recent(&empty_recent(), &path, mime, &now)
-        } else {
-            insert_recent(&text, &path, mime, &now)
-        };
-        let updated = updated
-            .filter(|updated| parse_recent(updated).1)
-            .ok_or_else(|| damaged(file))?;
-        if version() == before || attempt == 5 {
-            return write_atomic(file, updated.as_bytes(), Some(0o600));
+    recent::rewrite(file, |text| {
+        let text = text.filter(|text| !text.trim().is_empty());
+        match text {
+            Some(text) => insert_recent(text, &path, mime, &now),
+            None => insert_recent(&empty_recent(), &path, mime, &now),
         }
-    }
-}
-
-pub fn clear_recent(file: &Path) -> Result<()> {
-    match fs::metadata(file) {
-        Ok(_) => write_atomic(file, empty_recent().as_bytes(), Some(0o600)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error).at(file),
-    }
+    })
 }
 
 fn empty_recent() -> String {
@@ -1540,8 +1518,9 @@ XDG_DESKTOP_DIR="$HOME/Later"
         assert!(!file.exists());
         fs::write(&file, FOREIGN).unwrap();
         clear_recent(&file).unwrap();
-        assert_eq!(fs::read_to_string(&file).unwrap(), empty_recent());
         assert_eq!(mode(&file), 0o600);
+        let (items, complete) = parse_recent(&fs::read_to_string(&file).unwrap());
+        assert!(items.is_empty() && complete);
         assert_eq!(parse_recent(&empty_recent()).0.len(), 0);
         assert!(parse_recent(&empty_recent()).1);
     }

@@ -137,6 +137,7 @@ The names in the first column are used in `[keys]`.
 | `copy` | Copy | `Ctrl+C` |
 | `paste` | Paste | `Ctrl+V` |
 | `paste-link` | Paste as link | `Ctrl+Shift+V` |
+| `paste-into` | Paste into folder | |
 | `copy-path` | Copy path | `Ctrl+Shift+C` |
 | `copy-name` | Copy name | |
 | `copy-to-other-pane` | Copy to other pane | `Shift+F5` |
@@ -153,6 +154,8 @@ The names in the first column are used in `[keys]`.
 | `delete` | Delete permanently | `Shift+Delete` |
 | `restore` | Restore from trash | |
 | `empty-trash` | Empty trash | |
+| `remove-recent` | Remove from recent | |
+| `clear-recent` | Clear recent files | |
 | `undo` | Undo | `Ctrl+Z` |
 | `redo` | Redo | `Ctrl+Shift+Z`, `Ctrl+Y` |
 | `select-all` | Select all | `Ctrl+A` |
