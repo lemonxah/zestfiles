@@ -45,6 +45,17 @@ impl Tools {
     }
 }
 
+pub(super) fn literal_pattern(name: &str) -> String {
+    let mut pattern = String::with_capacity(name.len());
+    for letter in name.chars() {
+        if "*?[]\\^$".contains(letter) {
+            pattern.push('\\');
+        }
+        pattern.push(letter);
+    }
+    pattern
+}
+
 pub(super) fn command(program: &Path) -> Command {
     let mut command = Command::new(program);
     command

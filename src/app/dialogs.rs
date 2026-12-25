@@ -456,6 +456,7 @@ impl App {
                 DialogMessage::CompressFormat(format) => compress.format = format,
                 DialogMessage::CompressLevel(level) => compress.level = level.clamp(1, 9),
                 DialogMessage::CompressPassword(password) => compress.password = password,
+                DialogMessage::CompressRepeated(password) => compress.repeated = password,
                 _ => {}
             },
             (Dialog::Password(password), DialogMessage::Text(text)) => {
@@ -728,7 +729,10 @@ impl App {
                 }
             }
             Dialog::Compress(compress) => {
-                if compress.problem.is_some() || compress.name.is_empty() {
+                if compress.problem.is_some()
+                    || compress.name.is_empty()
+                    || compress.passwords_differ()
+                {
                     return;
                 }
                 self.dialogs.pop();
@@ -773,6 +777,10 @@ impl App {
                             open.busy = true;
                         }
                         self.effects.push(Effect::Unlock(device, password.password));
+                    }
+                    PasswordFor::Archive { file, waiting } => {
+                        self.dialogs.pop();
+                        self.unlock_archive(&file, waiting, password.password);
                     }
                 }
             }
@@ -930,6 +938,9 @@ impl App {
     }
 
     pub fn may_ask_again(&self, job: JobId, conflict: &Conflict) -> bool {
+        if let Some(several) = self.takes_several(job) {
+            return several || self.can_merge(job, conflict);
+        }
         let sources = self
             .jobs
             .iter()

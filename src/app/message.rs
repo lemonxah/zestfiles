@@ -88,6 +88,7 @@ pub enum Message {
     CloseNow,
     Tick,
     Go(OpenIn, Location),
+    MountImage(PathBuf),
     GoInput(PaneId, String),
     OpenPaths(Vec<PathBuf>),
     OpenWith {

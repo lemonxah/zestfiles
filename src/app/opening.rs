@@ -7,10 +7,12 @@ use super::menu::MenuEntry;
 use super::message::{Failure, FailureKind, OpenIn, PaneId};
 use super::{App, ToastKind};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use zestfiles_core::apps::browser::{FOLDER, is_own};
 use zestfiles_core::apps::launcher::{Launcher, Shown, is_launcher};
 use zestfiles_core::apps::{self, App as Program};
 use zestfiles_core::config::Executables;
+use zestfiles_core::entry::display_name;
 use zestfiles_core::format::count;
 use zestfiles_core::nav::Location;
 use zestfiles_core::{Entry, Kind};
@@ -25,6 +27,14 @@ pub(super) fn launchers<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Vec
         .filter(|entry| entry.kind == Kind::File && is_launcher(&entry.name))
         .map(|entry| entry.path.clone())
         .collect()
+}
+
+pub(super) fn exact_type(path: &Path, mime: &str) -> Arc<str> {
+    if mime == TEXT && is_launcher(&display_name(path)) {
+        TEXT.into()
+    } else {
+        zestfiles_core::mime::for_path(path)
+    }
 }
 
 pub(super) fn offered(mime: &str, app: &Program) -> bool {
@@ -59,6 +69,7 @@ impl App {
             if entry.kind == Kind::File
                 && is_launcher(&entry.name)
                 && self.config.behaviour.executables != Executables::Open
+                && !self.in_archive(std::slice::from_ref(&entry.path))
             {
                 let errand = Errand::ReadLauncher(entry.path.clone());
                 self.effects.push(Effect::Errand(errand));
@@ -114,11 +125,7 @@ impl App {
             }
             OpenHow::With(id) => {
                 if let Some(app) = self.apps.get(&id).cloned() {
-                    self.effects.push(Effect::OpenWith(
-                        Box::new(app),
-                        opening.paths,
-                        self.config.behaviour.terminal.clone(),
-                    ));
+                    self.start_program(app, opening.paths);
                 }
             }
         }
@@ -248,6 +255,12 @@ impl App {
             return;
         };
         if !self.asks_programs(&app, &paths) {
+            self.start_program(app, paths);
+        }
+    }
+
+    fn start_program(&mut self, app: Program, paths: Vec<PathBuf>) {
+        if !self.open_with_inside(&app.id, &paths) {
             self.effects.push(Effect::OpenWith(
                 Box::new(app),
                 paths,
@@ -260,5 +273,25 @@ impl App {
 impl OpenWithDialog {
     pub fn for_folders(&self) -> bool {
         self.mime == FOLDER
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launchers_opened_as_text_keep_that_type() {
+        let folder = tempfile::tempdir().unwrap();
+        let place = |name: &str, text: &str| {
+            let path = folder.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        let launcher = place("a.desktop", "[Desktop Entry]\nExec=true\n");
+        assert_eq!(&*exact_type(&launcher, TEXT), TEXT);
+        assert_ne!(&*exact_type(&launcher, "application/x-desktop"), TEXT);
+        let picture = place("a.png", "\u{89}PNG");
+        assert_eq!(&*exact_type(&picture, TEXT), "image/png");
     }
 }

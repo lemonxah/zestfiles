@@ -8,6 +8,7 @@ use crate::ui::kit::{self, Element, Look, SMALL, fade, nothing};
 use iced::alignment::Horizontal;
 use iced::widget::{Column, container};
 use iced::{Alignment, Length, Padding};
+use zestfiles_core::entry::display_name;
 use zestfiles_core::format::count;
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
@@ -99,7 +100,11 @@ fn notice(app: &App, pane: &Pane) -> Option<Notice> {
         Location::Recent => Notice::new("clock", "No recent files"),
         Location::Tag(tag) => Notice::new("tag", format!("No files are tagged “{}”", plain(tag))),
         Location::Network => Notice::new("network", "Servers are listed in the sidebar"),
-        Location::Path(_) | Location::Search { .. } => Notice {
+        Location::Archive { file, inside } if inside.as_os_str().is_empty() => Notice::new(
+            "package-x-generic",
+            format!("“{}” is empty", plain(&display_name(file))),
+        ),
+        Location::Path(_) | Location::Search { .. } | Location::Archive { .. } => Notice {
             note: hidden,
             ..Notice::new("folder-open", "This folder is empty")
         },

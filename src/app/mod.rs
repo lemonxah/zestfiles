@@ -1,4 +1,5 @@
 mod access;
+pub mod archives;
 pub mod commands;
 pub mod defaults;
 pub mod dialog;
@@ -266,6 +267,7 @@ impl App {
             Effect::LoadPlaces,
             Effect::LoadDevices,
             Effect::LoadShares,
+            Effect::SweepArchives,
         ]);
         if self.env.system {
             self.sidebar.places = zestfiles_core::places::user_folders();
@@ -422,6 +424,9 @@ impl App {
     }
 
     pub fn start_job(&mut self, spec: JobSpec) -> u64 {
+        let Some(spec) = self.takes_out(spec) else {
+            return self.jobs.last().map_or(0, |job| job.id);
+        };
         let id = next_id();
         let (job, answers) = Job::new(id, spec.title(&self.env.home), spec.clone(), self.now);
         self.effects.push(Effect::Job {
@@ -526,6 +531,10 @@ impl App {
                 self.drag_waits();
                 self.pull_bands();
             }
+            Message::MountImage(file) => {
+                self.menu = None;
+                self.mount_image(file);
+            }
             Message::Go(open, location) => {
                 self.menu = None;
                 self.go(open, location);
@@ -613,6 +622,7 @@ impl App {
             return;
         }
         self.leave_other_addresses();
+        self.close_visits();
         self.refresh_preview();
         let index = self.active.min(self.tabs.len() - 1);
         for pane in &mut self.tabs[index].panes {
@@ -659,8 +669,11 @@ impl App {
             .tabs
             .iter()
             .map(|tab| SavedTab {
-                location: tab.panes[0].location().to_text(),
-                split: tab.panes.get(1).map(|pane| pane.location().to_text()),
+                location: self.lasting(tab.panes[0].location()).to_text(),
+                split: tab
+                    .panes
+                    .get(1)
+                    .map(|pane| self.lasting(pane.location()).to_text()),
             })
             .collect();
     }
@@ -808,6 +821,7 @@ impl App {
             .flat_map(|tab| &tab.panes)
             .filter_map(|pane| match pane.location() {
                 Location::Path(path) => Some(path.clone()),
+                Location::Archive { file, .. } => file.parent().map(Path::to_path_buf),
                 _ => None,
             })
             .collect();

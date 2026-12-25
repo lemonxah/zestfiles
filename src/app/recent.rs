@@ -6,7 +6,6 @@ use super::pane::Pane;
 use super::{App, ToastKind};
 use std::path::PathBuf;
 use zestfiles_core::nav::Location;
-use zestfiles_core::undo::Change;
 
 impl App {
     pub(super) fn panes(&self) -> impl Iterator<Item = &Pane> {
@@ -36,17 +35,6 @@ impl App {
         if shown && !moves.is_empty() {
             self.effects.push(Effect::Errand(Errand::MoveRecent(moves)));
         }
-    }
-
-    pub(super) fn renamed_in_recent(&mut self, changes: &[Change]) {
-        let moves = changes
-            .iter()
-            .filter_map(|change| match change {
-                Change::Moved { from, to } => Some((from.clone(), to.clone())),
-                _ => None,
-            })
-            .collect();
-        self.move_recent(moves);
     }
 
     pub(super) fn recent_changed(&mut self, result: Result<(), Failure>, select: &[PathBuf]) {

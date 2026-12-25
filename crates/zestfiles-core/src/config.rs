@@ -140,6 +140,15 @@ pub enum Executables {
     Open,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Archives {
+    #[default]
+    Browse,
+    Extract,
+    Open,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Section {
@@ -206,6 +215,7 @@ pub struct Behaviour {
     pub confirm_trash: bool,
     pub confirm_delete: bool,
     pub executables: Executables,
+    pub archives: Archives,
     pub terminal: String,
     pub remember_folders: bool,
     pub middle_click_opens_tab: bool,
@@ -222,6 +232,7 @@ impl Default for Behaviour {
             confirm_trash: false,
             confirm_delete: true,
             executables: Executables::Ask,
+            archives: Archives::Browse,
             terminal: "auto".into(),
             remember_folders: true,
             middle_click_opens_tab: true,
@@ -567,6 +578,7 @@ uri = "sftp://web"
                 confirm_trash: true,
                 confirm_delete: false,
                 executables: Executables::Run,
+                archives: Archives::Extract,
                 terminal: "kitty --single-instance".into(),
                 remember_folders: false,
                 middle_click_opens_tab: false,
@@ -824,6 +836,11 @@ uri = "sftp://web"
             "behaviour.executables",
             |c| c.behaviour.executables,
             &["ask", "run", "open"],
+        );
+        check(
+            "behaviour.archives",
+            |c| c.behaviour.archives,
+            &["browse", "extract", "open"],
         );
     }
 

@@ -96,7 +96,9 @@ impl App {
             Command::Back => !pane.history.past().is_empty(),
             Command::Forward => !pane.history.future().is_empty(),
             Command::Up => pane.location().parent().is_some(),
-            Command::Search => pane.folder().is_some(),
+            Command::Search => {
+                pane.folder().is_some() || matches!(pane.location(), Location::Archive { .. })
+            }
             Command::NewFolder => pane.accepts_files(),
             Command::Undo => self.journal.undo_label().is_some(),
             _ => true,
@@ -139,7 +141,7 @@ impl App {
         match command {
             Command::Back => pane.history.past().last().cloned(),
             Command::Forward => pane.history.future().last().cloned(),
-            Command::Up => pane.location().parent(),
+            Command::Up => self.above(pane.location()),
             Command::Home => Some(Location::Path(self.env.home.clone())),
             _ => None,
         }

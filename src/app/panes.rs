@@ -61,12 +61,13 @@ impl App {
     }
 
     pub fn navigate(&mut self, id: PaneId, location: Location) {
+        let location = self.settled(location);
         let came_from = self.find_pane(id).and_then(|pane| {
-            let folder = pane.folder()?;
-            let above = location.path()?;
+            let folder = self.place_of(pane.location())?;
+            let above = self.place_of(&location)?;
             folder
                 .ancestors()
-                .find(|inner| inner.parent() == Some(above))
+                .find(|inner| inner.parent() == Some(&above))
                 .map(Path::to_path_buf)
         });
         self.leave(id);
@@ -134,7 +135,10 @@ impl App {
     }
 
     pub fn go_up(&mut self, id: PaneId) {
-        if let Some(parent) = self.find_pane(id).and_then(|pane| pane.location().parent()) {
+        if let Some(parent) = self
+            .find_pane(id)
+            .and_then(|pane| self.above(pane.location()))
+        {
             self.navigate(id, parent);
         }
     }
@@ -142,8 +146,8 @@ impl App {
     pub fn go_input(&mut self, id: PaneId, text: &str) {
         let current = self
             .find_pane(id)
-            .and_then(|pane| pane.folder())
-            .map_or_else(|| self.env.home.clone(), Path::to_path_buf);
+            .and_then(|pane| self.place_of(pane.location()))
+            .unwrap_or_else(|| self.env.home.clone());
         match parse_input(text, &current, &self.env.home) {
             Input::Location(location) => self.navigate(id, location),
             Input::File(path) => {
@@ -297,9 +301,10 @@ impl App {
 
     pub fn edit_location(&mut self) {
         let home = self.env.home.clone();
+        let place = self.place_of(self.pane().location());
         let pane = self.pane_mut();
         let mut text = pane.location().to_text();
-        if let Some(path) = pane.folder()
+        if let Some(path) = &place
             && let Ok(rest) = path.strip_prefix(&home)
         {
             text = if rest.as_os_str().is_empty() {
@@ -308,7 +313,7 @@ impl App {
                 format!("~/{}", rest.display())
             };
         }
-        if !text.ends_with('/') && pane.folder().is_some() {
+        if !text.ends_with('/') && place.is_some() {
             text.push('/');
         }
         pane.location_edit = Some(LocationEdit {
@@ -387,6 +392,7 @@ impl App {
                         pane.entries.clear();
                         pane.arrange(&config);
                         pane.status = Status::Failed(failure.text);
+                        self.not_listed(id, failure.kind);
                     }
                 }
                 self.thumbs_stale = true;
@@ -517,8 +523,8 @@ impl App {
             PaneMessage::LocationEdited(text) => {
                 let folder = self
                     .find_pane(id)
-                    .and_then(|pane| pane.folder())
-                    .map_or_else(|| self.env.home.clone(), Path::to_path_buf);
+                    .and_then(|pane| self.place_of(pane.location()))
+                    .unwrap_or_else(|| self.env.home.clone());
                 if let Some(pane) = self.find_pane_mut(id) {
                     pane.location_edit = Some(LocationEdit {
                         text: text.clone(),
@@ -751,6 +757,9 @@ impl App {
                 folder: folder.to_path_buf(),
                 control: control.clone(),
             });
+        }
+        if matches!(pane.location(), Location::Archive { .. }) {
+            return;
         }
         if config.view.folder_counts {
             let folders: Vec<PathBuf> = pane

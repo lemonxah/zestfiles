@@ -1,3 +1,4 @@
+use crate::app::archives::Purpose;
 use crate::app::message::{DropAction, Failure, JobId, OpenIn, PaneId};
 use crate::app::tags::{TagDialog, TagMessage};
 use std::path::PathBuf;
@@ -6,7 +7,7 @@ use zestfiles_core::Entry;
 use zestfiles_core::actions::Action;
 use zestfiles_core::apps::browser::FileBrowser;
 use zestfiles_core::apps::launcher::Launcher;
-use zestfiles_core::archive::{Destination, Format};
+use zestfiles_core::archive::{Choice, Destination, Format};
 use zestfiles_core::devices::{Device, Usage};
 use zestfiles_core::keymap::Command;
 use zestfiles_core::network::{Credentials, Host, Protocol, Server};
@@ -281,7 +282,14 @@ pub struct Compress {
     pub format: Format,
     pub level: u32,
     pub password: String,
+    pub repeated: String,
     pub problem: Option<String>,
+}
+
+impl Compress {
+    pub fn passwords_differ(&self) -> bool {
+        self.format.supports_password() && self.password != self.repeated
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -291,6 +299,10 @@ pub enum PasswordFor {
         destination: Destination,
     },
     Unlock(Box<Device>),
+    Archive {
+        file: PathBuf,
+        waiting: Option<(Choice, Purpose)>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -619,6 +631,7 @@ pub enum DialogMessage {
     CompressFormat(Format),
     CompressLevel(u32),
     CompressPassword(String),
+    CompressRepeated(String),
     ConnectEdited(Box<Connect>),
     ConnectProtocol(Protocol),
     ConnectShare(Host),

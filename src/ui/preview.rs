@@ -118,6 +118,22 @@ fn folder<'a>(app: &App, pane: &Pane) -> Subject<'a> {
             "edit-find",
             place(app, root),
         ),
+        Location::Archive { inside, .. } => {
+            let place = app.place_of(location).unwrap_or_default();
+            if inside.as_os_str().is_empty() {
+                (
+                    vec!["package-x-generic".into()],
+                    "package-x-generic",
+                    place.to_string_lossy().into_owned(),
+                )
+            } else {
+                (
+                    icons::for_folder(&place),
+                    "folder",
+                    place.to_string_lossy().into_owned(),
+                )
+            }
+        }
         Location::Tag(_) => (
             vec!["tag".into(), "folder-tag".into()],
             "tag",
@@ -143,7 +159,7 @@ fn folder<'a>(app: &App, pane: &Pane) -> Subject<'a> {
             if hidden > 0 {
                 rows.push(text_row("Hidden", count(hidden, "item", "items")));
             }
-            if pane.folder().is_some() {
+            if pane.folder().is_some() || matches!(location, Location::Archive { .. }) {
                 rows.push(text_row(
                     "Access",
                     if pane.writable {
@@ -251,7 +267,7 @@ fn file<'a>(app: &'a App, pane: &'a Pane, entry: &'a Entry, size: Size) -> Subje
             rows.push(text_row("Deleted", date(time)));
         }
     } else if let Some(folder) = entry.path.parent()
-        && pane.folder() != Some(folder)
+        && app.place_of(pane.location()).as_deref() != Some(folder)
     {
         rows.push(text_row("Folder", place(app, folder)));
     }
@@ -264,7 +280,8 @@ fn file<'a>(app: &'a App, pane: &'a Pane, entry: &'a Entry, size: Size) -> Subje
             rows.push(text_row(label, date(time)));
         }
     }
-    if entry.kind != Kind::BrokenLink && entry.modified.is_some() {
+    let archived = matches!(pane.location(), Location::Archive { .. });
+    if entry.kind != Kind::BrokenLink && entry.modified.is_some() && !archived {
         rows.push(text_row("Permissions", format::permissions(entry.mode)));
     }
     if let Some(tags) = pane.tags.get(&entry.path).filter(|tags| !tags.is_empty()) {

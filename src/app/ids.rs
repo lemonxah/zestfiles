@@ -58,6 +58,10 @@ pub fn dialog_secret() -> Id {
     Id::new("dialog-secret")
 }
 
+pub fn dialog_repeat() -> Id {
+    Id::new("dialog-repeat")
+}
+
 pub fn dialog_layer() -> Id {
     Id::new("dialog-layer")
 }

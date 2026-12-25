@@ -58,6 +58,9 @@ impl App {
     }
 
     pub(super) fn job_done(&mut self, job: Job, done: JobDone) {
+        let Some((job, done)) = self.unpacked(job, done) else {
+            return;
+        };
         let mut folders = touched(&done.changes);
         match &job.spec {
             JobSpec::Transfer {
@@ -100,7 +103,7 @@ impl App {
                     (done.remaining, done.reverted)
                 };
                 if let Some(record) = if undo { &reverted } else { &remaining } {
-                    self.follow_reverted(record, undo);
+                    self.follow_changes(&record.changes, undo);
                 }
                 if let Some(record) = reverted {
                     self.journal.finish_undo(*record);
@@ -258,6 +261,7 @@ impl App {
             .flat_map(|tab| &tab.panes)
             .filter(|pane| match pane.location() {
                 Location::Path(path) => pane.search.is_none() && folders.contains(path),
+                Location::Archive { file, .. } => folders.contains(file),
                 Location::Trash => folders
                     .iter()
                     .any(|folder| trash.iter().any(|trash| folder.starts_with(trash))),
@@ -477,7 +481,7 @@ impl App {
                         };
                         !pane.selection.is_empty() && !old
                     });
-                    self.renamed_in_recent(std::slice::from_ref(&change));
+                    self.follow_changes(std::slice::from_ref(&change), false);
                     self.record(format!("rename to “{}”", display_name(&path)), vec![change]);
                     match path.parent() {
                         Some(parent) if moved_on => {
@@ -499,7 +503,7 @@ impl App {
                         })
                         .collect();
                     let label = format!("rename {}", count(targets.len(), "item", "items"));
-                    self.renamed_in_recent(&changes);
+                    self.follow_changes(&changes, false);
                     self.record(label, changes);
                     self.reload_showing(&folders, &targets);
                 }

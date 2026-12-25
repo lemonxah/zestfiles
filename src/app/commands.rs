@@ -33,6 +33,9 @@ fn locked(entries: &[Entry]) -> Option<String> {
 impl App {
     pub fn command(&mut self, command: Command) {
         let id = self.pane().id;
+        if self.archive_command(command) {
+            return;
+        }
         if let Some(problem) = self.refusal(command) {
             self.toast(ToastKind::Error, problem);
             return;
@@ -76,7 +79,7 @@ impl App {
             Command::NextTab => self.step_tab(1),
             Command::PreviousTab => self.step_tab(-1),
             Command::NewWindow => {
-                let location = self.pane().location().to_text();
+                let location = self.lasting(self.pane().location()).to_text();
                 self.effects.push(Effect::NewWindow(Some(location)));
             }
             Command::CloseWindow => self.handle(Message::CloseRequested),
@@ -358,7 +361,7 @@ impl App {
             mode: entries.first().map_or(0, |entry| entry.mode),
             touched: 0,
             octal: String::new(),
-            locked: locked(&entries),
+            locked: self.sealed(&entries).or_else(|| locked(&entries)),
             entries,
             page: PropertiesPage::General,
             totals: Totals::default(),

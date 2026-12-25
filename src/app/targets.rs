@@ -88,7 +88,7 @@ impl App {
         groups
     }
 
-    fn send_menu(&self, action: DropAction, paths: &[PathBuf]) -> MenuEntry {
+    pub(super) fn send_menu(&self, action: DropAction, paths: &[PathBuf]) -> MenuEntry {
         let split = self.tab().other().is_some_and(|pane| pane.accepts_files());
         let (label, icon, choose, other) = match action {
             DropAction::Move => (

@@ -70,19 +70,41 @@ pub fn view<'a>(app: &'a App, compress: &'a Compress) -> Element<'a> {
         .into()
     });
     let password = compress.format.supports_password().then(|| {
-        labelled(
-            style,
-            "Password",
-            kit::input(
+        let secret = |id, hint, text: &'a str, message: fn(String) -> DialogMessage| {
+            kit::input(style, id, hint, text, move |text| {
+                Message::Dialog(message(text))
+            })
+            .secure(true)
+        };
+        row![
+            container(labelled(
                 style,
-                ids::dialog_secret(),
-                "None",
-                &compress.password,
-                |text| Message::Dialog(DialogMessage::CompressPassword(text)),
-            )
-            .secure(true),
-        )
+                "Password",
+                secret(
+                    ids::dialog_secret(),
+                    "None",
+                    &compress.password,
+                    DialogMessage::CompressPassword,
+                ),
+            ))
+            .width(Length::Fill),
+            container(labelled(
+                style,
+                "Repeat password",
+                secret(
+                    ids::dialog_repeat(),
+                    "None",
+                    &compress.repeated,
+                    DialogMessage::CompressRepeated,
+                ),
+            ))
+            .width(Length::Fill),
+        ]
+        .spacing(GAP)
+        .into()
     });
+    let differ = (compress.passwords_differ() && !compress.repeated.is_empty())
+        .then_some("The passwords are not the same");
     frame(
         format!("Compress {}", items(app, &compress.sources)),
         420.0 * unit(style),
@@ -95,11 +117,12 @@ pub fn view<'a>(app: &'a App, compress: &'a Compress) -> Element<'a> {
     .close_part_maybe(problem_maybe(style, compress.problem.as_deref()))
     .part_maybe(level)
     .part_maybe(password)
+    .close_part_maybe(problem_maybe(style, differ))
     .cancel(app)
     .submit(
         app,
         "Compress",
-        compress.problem.is_none() && !compress.name.is_empty(),
+        compress.problem.is_none() && !compress.name.is_empty() && !compress.passwords_differ(),
     )
     .view(app)
 }

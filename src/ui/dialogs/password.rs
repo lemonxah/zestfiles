@@ -18,6 +18,12 @@ pub fn view<'a>(app: &'a App, password: &'a Password) -> Element<'a> {
             "Extract",
             "Extracting",
         ),
+        PasswordFor::Archive { file, waiting } => (
+            "Password needed".to_string(),
+            format!("“{}” is encrypted.", brief(&display_name(file), 80)),
+            if waiting.is_some() { "Extract" } else { "Open" },
+            "Opening",
+        ),
         PasswordFor::Unlock(device) => (
             "Unlock drive".to_string(),
             format!(

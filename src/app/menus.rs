@@ -167,6 +167,9 @@ impl App {
         if *self.pane().location() == Location::Trash {
             return self.trash_menu(&selected);
         }
+        if let Some(entries) = self.archive_menu(&selected) {
+            return entries;
+        }
         if selected.is_empty() {
             self.background_menu()
         } else {
@@ -270,6 +273,13 @@ impl App {
         entries.push(MenuEntry::Separator);
         let archives = self.selected_archives();
         if !archives.is_empty() && archives.len() == selected.len() {
+            if one {
+                entries.push(item(
+                    "Browse",
+                    "folder-open",
+                    Message::Go(OpenIn::Here, super::archives::browse(&archives[0])),
+                ));
+            }
             entries.push(self.entry_for(Command::ExtractHere));
             let label = if one {
                 format!(
@@ -281,6 +291,13 @@ impl App {
             };
             entries.push(self.entry_as(Command::ExtractToFolder, &label));
             entries.push(self.entry_as(Command::ExtractTo, "Extract to…"));
+        }
+        if one && zestfiles_core::devices::is_image(selected[0]) {
+            entries.push(item(
+                "Mount",
+                "drive",
+                Message::MountImage(selected[0].path.clone()),
+            ));
         }
         entries.push(self.entry_as(Command::Compress, "Compress…"));
         entries.push(MenuEntry::Separator);
@@ -325,7 +342,7 @@ impl App {
         entries
     }
 
-    fn open_with_menu(&self, selected: &[&Entry]) -> MenuEntry {
+    pub(super) fn open_with_menu(&self, selected: &[&Entry]) -> MenuEntry {
         let paths: Vec<PathBuf> = selected.iter().map(|entry| entry.path.clone()).collect();
         let mime = selected
             .first()

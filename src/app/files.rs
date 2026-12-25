@@ -59,6 +59,9 @@ impl App {
     }
 
     pub(super) fn open_entries(&mut self, entries: Vec<Entry>) {
+        if self.open_inside(&entries) {
+            return;
+        }
         let (folders, files): (Vec<Entry>, Vec<Entry>) =
             entries.into_iter().partition(Entry::is_dir);
         if files.len() == 1 && folders.is_empty() && runnable(&files[0]) {
@@ -75,6 +78,13 @@ impl App {
                 Executables::Open => {}
             }
         }
+        let (archives, files) = self.archives_among(files);
+        self.open_files(files);
+        let folders = folders.into_iter().map(|entry| Location::Path(entry.path));
+        self.open_places(folders.chain(archives));
+    }
+
+    pub(super) fn open_files(&mut self, files: Vec<Entry>) {
         if !files.is_empty() {
             self.effects.push(Effect::Open(
                 files
@@ -84,14 +94,6 @@ impl App {
                 self.apps.clone(),
                 self.config.behaviour.terminal.clone(),
             ));
-        }
-        let mut folders = folders.into_iter();
-        if let Some(first) = folders.next() {
-            let id = self.pane().id;
-            self.navigate(id, Location::Path(first.path));
-        }
-        for folder in folders {
-            self.open_behind(OpenIn::NewTab, Location::Path(folder.path));
         }
     }
 
@@ -265,6 +267,9 @@ impl App {
     }
 
     pub fn paste(&mut self, link: bool) {
+        if self.waits_for_copies() {
+            return;
+        }
         if self.writable_folder().is_some() {
             self.effects.push(Effect::ReadClipboard {
                 pane: self.pane().id,
@@ -293,6 +298,14 @@ impl App {
     ) {
         match contents {
             None => self.toast(ToastKind::Info, "The clipboard is empty"),
+            Some(Contents::Files(files))
+                if link && files.paths.iter().any(|path| self.is_copy(path)) =>
+            {
+                self.toast(
+                    ToastKind::Error,
+                    "Items copied from an archive cannot be linked. Paste them instead",
+                );
+            }
             Some(Contents::Files(files)) => {
                 let action = match (link, files.cut) {
                     (true, _) => DropAction::Link,
@@ -392,9 +405,9 @@ impl App {
         }
         for archive in first {
             self.start_job(JobSpec::Extract {
+                password: self.env.archives.password(&archive),
                 archive,
                 destination: destination.clone(),
-                password: None,
             });
         }
     }
@@ -424,6 +437,7 @@ impl App {
             format: Format::Zip,
             level: 6,
             password: String::new(),
+            repeated: String::new(),
             problem: None,
         }));
         self.effects
@@ -432,9 +446,8 @@ impl App {
 
     pub fn choose_folder(&mut self, purpose: ChooseFor) {
         let folder = self
-            .pane()
-            .folder()
-            .map_or_else(|| self.env.home.clone(), Path::to_path_buf);
+            .beside(self.pane())
+            .unwrap_or_else(|| self.env.home.clone());
         self.effects.push(Effect::ListFolders(
             folder.clone(),
             self.config.view.show_hidden,
@@ -444,6 +457,9 @@ impl App {
     }
 
     pub fn open_with(&mut self, paths: Vec<PathBuf>) {
+        if self.choose_program_inside(&paths) {
+            return;
+        }
         let Some(first) = paths.first() else {
             return;
         };
@@ -548,7 +564,7 @@ impl App {
         };
         let selection: Vec<Entry> = self.pane().selected().into_iter().cloned().collect();
         let references: Vec<&Entry> = selection.iter().collect();
-        if !action.applies(&references) {
+        if !action.applies(&references) || self.refuses_action() {
             return;
         }
         let folder = self
@@ -601,6 +617,9 @@ impl App {
         let limit = self.config.view.thumbnail_limit_mb.saturating_mul(1 << 20);
         let mut wanted = Vec::new();
         for pane in &self.tab().panes {
+            if matches!(pane.location(), Location::Archive { .. }) {
+                continue;
+            }
             if !self.config.view.remote_thumbnails
                 && pane
                     .folder()

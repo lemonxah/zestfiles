@@ -301,18 +301,21 @@ impl App {
 
     fn start_drag(&mut self, paths: Vec<PathBuf>, point: Point) {
         self.menu = None;
+        let inside = self.in_archive(&paths);
         self.drag = Some(Drag {
             paths: paths.clone(),
-            copy_only: false,
+            copy_only: inside,
             own: true,
-            native: self.native_drag,
+            native: self.native_drag && !inside,
             point,
             over: None,
             action: None,
             since: self.now,
             edge: None,
         });
-        if self.native_drag {
+        if inside {
+            self.drag_out(&paths);
+        } else if self.native_drag {
             self.effects.push(Effect::StartDrag(paths));
         }
     }
@@ -326,9 +329,9 @@ impl App {
             .collect();
         zones.extend((0..self.tabs.len()).map(DropZone::Tab));
         for pane in &self.tab().panes {
-            if let Some(folder) = pane.folder() {
+            if let Some(folder) = self.real_folder(pane) {
                 zones.extend(
-                    zestfiles_core::nav::crumbs(folder, &self.env.home)
+                    zestfiles_core::nav::crumbs(&folder, &self.env.home)
                         .into_iter()
                         .map(|crumb| DropZone::Folder(crumb.path)),
                 );
@@ -460,7 +463,12 @@ impl App {
                         self.drag_over(target);
                     }
                     Some(Dropped::Files(paths, action)) => {
-                        let own = self.drop_drag().is_some_and(|drag| drag.own);
+                        let drag = self.drop_drag().filter(|drag| drag.own);
+                        let own = drag.is_some();
+                        let paths = match drag {
+                            Some(drag) if self.in_archive(&drag.paths) => drag.paths,
+                            _ => paths,
+                        };
                         if let Some(target) = target {
                             self.dropped(&target, paths, (!own).then_some(action));
                         }
@@ -531,7 +539,9 @@ impl App {
                 target.folder = Some(pane.folder()?.to_path_buf());
             }
             DropZone::Pane(id) => {
-                let pane = self.find_pane(*id)?;
+                let pane = self
+                    .find_pane(*id)
+                    .filter(|pane| !matches!(pane.location(), Location::Archive { .. }))?;
                 let index = pane.item_at(&pane.geometry(&self.config), point);
                 let over = index.and_then(|index| pane.entry(index)).filter(|entry| {
                     entry.is_dir()
@@ -559,6 +569,10 @@ impl App {
     fn drag_over(&mut self, target: Option<DropTarget>) {
         let modifiers = self.modifiers;
         let now = self.now;
+        let inside = self
+            .drag
+            .as_ref()
+            .is_some_and(|drag| self.in_archive(&drag.paths));
         let Some(drag) = &mut self.drag else {
             return;
         };
@@ -571,6 +585,7 @@ impl App {
             self.active = *index;
         }
         let action = target.as_ref().and_then(|target| match &target.zone {
+            DropZone::Trash | DropZone::Bookmarks if inside => None,
             DropZone::Trash => Some(DropAction::Move),
             DropZone::Bookmarks => match &drag.over {
                 Some(over) if over.zone == DropZone::Bookmarks => drag.action,
@@ -587,6 +602,7 @@ impl App {
                     return None;
                 }
                 let action = match choose_action(modifiers, &drag.paths, folder) {
+                    _ if inside => DropAction::Copy,
                     DropAction::Move if drag.copy_only => DropAction::Copy,
                     action => action,
                 };
@@ -618,6 +634,17 @@ impl App {
             return;
         }
         match &target.zone {
+            zone if self.in_archive(&paths) => {
+                if !matches!(zone, DropZone::Trash | DropZone::Bookmarks)
+                    && let Some(folder) = target.folder.clone()
+                {
+                    self.start_job(JobSpec::Transfer {
+                        action: DropAction::Copy,
+                        sources: paths,
+                        folder,
+                    });
+                }
+            }
             DropZone::Trash => {
                 self.start_job(JobSpec::Trash(paths));
             }

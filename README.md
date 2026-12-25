@@ -11,11 +11,11 @@ A file browser for Wayland, written in Rust with iced. The interface is small, s
 - File commands for folders in the sidebar, the folder tree and the path bar, and for files in Recent, tag lists and search results
 - Copy and move to recent targets, bookmarks and removable drives from the context menu
 - Trash shared with other programs, on every disk, with restore
-- Archives: look inside, extract, and create zip, 7z and tar files
+- Archives: browse them like folders, extract, and create zip, 7z and tar files
 - Search by name or contents, with regular expressions and filters for type, size and date
 - Renaming many files at once: replace text, insert, remove, number, date, change case and templates, with the date of photos and the tags of music
 - Drag and drop, and a clipboard shared with other programs
-- Drives: mount, unmount, eject and unlock encrypted disks
+- Drives: mount, unmount, eject and unlock encrypted disks. Disk images can be mounted too
 - Network: SMB, SFTP, NFS, FTP, FTPS and WebDAV servers, and phones with MTP
 - Properties with permissions, owner and checksums (MD5, SHA-1, SHA-256, BLAKE3)
 - Own commands in the context menu, with import from Thunar
@@ -56,11 +56,11 @@ zestfiles starts other programs for some tasks. Without them only that task is m
 
 | Program | Arch package | Ubuntu package | Used for |
 | --- | --- | --- | --- |
-| `bsdtar` | libarchive | libarchive-tools | Archives |
+| `bsdtar` | libarchive | libarchive-tools | Archives and ISO files |
 | `7z` | 7zip | 7zip | 7z archives and passwords |
 | `unrar` | unrar | unrar | RAR archives |
 | `gio` | glib2, gvfs | libglib2.0-bin, gvfs | Network addresses and phones |
-| `udisksctl`, `lsblk` | udisks2, util-linux | udisks2, util-linux | Drives |
+| `udisksctl`, `lsblk` | udisks2, util-linux | udisks2, util-linux | Drives and disk images |
 | `pdftoppm`, `pdfinfo` | poppler | poppler-utils | Thumbnails and details of PDF files |
 | `rsvg-convert` | librsvg | librsvg2-bin | Thumbnails of SVG files |
 | `ffprobe` | ffmpeg | ffmpeg | Details of audio and video, renaming music by its tags |
@@ -111,7 +111,7 @@ Dropping files moves them on the same disk and copies them to another disk or th
 
 ### Main menu
 
-New folder, New file, Paste, Add bookmark, Open terminal here and Properties in the menu of the toolbar are for the open folder, also when items are selected. In the trash the menu has Empty trash in their place.
+New folder, New file, Paste, Add bookmark, Open terminal here and Properties in the menu of the toolbar are for the open folder, also when items are selected. In the trash the menu has Empty trash in their place. In an archive it has Extract all here, Extract all to a folder with the name of the archive and Extract all to a chosen folder, and Properties are those of the archive.
 
 ### Renaming
 
@@ -144,11 +144,40 @@ In Recent, tag lists and search results, a command that changes files works when
 ### Opening files
 
 - Opening more than 10 items at once asks first
-- Open with also works for folders and, from the menu of the background, for the open folder
+- Open with also works for folders and, from the menu of the background, for the open folder. Folders in an archive have to be extracted first
 - Opening a broken link shows where it points and offers to move the link to the trash
 - Opening a launcher (`.desktop`) shows the command it runs and asks. This also applies with `executables = "run"`. Nothing in the file has to be marked as trusted or executable
 - Opening a web link (`.url`, or `.desktop` with `Type=Link`) shows the address and asks. Only http and https addresses are opened
 - With `executables = "open"`, launchers and web links are opened like other files, without running them
+
+### Archives
+
+Opening an archive shows its contents in the same tab. `archives` in [`[behaviour]`](#behaviour) changes this to extracting it or to starting the default application, and the context menu always has "Browse", "Extract here", "Extract to" and "Open with". In the location bar, the path of an archive with a `/` at the end shows its contents, and `/path/files.zip/docs` shows the folder `docs` in it.
+
+| Action in an archive | Result |
+| --- | --- |
+| Open a file | It is extracted to a private folder in `~/.cache/zestfiles/archives` and opened from there. The copy is read-only |
+| Extract here, Extract to | The selected items are extracted. Without a selection, everything is |
+| Copy and paste, Copy to, drag | The selected items are extracted to the target. Undo moves them to the trash |
+| Search | Filters the names in the shown folder |
+
+Limits:
+
+- Archives are read-only here. Nothing can be added, renamed or deleted in them, and items in them have no tags, bookmarks or own commands
+- Copied items can be pasted when "Copy" has finished extracting them, and until the window is closed. The private folder is removed then, also when a program still shows a file from it. "Paste as link" does not work with them
+- Launchers and web links in an archive are extracted and then ask like others. Programs and scripts in an archive are not run
+- With `archives = "extract"`, archives in the trash are browsed. "Extract here" is grey for them and for archives in a read-only folder
+- Items of up to 256 MiB can be dragged to other programs. For larger ones use "Extract to"
+- Files of up to 8 MiB are previewed. In formats other than zip and ISO, the archive itself can have up to 64 MiB
+- The password of an archive is asked once and forgotten when no tab shows the archive. Dragging to other programs works after it was entered
+- Links that point out of the archive, or to an item that is not extracted with them, are left out and named in a message
+- The last session keeps the folder of an archive that is itself inside an archive, not the place in it
+
+"Compress" makes an archive of the selected items. A password for a zip or 7z file has to be typed twice.
+
+### Disk images
+
+"Mount" in the context menu of an `.iso` or `.img` file attaches it read-only with `udisksctl` and opens its first volume. It is shown under Devices until it is ejected there. An `.iso` file can also be browsed as an archive, which needs no mounting.
 
 ### Shortcuts
 
@@ -282,6 +311,7 @@ uri = "smb://media/films"
 | `confirm-trash` | `false` | Ask before moving to the trash |
 | `confirm-delete` | `true` | Ask before deleting permanently |
 | `executables` | `"ask"` | What opening a program or script does: `ask`, `run` or `open`. For launchers and web links, `run` asks as well |
+| `archives` | `"browse"` | What opening an archive does: `browse` shows its contents, `extract` extracts it to a new folder beside it, `open` starts the default application. A `.jar` file always starts its application |
 | `terminal` | `"auto"` | Command of the terminal, such as `"foot"`. `auto` uses `$TERMINAL`, then the first one installed of zestterm, kitty, ghostty, foot, alacritty, wezterm, konsole, gnome-terminal, xfce4-terminal and xterm |
 | `remember-folders` | `true` | Remember view, sorting and zoom for each folder |
 | `middle-click-opens-tab` | `true` | Middle click opens a tab. When false, it opens a window |

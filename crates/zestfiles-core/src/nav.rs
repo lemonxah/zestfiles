@@ -1,3 +1,4 @@
+use crate::archive;
 use crate::view::{fold, natural_cmp};
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, percent_encode};
 use std::ffi::{OsStr, OsString};
@@ -32,12 +33,22 @@ pub enum Location {
     Network,
     Search { root: PathBuf, query: String },
     Tag(String),
+    Archive { file: PathBuf, inside: PathBuf },
 }
 
 impl Location {
     pub fn path(&self) -> Option<&Path> {
         match self {
             Self::Path(path) => Some(path),
+            _ => None,
+        }
+    }
+
+    pub fn place(&self) -> Option<PathBuf> {
+        match self {
+            Self::Path(path) => Some(path.clone()),
+            Self::Archive { file, inside } if inside.as_os_str().is_empty() => Some(file.clone()),
+            Self::Archive { file, inside } => Some(file.join(inside)),
             _ => None,
         }
     }
@@ -49,6 +60,13 @@ impl Location {
                 .filter(|parent| !parent.as_os_str().is_empty())
                 .map(|parent| Self::Path(parent.to_path_buf())),
             Self::Search { root, .. } => Some(Self::Path(root.clone())),
+            Self::Archive { file, inside } => Some(match inside.parent() {
+                Some(above) => Self::Archive {
+                    file: file.clone(),
+                    inside: above.to_path_buf(),
+                },
+                None => Self::Path(file.parent()?.to_path_buf()),
+            }),
             Self::Trash | Self::Recent | Self::Network | Self::Tag(_) => None,
         }
     }
@@ -63,6 +81,10 @@ impl Location {
             Self::Network => "Network".into(),
             Self::Search { query, .. } => format!("Search: {query}"),
             Self::Tag(name) => name.clone(),
+            Self::Archive { file, inside } => {
+                let shown = inside.file_name().map_or(file.as_path(), Path::new);
+                crate::entry::display_name(shown)
+            }
         }
     }
 
@@ -74,6 +96,12 @@ impl Location {
             Self::Network => "network:///".into(),
             Self::Search { root, query } => format!("search:{query} in {}", path_text(root)),
             Self::Tag(name) => format!("tag:{name}"),
+            Self::Archive { file, inside } => {
+                path_text(&file.join(inside))
+                    .trim_end_matches('/')
+                    .to_string()
+                    + "/"
+            }
         }
     }
 }
@@ -125,7 +153,7 @@ fn parse_with(text: &str, current: &Path, home: &Path, variables: Variables) -> 
     for path in candidates.into_iter().flatten() {
         match examine(path) {
             Input::Missing(_) => {}
-            found => return found,
+            found => return browsed(found, unquoted.unwrap_or(trimmed)),
         }
     }
     if let Some(share) = network_path(trimmed) {
@@ -167,7 +195,8 @@ fn file_uri(text: &str, rest: &str) -> Input {
         None => rest,
     };
     let bytes: Vec<u8> = percent_decode_str(path).collect();
-    examine(normalise(&Path::new("/").join(OsString::from_vec(bytes))))
+    let found = examine(normalise(&Path::new("/").join(OsString::from_vec(bytes))));
+    browsed(found, path)
 }
 
 fn network_path(text: &str) -> Option<String> {
@@ -186,6 +215,18 @@ fn is_absent(error: &io::Error) -> bool {
     ) || error.raw_os_error() == Some(libc::ELOOP)
 }
 
+fn browsed(input: Input, text: &str) -> Input {
+    match input {
+        Input::File(file) if text.ends_with('/') && archive::detect(&file).is_some() => {
+            Input::Location(Location::Archive {
+                file,
+                inside: PathBuf::new(),
+            })
+        }
+        input => input,
+    }
+}
+
 fn examine(path: PathBuf) -> Input {
     match fs::metadata(&path) {
         Ok(metadata) if metadata.is_dir() => Input::Location(Location::Path(path)),
@@ -193,6 +234,8 @@ fn examine(path: PathBuf) -> Input {
         Err(error) if is_absent(&error) => {
             if fs::symlink_metadata(&path).is_ok() {
                 Input::File(path)
+            } else if let Some((file, inside)) = archive::split(&path) {
+                Input::Location(Location::Archive { file, inside })
             } else {
                 Input::Missing(path)
             }
@@ -632,6 +675,57 @@ mod tests {
             fixture.parse(&long),
             Input::Missing(fixture.home.join(&long))
         );
+    }
+
+    #[test]
+    fn paths_into_archives_are_recognised() {
+        let fixture = fixture();
+        let file = fixture.home.join("my files.zip");
+        fs::write(&file, "PK\x05\x06").unwrap();
+        let within = |inside: &str| {
+            Input::Location(Location::Archive {
+                file: file.clone(),
+                inside: inside.into(),
+            })
+        };
+        assert_eq!(fixture.parse("my files.zip"), Input::File(file.clone()));
+        assert_eq!(fixture.parse("~/my files.zip/"), within(""));
+        assert_eq!(fixture.parse("'~/my files.zip/'"), within(""));
+        assert_eq!(fixture.parse("my files.zip/a b/c"), within("a b/c"));
+        let encoded = file.to_str().unwrap().replace(' ', "%20");
+        assert_eq!(fixture.parse(&format!("file://{encoded}/")), within(""));
+        assert_eq!(
+            fixture.parse(&format!("file://{encoded}/a%20b")),
+            within("a b")
+        );
+        for inside in ["", "docs", "docs/ü b", "line\nbreak", " edge "] {
+            let location = Location::Archive {
+                file: file.clone(),
+                inside: inside.into(),
+            };
+            assert_eq!(
+                fixture.parse(&location.to_text()),
+                Input::Location(location)
+            );
+        }
+    }
+
+    #[test]
+    fn archives_lead_up_to_their_folder() {
+        let at = |inside: &str| Location::Archive {
+            file: "/x/a.zip".into(),
+            inside: inside.into(),
+        };
+        assert_eq!(at("docs/deep").parent(), Some(at("docs")));
+        assert_eq!(at("docs").parent(), Some(at("")));
+        assert_eq!(at("").parent(), Some(Location::Path("/x".into())));
+        assert_eq!(at("docs/deep").title(Path::new("/")), "deep");
+        assert_eq!(at("").title(Path::new("/")), "a.zip");
+        assert_eq!(at("").to_text(), "/x/a.zip/");
+        assert_eq!(at("docs").to_text(), "/x/a.zip/docs/");
+        assert_eq!(at("").place(), Some("/x/a.zip".into()));
+        assert_eq!(at("docs").place(), Some("/x/a.zip/docs".into()));
+        assert_eq!(at("docs").path(), None);
     }
 
     #[test]

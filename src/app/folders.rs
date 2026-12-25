@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use zestfiles_core::entry::display_name;
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
-use zestfiles_core::undo::{Change, Record};
+use zestfiles_core::undo::Change;
 
 #[derive(Clone, Debug)]
 pub enum FolderMessage {
@@ -71,6 +71,13 @@ impl App {
     }
 
     pub(super) fn folder_file_entries(&self, folder: &Path) -> Vec<MenuEntry> {
+        if let Some(archive) = self.archive_at(folder) {
+            return if archive == folder {
+                vec![MenuEntry::Separator, self.properties_entry(folder)]
+            } else {
+                Vec::new()
+            };
+        }
         let path = folder.to_path_buf();
         let movable = folder.parent().is_some() && !self.env.home.starts_with(folder);
         vec![
@@ -128,6 +135,9 @@ impl App {
         self.menu = None;
         match message {
             FolderMessage::Paste(folder) => {
+                if self.waits_for_copies() {
+                    return;
+                }
                 let pane = self.pane().id;
                 self.effects
                     .push(Effect::Errand(Errand::Paste { pane, folder }));
@@ -217,26 +227,42 @@ impl App {
 
     pub(super) fn follow_moves(&mut self, moves: &[(PathBuf, PathBuf)]) {
         let hidden = self.config.view.show_hidden;
-        for (from, to) in moves {
-            let panes: Vec<(PaneId, PathBuf)> = self
-                .panes()
-                .filter_map(|pane| Some((pane.id, moved_path(pane.folder()?, from, to)?)))
-                .collect();
-            for (id, folder) in panes {
-                self.navigate(id, Location::Path(folder));
-            }
-            let open: Vec<(PathBuf, PathBuf)> = self
-                .sidebar
-                .tree_open
-                .iter()
-                .filter_map(|folder| Some((folder.clone(), moved_path(folder, from, to)?)))
-                .collect();
-            for (old, new) in open {
-                self.sidebar.tree_open.remove(&old);
-                self.sidebar.tree.remove(&old);
-                self.sidebar.tree_open.insert(new.clone());
-                self.effects.push(Effect::Tree(new, hidden));
-            }
+        let followed = |path: &Path| -> Option<PathBuf> {
+            let last = moves.iter().fold(path.to_path_buf(), |path, (from, to)| {
+                moved_path(&path, from, to).unwrap_or(path)
+            });
+            (last != path).then_some(last)
+        };
+        let panes: Vec<(PaneId, Location)> = self
+            .panes()
+            .filter_map(|pane| {
+                let location = match self.lasting(pane.location()) {
+                    Location::Path(path) => Location::Path(followed(&path)?),
+                    Location::Archive { file, inside } => Location::Archive {
+                        file: followed(&file)?,
+                        inside,
+                    },
+                    _ => return None,
+                };
+                Some((pane.id, location))
+            })
+            .collect();
+        for (id, location) in panes {
+            self.navigate(id, location);
+        }
+        let open: Vec<(PathBuf, PathBuf)> = self
+            .sidebar
+            .tree_open
+            .iter()
+            .filter_map(|folder| Some((folder.clone(), followed(folder)?)))
+            .collect();
+        for (old, _) in &open {
+            self.sidebar.tree_open.remove(old);
+            self.sidebar.tree.remove(old);
+        }
+        for (_, new) in open {
+            self.sidebar.tree_open.insert(new.clone());
+            self.effects.push(Effect::Tree(new, hidden));
         }
         self.refresh_tree(moves.iter().flat_map(|(from, to)| [from, to]));
     }
@@ -258,9 +284,8 @@ impl App {
         );
     }
 
-    pub(super) fn follow_reverted(&mut self, record: &Record, undone: bool) {
-        let moves: Vec<(PathBuf, PathBuf)> = record
-            .changes
+    pub(super) fn follow_changes(&mut self, changes: &[Change], undone: bool) {
+        let mut moves: Vec<(PathBuf, PathBuf)> = changes
             .iter()
             .filter_map(|change| match change {
                 Change::Moved { from, to } if undone => Some((to.clone(), from.clone())),
@@ -268,6 +293,9 @@ impl App {
                 _ => None,
             })
             .collect();
+        if undone {
+            moves.reverse();
+        }
         self.follow_moves(&moves);
         self.move_recent(moves);
     }
@@ -286,7 +314,10 @@ impl App {
             };
             let inside: Vec<PaneId> = self
                 .panes()
-                .filter(|pane| pane.folder().is_some_and(|folder| folder.starts_with(path)))
+                .filter(|pane| {
+                    self.place_of(pane.location())
+                        .is_some_and(|place| place.starts_with(path))
+                })
                 .map(|pane| pane.id)
                 .collect();
             for id in inside {

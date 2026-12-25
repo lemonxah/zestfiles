@@ -61,7 +61,8 @@ impl Pane {
     }
 
     pub(super) fn can_remove(&self, path: &Path) -> bool {
-        *self.location() != Location::Trash && self.parent_problem(path.parent()).is_none()
+        !matches!(self.location(), Location::Trash | Location::Archive { .. })
+            && self.parent_problem(path.parent()).is_none()
     }
 
     fn removal_problem(&self) -> Option<String> {
@@ -177,10 +178,10 @@ impl App {
     }
 
     pub(super) fn selected_folder(&self) -> Option<&Path> {
-        match self.pane().selected().as_slice() {
-            [entry] if entry.is_dir() && *self.pane().location() != Location::Trash => {
-                Some(&entry.path)
-            }
+        let pane = self.pane();
+        let elsewhere = matches!(pane.location(), Location::Trash | Location::Archive { .. });
+        match pane.selected().as_slice() {
+            [entry] if entry.is_dir() && !elsewhere => Some(&entry.path),
             _ => None,
         }
     }
