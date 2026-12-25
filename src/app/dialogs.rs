@@ -419,8 +419,8 @@ impl App {
         let last = self.dialogs.len().checked_sub(1);
         let place = match &message {
             DialogMessage::Totals(..)
-            | DialogMessage::ChecksumProgress(_)
-            | DialogMessage::Checksums(_)
+            | DialogMessage::ChecksumProgress(..)
+            | DialogMessage::Checksums(..)
             | DialogMessage::Details(..) => self
                 .dialogs
                 .iter()
@@ -530,7 +530,7 @@ impl App {
                         self.dialog_message(DialogMessage::ComputeChecksums);
                     }
                 }
-                DialogMessage::Totals(totals, counting) => {
+                DialogMessage::Totals(path, totals, counting) if properties.shows(&path) => {
                     properties.totals = totals;
                     properties.counting = counting;
                 }
@@ -544,10 +544,10 @@ impl App {
                     properties.new_group = group.filter(|_| group != properties.group());
                 }
                 DialogMessage::GroupInside(inside) => properties.group_inside = inside,
-                DialogMessage::ChecksumProgress(progress) => {
+                DialogMessage::ChecksumProgress(path, progress) if properties.shows(&path) => {
                     properties.checksum_progress = Some(progress);
                 }
-                DialogMessage::Checksums(result) => {
+                DialogMessage::Checksums(path, result) if properties.shows(&path) => {
                     properties.checksum_progress = None;
                     match result {
                         Ok(checksums) => properties.checksums = Some(checksums),
@@ -555,9 +555,7 @@ impl App {
                     }
                 }
                 DialogMessage::Expected(expected) => properties.expected = expected,
-                DialogMessage::Details(path, details)
-                    if properties.entries.iter().any(|entry| entry.path == path) =>
-                {
+                DialogMessage::Details(path, details) if properties.shows(&path) => {
                     properties.details = details;
                 }
                 _ => {}

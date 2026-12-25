@@ -674,7 +674,7 @@ fn many_renamed_files_do_not_block_the_window() {
         })
         .collect();
     let limit = Duration::from_secs(1);
-    let mut renamed = |screen: &mut Screen| {
+    let renamed = |screen: &mut Screen| {
         screen.command(Command::SelectAll);
         let message = Message::Loaded(Loaded::BulkRenamed(Ok(changes.clone())));
         let started = Instant::now();

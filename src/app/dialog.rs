@@ -5,7 +5,7 @@ use crate::app::message::{DropAction, Failure, JobId, OpenIn, PaneId};
 use crate::app::tags::{TagDialog, TagMessage};
 use crate::app::web_drop::WebDrop;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 use zestfiles_core::Entry;
 use zestfiles_core::actions::Action;
@@ -467,6 +467,10 @@ pub fn octal(mode: u32) -> String {
 }
 
 impl Properties {
+    pub(super) fn shows(&self, path: &Path) -> bool {
+        self.entries.iter().any(|entry| entry.path == path)
+    }
+
     pub fn mode_of(&self, entry: &Entry) -> u32 {
         (entry.mode & !self.touched) | (self.mode & self.touched)
     }
@@ -684,7 +688,7 @@ pub enum DialogMessage {
     ChooseListed(PathBuf, Result<Folders, Failure>),
     ChooseNewFolder,
     PropertiesPage(PropertiesPage),
-    Totals(Totals, bool),
+    Totals(PathBuf, Totals, bool),
     Permission(u32, bool),
     Octal(String),
     Recursive(bool),
@@ -693,8 +697,8 @@ pub enum DialogMessage {
     Facts(PathBuf, Box<Facts>),
     OpensWith(String),
     ComputeChecksums,
-    ChecksumProgress(f32),
-    Checksums(Result<Checksums, Failure>),
+    ChecksumProgress(PathBuf, f32),
+    Checksums(PathBuf, Result<Checksums, Failure>),
     Expected(String),
     Details(PathBuf, Vec<(String, String)>),
     PreferencesPage(PreferencesPage),

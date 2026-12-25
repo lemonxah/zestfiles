@@ -1366,7 +1366,11 @@ fn a_folder_counts_everything_inside() {
     assert!(!screen.shows("Checksums"));
     assert!(!screen.shows("Still counting"));
     let totals = properties(&screen).totals;
-    screen.send(Message::Dialog(DialogMessage::Totals(totals, true)));
+    let folder = screen.path("Documents");
+    let other = screen.path("alpha.txt");
+    screen.send(Message::Dialog(DialogMessage::Totals(other, totals, true)));
+    assert!(!screen.shows("Still counting"));
+    screen.send(Message::Dialog(DialogMessage::Totals(folder, totals, true)));
     assert!(screen.shows("Still counting"));
 }
 
@@ -1685,7 +1689,16 @@ fn checksums_report_progress_and_problems() {
     assert!(screen.shows("Reading the file, 0 %"));
     screen
         .app
-        .handle(Message::Dialog(DialogMessage::ChecksumProgress(0.456)));
+        .handle(Message::Dialog(DialogMessage::ChecksumProgress(
+            file.clone(),
+            0.456,
+        )));
+    screen
+        .app
+        .handle(Message::Dialog(DialogMessage::ChecksumProgress(
+            screen.path("beta.txt"),
+            0.789,
+        )));
     assert!(screen.shows("Reading the file, 45 %"));
     screen.send(Message::Nothing);
     assert!(properties(&screen).problem.is_some());

@@ -742,6 +742,27 @@ fn properties_of_archived_items_cannot_be_changed() {
 }
 
 #[test]
+fn a_late_count_does_not_reach_the_properties_of_another_item() {
+    let mut screen = browsing(plain());
+    screen.hold_back(|effect| {
+        matches!(effect, Effect::Totals(paths, _) if paths.iter().any(|path| path.ends_with("docs")))
+    });
+    let totals = |screen: &Screen| match screen.app.dialogs.last() {
+        Some(Dialog::Properties(properties)) => properties.totals,
+        _ => panic!("no dialog"),
+    };
+    screen.select(&["docs"]);
+    screen.key("alt+enter");
+    assert_eq!(screen.held.len(), 1);
+    screen.key("escape");
+    screen.select(&["top.txt"]);
+    screen.key("alt+enter");
+    assert_eq!((totals(&screen).files, totals(&screen).folders), (1, 0));
+    screen.let_go();
+    assert_eq!((totals(&screen).files, totals(&screen).folders), (1, 0));
+}
+
+#[test]
 fn an_archived_folder_opens_in_a_tab_and_the_other_pane() {
     let mut screen = browsing(plain());
     screen.click_file("docs");

@@ -1933,14 +1933,26 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             )));
         }
         Effect::Totals(paths, control) => {
+            let Some(first) = paths.first() else {
+                return;
+            };
+            let report = |totals, counting| {
+                if !control.is_cancelled() {
+                    emit(Message::Dialog(DialogMessage::Totals(
+                        first.clone(),
+                        totals,
+                        counting,
+                    )));
+                }
+            };
             if let Some(totals) = archives::totals(&paths, env) {
-                emit(Message::Dialog(DialogMessage::Totals(totals, false)));
+                report(totals, false);
                 return;
             }
             paths.iter().for_each(|path| env.outside.visit(path));
-            let report = |totals| emit(Message::Dialog(DialogMessage::Totals(totals, true)));
-            if let Ok(totals) = properties::totals(&paths, &control, &report) {
-                emit(Message::Dialog(DialogMessage::Totals(totals, false)));
+            if let Ok(totals) = properties::totals(&paths, &control, &|totals| report(totals, true))
+            {
+                report(totals, false);
             }
         }
         Effect::Details(entry, control) => {
@@ -1964,14 +1976,19 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             }
         }
         Effect::Checksums(path, control) => {
-            let report =
-                |fraction| emit(Message::Dialog(DialogMessage::ChecksumProgress(fraction)));
+            let report = |fraction| {
+                emit(Message::Dialog(DialogMessage::ChecksumProgress(
+                    path.clone(),
+                    fraction,
+                )));
+            };
             let result = match archives::copy_of(&path, env, &control) {
                 Some(copy) => copy.and_then(|copy| properties::checksums(&copy, &control, &report)),
                 None => properties::checksums(&path, &control, &report),
             };
             if !control.is_cancelled() {
                 emit(Message::Dialog(DialogMessage::Checksums(
+                    path.clone(),
                     result.map_err(Failure::from),
                 )));
             }
