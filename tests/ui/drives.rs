@@ -1,6 +1,7 @@
 mod far;
 mod groups;
 mod hidden;
+mod removal;
 pub mod server;
 
 use crate::support::{Screen, plain, sample, write};

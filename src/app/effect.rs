@@ -1,6 +1,6 @@
 use crate::app::access::{self, GroupChange};
 use crate::app::dialog::{DialogMessage, Facts, Folders, ModeChange};
-use crate::app::drives::{self, DriveTask};
+use crate::app::drives::{self, DriveMessage, DriveTask};
 use crate::app::errands::{self, Errand};
 use crate::app::message::{
     DropAction, DropZone, Dropped, Failure, Generation, JobDone, JobId, JobMessage, Listing,
@@ -1334,6 +1334,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         Effect::Unmount(device) => {
             if env.system {
                 let name = device.label.clone();
+                drives::step_out(device.mount.as_deref(), &env.home);
                 let result = devices::unmount(&device, &Control::default());
                 loaded(Loaded::Settled(device.node));
                 match result {
@@ -1344,13 +1345,10 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         }
         Effect::Eject(device) => {
             if env.system {
-                let name = device.label.clone();
+                drives::step_out(device.mount.as_deref(), &env.home);
                 let result = devices::eject(&device, &Control::default());
-                loaded(Loaded::Settled(device.node));
-                match result {
-                    Ok(()) => loaded(Loaded::Notice(format!("{name} can be removed"))),
-                    Err(error) => launched(Err(error)),
-                }
+                let ejected = DriveMessage::Ejected(device, result.map_err(Failure::from));
+                emit(Message::Drives(ejected));
             }
         }
         Effect::Unlock(device, passphrase) => {

@@ -438,6 +438,8 @@ A drive that is connected while a window is open is announced with a message tha
 
 Volumes with the udev property `UDISKS_IGNORE=1`, internal disks, disk images and drives that were connected before the window opened are not announced. Phones are noticed when the window gets the focus.
 
+"Eject" unmounts every volume of the drive, writes what is not written yet and switches the drive off. Remove it when the message "Finished. It is safe to remove" is shown. A desktop notification is sent too when the window does not have the focus, unless `notify-after-seconds` is 0. When a program uses the drive, the message names the program and has a button to try again. Only programs of the same user can be named.
+
 ## Permissions and group
 
 The page "Permissions" of the properties changes the permissions and the group of one or several files that belong to you. The groups in the list are the groups that you are in. For a folder, "Apply to everything inside" sets the permissions of its contents, and "Change the group of everything inside" sets the group of its contents without changing their permissions. Links are left alone. "Undo" puts everything back, but a group that you are not in cannot be set again. The owner is shown and cannot be changed.

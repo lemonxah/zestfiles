@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 use zestfiles_core::Control;
 use zestfiles_core::config::OnConnect;
-use zestfiles_core::devices::{self, Device, Usage};
+use zestfiles_core::devices::{self, Device, DeviceKind, Usage};
 use zestfiles_core::format::count;
 use zestfiles_core::nav::Location;
 use zestfiles_core::network::{PATIENCE, within};
@@ -15,6 +15,7 @@ use zestfiles_core::network::{PATIENCE, within};
 const TURN: Duration = Duration::from_millis(400);
 const SETTLING: Duration = Duration::from_secs(10);
 const SHOWN: Duration = Duration::from_secs(20);
+const FAREWELL: Duration = Duration::from_secs(12);
 
 #[derive(Default)]
 pub struct Drives {
@@ -44,6 +45,7 @@ pub enum DriveMessage {
         open: bool,
         results: Vec<(Device, Result<PathBuf, Failure>)>,
     },
+    Ejected(Box<Device>, Result<(), Failure>),
 }
 
 fn disk(device: &Device) -> &Path {
@@ -67,6 +69,24 @@ fn names(volumes: &[Device]) -> Option<(String, &'static str)> {
         let more = count(rest.len(), "more volume", "more volumes");
         (format!("{} and {more}", first.label), "are")
     })
+}
+
+fn farewell(device: &Device) -> String {
+    let name = &device.label;
+    let image = disk(device).to_string_lossy().starts_with("/dev/loop");
+    match device.kind {
+        DeviceKind::Optical => format!("{name} was ejected"),
+        DeviceKind::Phone => format!("It is safe to disconnect {name}"),
+        _ if image => format!("{name} was detached"),
+        _ => format!("It is safe to remove {name}"),
+    }
+}
+
+pub(super) fn step_out(mount: Option<&Path>, home: &Path) {
+    let inside = |mount| std::env::current_dir().is_ok_and(|folder| folder.starts_with(mount));
+    if mount.is_some_and(inside) {
+        let _ = std::env::set_current_dir(home).or_else(|_| std::env::set_current_dir("/"));
+    }
 }
 
 pub(super) fn usages(devices: &[Device]) -> Vec<Option<Usage>> {
@@ -200,6 +220,7 @@ impl App {
                 self.mount_all(volumes, false);
             }
             DriveMessage::Mounted { open, results } => self.mounted(open, results),
+            DriveMessage::Ejected(device, result) => self.ejected(device, result),
         }
     }
 
@@ -329,6 +350,36 @@ impl App {
                     Message::Go(OpenIn::Here, Location::Path(path)),
                 )),
             );
+        }
+    }
+
+    fn ejected(&mut self, device: Box<Device>, result: Result<(), Failure>) {
+        self.sidebar.busy.remove(&device.node);
+        self.effects.push(Effect::LoadDevices);
+        match result {
+            Ok(()) => {
+                let text = farewell(&device);
+                self.toast(ToastKind::Success, format!("Finished. {text}"));
+                let expires = self.now + FAREWELL;
+                if let Some(toast) = self.toasts.last_mut() {
+                    toast.expires = expires;
+                }
+                if !self.focused && self.config.behaviour.notify_after_seconds > 0 {
+                    self.effects.push(Effect::Notify {
+                        title: "Finished".into(),
+                        text,
+                    });
+                }
+            }
+            Err(failure) if failure.kind == FailureKind::Cancelled => {}
+            Err(failure) => {
+                let again = Message::Sidebar(SidebarMessage::Eject(device));
+                self.toast_with(
+                    ToastKind::Error,
+                    failure.text,
+                    Some(("Try again".into(), again)),
+                );
+            }
         }
     }
 
