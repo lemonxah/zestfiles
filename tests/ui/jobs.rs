@@ -528,13 +528,20 @@ fn the_computer_may_sleep_when_the_setting_says_so() {
     let Some(bus) = Bus::start(&[]) else {
         return;
     };
+    let gate = Gate::new();
     let mut screen = on(awake_config(KeepAwake::No), sample, |env| {
         env.buses.system = bus.address();
+        env.drives = gate.drives(mounted(vec![(env.home.join("Music"), usb("ext4"))]));
     });
-    let id = start_copy(&mut screen, "alpha.txt", "Music");
+    screen.impatient = true;
+    start_copy(&mut screen, "alpha.txt", "Music");
+    pump(&mut screen, "the drive", |screen| {
+        screen.shows("Writing to the drive")
+    });
     screen.app.jobs[0].started -= Duration::from_secs(5);
-    screen.send(Message::Job(id, JobMessage::Pause));
-    screen.settle();
+    screen.send(Message::Tick);
+    gate.release();
+    pump(&mut screen, "the end", |screen| screen.app.jobs.is_empty());
     assert!(bus.locks.lock().unwrap().is_empty());
     assert!(!screen.did(|effect| matches!(effect, Effect::KeepAwake(_))));
 }
