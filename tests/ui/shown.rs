@@ -8,7 +8,7 @@ use iced::widget::selector::Candidate;
 use iced::{Background, Color, Rectangle};
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use zestfiles::app::ToastKind;
 use zestfiles::app::dialog::{
     Confirm, Dialog, DialogMessage, FolderName, OpenHow, Opening as Many, PreferencesPage,
@@ -604,4 +604,27 @@ fn the_entry_that_deletes_is_readable_in_a_window_that_is_see_through() {
         .map(|colour| contrast(colour, danger))
         .fold(1.0, f32::max);
     assert!(found >= 4.0, "{found}");
+}
+
+#[test]
+#[ignore = "writes pictures to target/pictures"]
+fn pictures() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/pictures");
+    for (theme, size, width, height) in [
+        ("dark", 14.0, 1200.0, 800.0),
+        ("light", 14.0, 420.0, 300.0),
+        ("dark", 24.0, 420.0, 300.0),
+        ("light", 24.0, 1200.0, 800.0),
+    ] {
+        for (name, open) in PLACES.iter().chain(&OTHERS) {
+            let mut config = full(size);
+            config.appearance.theme = theme.into();
+            let mut screen = crowded(config);
+            screen.system_icons();
+            screen.resize(width, height);
+            open(&mut screen);
+            let file = format!("shown-{name}-{theme}-{size}.png");
+            screen.picture(&folder.join(file));
+        }
+    }
 }

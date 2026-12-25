@@ -151,7 +151,12 @@ fn joins(letter: char) -> bool {
 
 fn cut(letters: &[char], keep: usize, middle: bool, tail: &str) -> String {
     let after = if middle { keep * 2 / 5 } else { 0 };
-    let mut start = keep - after;
+    let (first, last) = ends(letters, keep - after, after);
+    format!("{}…{}{tail}", first.trim_end(), last.trim_start())
+}
+
+pub fn ends(letters: &[char], before: usize, after: usize) -> (String, String) {
+    let mut start = before;
     while start > 0 && start < letters.len() && joins(letters[start]) {
         start -= 1;
     }
@@ -161,7 +166,7 @@ fn cut(letters: &[char], keep: usize, middle: bool, tail: &str) -> String {
     }
     let first: String = letters[..start].iter().collect();
     let last: String = letters[end..].iter().collect();
-    format!("{}…{}{tail}", first.trim_end(), last.trim_start())
+    (first, last)
 }
 
 #[derive(Default)]

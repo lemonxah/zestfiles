@@ -1,5 +1,6 @@
 use crate::app::message::Message;
 use crate::ui::kit::Element;
+use crate::ui::shorten::ends;
 use crate::ui::style::Style;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::text::{self, Paragraph as _, Renderer as _, paragraph::Plain};
@@ -17,11 +18,8 @@ pub fn plain(name: &str) -> String {
 
 fn cut(letters: &[char], kept: usize) -> String {
     let tail = kept / 3;
-    letters[..kept - tail]
-        .iter()
-        .chain(&['…'])
-        .chain(&letters[letters.len() - tail..])
-        .collect()
+    let (first, last) = ends(letters, kept - tail, tail);
+    format!("{first}…{last}")
 }
 
 pub fn brief(name: &str, limit: usize) -> String {
@@ -181,6 +179,21 @@ mod tests {
         assert_eq!(brief("a\nb\tc", 20), "a b c");
         assert_eq!(brief("ééééé", 3), "éé…");
         assert_eq!(brief("abc", 0), "…");
+    }
+
+    #[test]
+    fn letters_that_belong_together_are_not_cut_apart() {
+        let name = "e\u{301}".repeat(30);
+        for limit in 3..40 {
+            for text in [
+                brief(&name, limit),
+                super::super::sheet::shorten(&name, limit),
+            ] {
+                let (start, end) = text.split_once('…').unwrap();
+                assert!(!end.starts_with('\u{301}'), "{limit}: {text:?}");
+                assert!(!start.ends_with('e'), "{limit}: {text:?}");
+            }
+        }
     }
 
     #[test]

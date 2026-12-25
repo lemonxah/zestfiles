@@ -19,6 +19,7 @@ use zestfiles_core::{format, mime};
 
 const WIDEST_LIST: f32 = 900.0;
 const AROUND: f32 = 24.0;
+const BESIDE: f32 = 12.0;
 
 pub fn view<'a>(app: &'a App, look: &'a QuickLook) -> Element<'a> {
     let style = app.style;
@@ -259,7 +260,7 @@ fn plain<'a>(app: &'a App, look: &'a QuickLook, lines: Vec<String>) -> Element<'
     };
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let area = quick_look::area(app);
-    let width = (area.width - 2.0 * AROUND).max(1.0);
+    let width = (area.width - 2.0 * (AROUND + BESIDE)).max(1.0);
     let text: f32 = lines
         .iter()
         .map(|line| shorten::height(style, line, width) + 4.0)
@@ -285,7 +286,8 @@ fn plain<'a>(app: &'a App, look: &'a QuickLook, lines: Vec<String>) -> Element<'
     container(
         column![
             icon,
-            container(kit::scroll(style, lines)).id(ids::quick_look_details()),
+            container(kit::scroll(style, container(lines).padding([0.0, BESIDE])))
+                .id(ids::quick_look_details()),
         ]
         .spacing(16)
         .align_x(Alignment::Center),
