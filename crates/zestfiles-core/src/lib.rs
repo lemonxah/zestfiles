@@ -1,6 +1,7 @@
 pub mod actions;
 pub mod apps;
 pub mod archive;
+pub mod chooser;
 pub mod clipboard;
 pub mod common;
 pub mod config;

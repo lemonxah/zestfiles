@@ -1,6 +1,6 @@
 mod engine;
 mod files;
-mod names;
+pub(crate) mod names;
 
 pub(crate) use engine::{Engine, remove_tree, transfer_exact};
 pub(crate) use files::{
