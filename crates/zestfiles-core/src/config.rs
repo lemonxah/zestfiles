@@ -2029,6 +2029,13 @@ uri = "sftp://web"
         assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
         assert!(store::write_if(&file, b"new", || true).unwrap());
         assert_eq!(fs::read_to_string(&file).unwrap(), "new");
+        let failed = store::write_if(&file, b"newer", || {
+            fs::remove_file(&file).unwrap();
+            fs::create_dir(&file).unwrap();
+            true
+        });
+        assert!(matches!(failed, Err(Error::Io { .. })));
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
     }
 
     #[test]
