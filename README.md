@@ -98,6 +98,7 @@ The location bar takes the same locations. `Ctrl+L` starts editing it, and it co
 | Middle click on a folder | Open in a new tab, or in a new window with `middle-click-opens-tab = false` |
 | Right click | Context menu |
 | Drag on empty space | Select items inside the frame. In the details view, the part of a row beside the icon and the name counts as empty space when the row is not selected |
+| Rest on a shortened name | Show the whole name. This also works for the values of the columns |
 | `Ctrl` click, `Shift` click | Add one item, add everything up to the item |
 | `Ctrl` and wheel | Zoom |
 | Back and forward buttons | Back and forward |

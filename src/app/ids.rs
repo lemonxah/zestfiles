@@ -165,3 +165,7 @@ fn hex(start: &str, path: &Path) -> String {
             text
         })
 }
+
+pub fn full_name() -> Id {
+    Id::new("full-name")
+}

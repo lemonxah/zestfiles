@@ -1,6 +1,7 @@
 mod columns;
 mod empty;
 mod fit;
+mod full;
 mod header;
 mod icon;
 mod item;
@@ -17,6 +18,7 @@ use crate::ui::kit::{self, Element, SMALL, fade, nothing, strong};
 use crate::ui::pointer::area;
 pub use columns::folder_size;
 use fit::fit;
+pub use full::DELAY;
 use iced::border::{Border, Radius};
 use iced::widget::{column, container, keyed_column, pin, row, stack};
 use iced::{Alignment, Color, Length, Padding, Point, Rectangle, Size};

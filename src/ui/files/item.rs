@@ -4,6 +4,7 @@ use crate::app::message::DropZone;
 use crate::app::pane::Pane;
 use crate::ui::files::columns::{self, Slot, git_status, value};
 use crate::ui::files::fit::{Cut, fit};
+use crate::ui::files::full::full;
 use crate::ui::files::icon::icon;
 use crate::ui::files::marks::{Marks, corners, small_link, trailing};
 use crate::ui::files::names;
@@ -165,13 +166,13 @@ impl<'a> List<'a, '_> {
         let name = if self.renamed(entry) {
             nothing()
         } else {
-            fit(style, names::shown(self.app, entry))
+            let name = fit(style, names::shown(self.app, entry))
                 .colour(look.text)
                 .lines(2)
                 .cut(Cut::Middle)
                 .align(Horizontal::Center)
-                .width(Length::Fill)
-                .into()
+                .width(Length::Fill);
+            full(self.app, self.pane, name).centred().into()
         };
         Rows::with_children([
             stack![
@@ -211,11 +212,11 @@ impl<'a> List<'a, '_> {
         let name = if self.renamed(entry) {
             nothing()
         } else {
-            fit(style, names::shown(self.app, entry))
+            let name = fit(style, names::shown(self.app, entry))
                 .colour(look.text)
                 .cut(Cut::Middle)
-                .width(Length::Fill)
-                .into()
+                .width(Length::Fill);
+            full(self.app, self.pane, name).into()
         };
         let below = match (folder, line) {
             (None, _) => nothing(),
@@ -261,15 +262,15 @@ impl<'a> List<'a, '_> {
                 Column::Name => self.name(entry, look, marks, slot.width, !status),
                 column => {
                     let text = value(self.app, self.pane, entry, column, self.now);
-                    fit(style, text)
+                    let cell = fit(style, text)
                         .colour(look.muted)
                         .cut(match column {
                             Column::Location | Column::LinkTarget => Cut::Start,
                             _ => Cut::End,
                         })
                         .align(columns::align(column))
-                        .width(Length::Fill)
-                        .into()
+                        .width(Length::Fill);
+                    full(self.app, self.pane, cell).into()
                 }
             };
             container(content)

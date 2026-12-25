@@ -1,10 +1,10 @@
 use crate::support::{Screen, plain, sample, write};
 use iced::keyboard::Modifiers;
 use iced::mouse::Button;
-use iced::{Point, Vector};
+use iced::{Event, Point, Rectangle, Size, Vector, window};
 use std::fs;
 use std::path::Path;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 use zestfiles::app::cleaning::AGAIN;
 use zestfiles::app::dialog::{Confirm, Dialog};
 use zestfiles::app::effect::Effect;
@@ -12,6 +12,7 @@ use zestfiles::app::effect::reads::Wanted;
 use zestfiles::app::ids;
 use zestfiles::app::known::REST;
 use zestfiles::app::message::{DropZone, Message};
+use zestfiles::ui::files::DELAY;
 use zestfiles_core::config::{Column, ColumnWidth, Config, FolderSizes, ViewMode};
 use zestfiles_core::format::{self, DateStyle, Units};
 use zestfiles_core::keymap::Command;
@@ -541,4 +542,124 @@ fn a_window_in_the_background_does_not_ask() {
     assert_eq!(asks(&screen), None);
     screen.send(Message::Focused(true));
     assert_eq!(asks(&screen), Some((2, 30)));
+}
+
+const LONG: &str =
+    "a report with a name that is far too long for the narrow column it is shown in.txt";
+
+fn rest(screen: &mut Screen, by: Duration) {
+    screen.interact(Event::Window(window::Event::RedrawRequested(
+        Instant::now() + by,
+    )));
+}
+
+fn long_and_short(home: &Path) {
+    write(home.join(LONG), "x");
+    write(home.join("short.txt"), "x");
+}
+
+fn shown_in(mode: ViewMode) -> Screen {
+    let mut config = plain();
+    config.view.mode = mode;
+    let mut screen = Screen::with(config, long_and_short);
+    screen.resize(560.0, 400.0);
+    assert!(!screen.shows(LONG), "{mode:?}");
+    screen
+}
+
+fn name_point(screen: &mut Screen, start: &str) -> Point {
+    let bounds = screen
+        .texts()
+        .into_iter()
+        .find(|(text, _)| text.starts_with(start))
+        .map(|(_, bounds)| bounds)
+        .unwrap();
+    Point::new(bounds.x + 10.0, bounds.center_y())
+}
+
+#[test]
+fn a_shortened_name_is_shown_in_full_when_the_pointer_rests_on_it() {
+    for mode in [ViewMode::Icons, ViewMode::Compact, ViewMode::Details] {
+        let mut screen = shown_in(mode);
+        let point = name_point(&mut screen, "a report");
+        screen.move_to(point);
+        rest(&mut screen, DELAY / 2);
+        assert!(!screen.shows(LONG), "{mode:?}");
+        rest(&mut screen, DELAY * 2);
+        assert!(screen.shows(LONG), "{mode:?}");
+        let note = screen.bounds(ids::full_name());
+        assert!(note.is_within(&Rectangle::with_size(Size::new(560.0, 400.0))));
+        assert!(!note.contains(point), "{mode:?}");
+        screen.move_to(point + Vector::new(4.0, 0.0));
+        assert!(screen.shows(LONG), "{mode:?}");
+        screen.move_to(Point::new(point.x, 395.0));
+        assert!(!screen.shows(LONG), "{mode:?}");
+    }
+}
+
+#[test]
+fn a_name_that_fits_has_no_note() {
+    let mut screen = shown_in(ViewMode::Details);
+    let point = name_point(&mut screen, "short.txt");
+    screen.move_to(point);
+    rest(&mut screen, DELAY * 2);
+    assert!(!screen.is_shown(&ids::full_name()));
+}
+
+#[test]
+fn the_full_name_goes_away_with_a_press_a_key_and_while_dragging() {
+    let mut screen = shown_in(ViewMode::Details);
+    let point = name_point(&mut screen, "a report");
+    let open = |screen: &mut Screen| {
+        screen.move_to(point + Vector::new(0.0, 1.0));
+        screen.move_to(point);
+        rest(screen, DELAY * 2);
+        assert!(screen.is_shown(&ids::full_name()));
+    };
+    open(&mut screen);
+    screen.press(Button::Left);
+    assert!(!screen.is_shown(&ids::full_name()));
+    screen.move_to(point + Vector::new(3.0, 30.0));
+    screen.move_to(point + Vector::new(30.0, 0.0));
+    assert!(screen.app.drag.is_some());
+    rest(&mut screen, DELAY * 2);
+    assert!(!screen.is_shown(&ids::full_name()));
+    screen.release(Button::Left);
+    open(&mut screen);
+    screen.key("down");
+    assert!(!screen.is_shown(&ids::full_name()));
+    open(&mut screen);
+    screen.click_at(point, Button::Right);
+    screen.move_to(point + Vector::new(-2.0, 0.0));
+    rest(&mut screen, DELAY * 2);
+    assert!(screen.app.menu.is_some());
+    assert!(!screen.is_shown(&ids::full_name()));
+}
+
+#[test]
+fn hidden_extensions_stay_hidden_in_the_full_name() {
+    let mut config = details();
+    config.view.show_extensions = false;
+    let mut screen = Screen::with(config, long_and_short);
+    screen.resize(560.0, 400.0);
+    let point = name_point(&mut screen, "a report");
+    screen.move_to(point);
+    rest(&mut screen, DELAY * 2);
+    assert!(screen.shows(LONG.trim_end_matches(".txt")));
+}
+
+#[test]
+fn a_shortened_value_of_a_column_is_shown_in_full() {
+    let mut config = with_columns(&[Column::Name, Column::LinkTarget]);
+    config.view.columns[1].width = 90.0;
+    let mut screen = Screen::with(config, |home| {
+        long_and_short(home);
+        std::os::unix::fs::symlink(LONG, home.join("link")).unwrap();
+    });
+    assert!(screen.shows(LONG));
+    let point = name_point(&mut screen, "…");
+    screen.move_to(point);
+    rest(&mut screen, DELAY * 2);
+    let note = screen.bounds(ids::full_name());
+    assert!(note.y > point.y);
 }
