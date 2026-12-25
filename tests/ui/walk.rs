@@ -33,6 +33,7 @@ use zestfiles_core::config::{self, Config, ViewMode};
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
 use zestfiles_core::places;
+use zestfiles_core::places::path_to_uri;
 use zestfiles_core::search::{Query, SavedSearch, Scope};
 use zestfiles_core::session::Session;
 use zestfiles_core::view::{GroupKey, SortKey};
@@ -1272,8 +1273,8 @@ impl Walk {
             Location::Recent => {
                 let known = fs::read_to_string(&app.env.recent_file).unwrap();
                 for entry in &pane.entries {
-                    let path = entry.path.display().to_string();
-                    assert!(known.contains(&path), "{path} is not a recent file");
+                    let address = path_to_uri(&entry.path);
+                    assert!(known.contains(&address), "{address} is not a recent file");
                 }
             }
             Location::Trash => {
