@@ -428,7 +428,7 @@ impl App {
             }
         }
         let mut wanted = pane.shown_of(&pane.select_after);
-        wanted.retain(|path| path.parent() == Some(folder));
+        wanted.retain(|path| path.starts_with(folder));
         let selects = !pane.tree.listing && !wanted.is_empty();
         if selects {
             let known: HashSet<&PathBuf> = wanted.iter().collect();

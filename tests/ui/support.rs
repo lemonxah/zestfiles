@@ -432,6 +432,12 @@ impl Screen {
         self.settle();
     }
 
+    pub fn let_go_of_the_last(&mut self) {
+        let effect = self.held.pop().expect("a held effect");
+        self.runtime.run(effect);
+        self.settle();
+    }
+
     pub fn window(&self) -> Size {
         self.size
     }

@@ -490,6 +490,26 @@ fn files_of_several_levels_are_selected_whichever_folder_answers_first() {
 }
 
 #[test]
+fn files_of_an_inner_level_are_selected_when_it_answers_first() {
+    let mut screen = Screen::with(details(), nested);
+    let id = screen.app.pane().id;
+    screen.hold_back(|effect| matches!(effect, Effect::Branch { .. }));
+    let wanted = ["one/a.txt", "one/deep/x.txt"].map(|name| screen.path(name));
+    screen.app.pane_mut().select_after = wanted.to_vec();
+    for folder in ["one", "one/deep"] {
+        let folder = screen.path(folder);
+        screen.send(Message::Pane(id, PaneMessage::ToggleFolder(folder)));
+    }
+    assert_eq!(screen.held.len(), 2);
+    screen.let_go_of_the_last();
+    assert!(screen.selected().is_empty());
+    screen.let_go_of_the_last();
+    let mut selected = screen.selected();
+    selected.sort();
+    assert_eq!(selected, ["a.txt", "x.txt"]);
+}
+
+#[test]
 fn files_of_the_trash_are_dragged_out_but_not_onto_the_trash() {
     let mut screen = Screen::new();
     screen.select(&["alpha.txt"]);
