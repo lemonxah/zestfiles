@@ -76,7 +76,7 @@ pub fn places<'a>(app: &'a App, follow: Option<&Path>) -> Vec<Element<'a>> {
     folder(&mut rows, "Home", home);
     if all {
         for place in &app.sidebar.places {
-            if !interface.tree || !place.path.starts_with(home) {
+            if place.path != *home && (!interface.tree || !place.path.starts_with(home)) {
                 folder(&mut rows, &place.label, &place.path);
             }
         }

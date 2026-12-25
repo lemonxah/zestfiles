@@ -383,7 +383,7 @@ impl App {
                 .map(|entry| match entry {
                     MenuEntry::Separator => 0.0,
                     MenuEntry::Submenu { label, .. } => {
-                        measure::width(style, label, style.size) + SPACE + icon_size(style.size)
+                        measure::width(style, label, style.size) + icon_size(style.size)
                     }
                     MenuEntry::Item {
                         label, shortcut, ..
@@ -393,14 +393,14 @@ impl App {
                             label
                         } else {
                             label
-                                + 2.5 * SPACE
+                                + 1.5 * SPACE
                                 + measure::width(style, shortcut, shortcut_size(style.size))
                         }
                     }
                 })
                 .fold(0.0, f32::max)
                 + icon_size(style.size)
-                + 3.0 * SPACE
+                + 4.0 * SPACE
                 + 2.0 * PADDING
                 + 1.0
         })

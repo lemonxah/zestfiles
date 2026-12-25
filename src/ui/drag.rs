@@ -12,6 +12,7 @@ use zestfiles_core::format::count;
 use zestfiles_core::nav::Location;
 
 const AWAY: f32 = 16.0;
+const PICTURE: f32 = 40.0;
 const MARGIN: f32 = 4.0;
 
 pub fn label_id() -> Id {
@@ -61,6 +62,11 @@ pub fn view<'a>(app: &'a App, drag: &'a Drag) -> Element<'a> {
     };
     Element::new(Near {
         point: drag.point,
+        picture: if drag.native && drag.own {
+            PICTURE
+        } else {
+            0.0
+        },
         width: style.size * 22.0,
         content: container(column![files, result].spacing(if drag.paths.is_empty() {
             0
@@ -105,12 +111,13 @@ fn outcome(app: &App, drag: &Drag) -> Option<(&'static str, String)> {
 
 struct Near<'a> {
     point: Point,
+    picture: f32,
     width: f32,
     content: Element<'a>,
 }
 
-fn place(point: Point, size: Size, window: Size) -> Point {
-    let x = point.x + AWAY;
+fn place(point: Point, picture: f32, size: Size, window: Size) -> Point {
+    let x = point.x + AWAY + picture;
     let y = point.y + AWAY;
     let right = window.width - size.width - MARGIN;
     let bottom = window.height - size.height - MARGIN;
@@ -154,7 +161,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Near<'_> {
             renderer,
             &layout::Limits::new(Size::ZERO, most),
         );
-        let at = place(self.point, node.size(), window);
+        let at = place(self.point, self.picture, node.size(), window);
         layout::Node::with_children(window, vec![node.move_to(at)])
     }
 
@@ -198,20 +205,26 @@ mod tests {
     fn the_label_stays_inside_the_window_and_off_the_pointer() {
         let window = Size::new(420.0, 300.0);
         let label = Size::new(120.0, 40.0);
-        for x in 0..=42 {
-            for y in 0..=30 {
-                let point = Point::new(x as f32 * 10.0, y as f32 * 10.0);
-                let at = Rectangle::new(place(point, label, window), label);
-                assert!(at.is_within(&Rectangle::with_size(window)), "{at:?}");
-                assert!(!at.contains(point), "{at:?} covers {point:?}");
+        for picture in [0.0, PICTURE] {
+            for x in 0..=42 {
+                for y in 0..=30 {
+                    let point = Point::new(x as f32 * 10.0, y as f32 * 10.0);
+                    let at = Rectangle::new(place(point, picture, label, window), label);
+                    assert!(at.is_within(&Rectangle::with_size(window)), "{at:?}");
+                    assert!(!at.contains(point), "{at:?} covers {point:?}");
+                }
             }
         }
+        let point = Point::new(50.0, 50.0);
+        let beside = place(point, PICTURE, label, window);
+        assert_eq!(beside.x, place(point, 0.0, label, window).x + PICTURE);
     }
 
     #[test]
     fn a_label_larger_than_the_window_starts_at_its_corner() {
         let at = place(
             Point::new(50.0, 50.0),
+            0.0,
             Size::new(500.0, 400.0),
             Size::new(420.0, 300.0),
         );

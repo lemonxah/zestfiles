@@ -1834,3 +1834,26 @@ fn a_bookmarks_file_that_cannot_be_read_is_not_overwritten() {
     assert_eq!(screen.app.sidebar.bookmarks.len(), 1);
     assert!(file.is_file());
 }
+
+#[test]
+fn home_is_listed_once() {
+    let mut screen = Screen::new();
+    let home = screen.home();
+    screen.app.sidebar.places = vec![
+        Place {
+            label: "Home".into(),
+            path: home.clone(),
+            icon: "user-home".into(),
+        },
+        Place {
+            label: "Documents".into(),
+            path: home.join("Documents"),
+            icon: "folder-documents".into(),
+        },
+    ];
+    let homes = labels(&mut screen)
+        .into_iter()
+        .filter(|text| text == "Home")
+        .count();
+    assert_eq!(homes, 1);
+}
