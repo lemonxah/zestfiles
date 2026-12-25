@@ -1038,6 +1038,7 @@ fn an_unmounted_device_is_mounted_and_shows_that_it_is_busy() {
         screen.is_shown(&action),
         "the mark went before the device was mounted"
     );
+    screen.send(Message::Loaded(Loaded::Settled("/dev/other".into())));
     screen.send(Message::Loaded(Loaded::Arrived(
         OpenIn::Here,
         Err(Failure {
@@ -1045,6 +1046,11 @@ fn an_unmounted_device_is_mounted_and_shows_that_it_is_busy() {
             text: "It is broken".into(),
         }),
     )));
+    assert!(
+        screen.is_shown(&action),
+        "the mark went when another device was ready"
+    );
+    screen.send(Message::Loaded(Loaded::Settled(node.into())));
     assert!(!screen.is_shown(&action));
     assert_eq!(screen.toasts(), ["It is broken"]);
 }
@@ -1167,6 +1173,8 @@ fn a_share_opens_or_is_mounted_first() {
     let mark = ids::action(&screen.path("archive"));
     assert!(screen.is_shown(&mark));
     let arrived = Location::Path(screen.path("Music"));
+    let share = screen.path("archive");
+    screen.send(Message::Loaded(Loaded::Settled(share)));
     screen.send(Message::Loaded(Loaded::Arrived(
         OpenIn::Here,
         Ok(arrived.clone()),
@@ -1202,6 +1210,7 @@ fn a_share_that_was_connected_here_can_be_disconnected() {
     click_action(&mut screen, &media);
     let sent = |effect: &&Effect| matches!(effect, Effect::Disconnect(_));
     assert_eq!(screen.performed.iter().filter(sent).count(), 1);
+    screen.send(Message::Loaded(Loaded::Settled(media)));
     screen.send(Message::Loaded(Loaded::Notice(
         "media was disconnected".into(),
     )));

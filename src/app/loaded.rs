@@ -359,9 +359,11 @@ impl App {
                 Err(failure) => self.toast(ToastKind::Error, failure.text),
             },
             Loaded::ClipboardChanged => self.clipboard = None,
+            Loaded::Settled(path) => {
+                self.sidebar.busy.remove(&path);
+            }
             Loaded::TrashCounted(items) => self.sidebar.trash_items = Some(items),
             Loaded::Arrived(open, result) => {
-                self.sidebar.busy.clear();
                 self.effects.push(Effect::LoadDevices);
                 self.effects.push(Effect::LoadShares);
                 match result {
@@ -480,14 +482,10 @@ impl App {
             },
             Loaded::NoApplication(paths) => self.open_with(paths),
             Loaded::Launched(result) => {
-                if result.is_err() {
-                    self.sidebar.busy.clear();
-                }
                 self.report(result);
             }
             Loaded::Saved(result) => self.report(result),
             Loaded::Notice(text) => {
-                self.sidebar.busy.clear();
                 self.toast(ToastKind::Info, text);
                 self.effects.push(Effect::LoadDevices);
             }

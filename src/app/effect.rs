@@ -1228,18 +1228,20 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         }
         Effect::Mount(device, open) => {
             if env.system {
+                let result = devices::mount(&device, &Control::default());
+                loaded(Loaded::Settled(device.node));
                 loaded(Loaded::Arrived(
                     open,
-                    devices::mount(&device, &Control::default())
-                        .map(Location::Path)
-                        .map_err(Failure::from),
+                    result.map(Location::Path).map_err(Failure::from),
                 ));
             }
         }
         Effect::Unmount(device) => {
             if env.system {
                 let name = device.label.clone();
-                match devices::unmount(&device, &Control::default()) {
+                let result = devices::unmount(&device, &Control::default());
+                loaded(Loaded::Settled(device.node));
+                match result {
                     Ok(()) => loaded(Loaded::Notice(format!("{name} was unmounted"))),
                     Err(error) => launched(Err(error)),
                 }
@@ -1248,7 +1250,9 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         Effect::Eject(device) => {
             if env.system {
                 let name = device.label.clone();
-                match devices::eject(&device, &Control::default()) {
+                let result = devices::eject(&device, &Control::default());
+                loaded(Loaded::Settled(device.node));
+                match result {
                     Ok(()) => loaded(Loaded::Notice(format!("{name} can be removed"))),
                     Err(error) => launched(Err(error)),
                 }
@@ -1288,11 +1292,11 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         }
         Effect::MountShare(share, open) => {
             if env.system {
+                let result = network::mount_share(&share, &Control::default());
+                loaded(Loaded::Settled(share.path));
                 loaded(Loaded::Arrived(
                     open,
-                    network::mount_share(&share, &Control::default())
-                        .map(Location::Path)
-                        .map_err(Failure::from),
+                    result.map(Location::Path).map_err(Failure::from),
                 ));
             }
         }
@@ -1303,7 +1307,9 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         }
         Effect::Disconnect(share) => {
             if env.system {
-                match network::disconnect(&share, &Control::default()) {
+                let result = network::disconnect(&share, &Control::default());
+                loaded(Loaded::Settled(share.path));
+                match result {
                     Ok(()) => loaded(Loaded::Notice(format!("{} was disconnected", share.label))),
                     Err(error) => launched(Err(error)),
                 }

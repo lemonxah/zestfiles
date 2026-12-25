@@ -62,11 +62,7 @@ pub fn view<'a>(app: &'a App, drag: &'a Drag) -> Element<'a> {
     };
     Element::new(Near {
         point: drag.point,
-        picture: if drag.native {
-            PICTURE
-        } else {
-            0.0
-        },
+        picture: if drag.native { PICTURE } else { 0.0 },
         width: style.size * 22.0,
         content: container(column![files, result].spacing(if drag.paths.is_empty() {
             0

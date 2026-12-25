@@ -301,6 +301,7 @@ pub enum Loaded {
     MissingPlaces(HashSet<PathBuf>),
     Devices(Vec<(Device, Option<Usage>)>),
     Shares(Vec<Share>),
+    Settled(PathBuf),
     Hosts(Vec<Host>),
     Tree(PathBuf, Vec<(PathBuf, String)>),
     Thumbnail {
