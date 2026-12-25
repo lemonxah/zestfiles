@@ -168,7 +168,7 @@ impl App {
                 Message::Go(open, Location::Path(folder.to_path_buf())),
             )
         };
-        vec![
+        let mut entries = vec![
             open(OpenIn::Here, "Open", "document-open"),
             open(OpenIn::NewTab, "Open in new tab", "tab-new"),
             open(OpenIn::NewWindow, "Open in new window", "window-new"),
@@ -188,6 +188,8 @@ impl App {
                 "document-edit",
                 Message::Command(Command::EditLocation),
             ),
-        ]
+        ];
+        entries.extend(self.folder_file_entries(folder));
+        entries
     }
 }

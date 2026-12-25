@@ -76,7 +76,7 @@ fn check(label: impl Into<String>, checked: bool, message: Message) -> MenuEntry
 }
 
 impl MenuEntry {
-    fn when(mut self, condition: bool) -> Self {
+    pub(super) fn when(mut self, condition: bool) -> Self {
         if let Self::Item { enabled, .. } = &mut self {
             *enabled &= condition;
         }
@@ -107,13 +107,14 @@ pub fn command_icon(command: Command) -> &'static str {
         Command::Copy | Command::CopyTo | Command::CopyToOtherPane | Command::Duplicate => {
             "edit-copy"
         }
-        Command::Paste => "edit-paste",
+        Command::Paste | Command::PasteInto => "edit-paste",
         Command::PasteLink | Command::CreateLink => "insert-link",
         Command::Rename => "document-edit",
         Command::NewFolder | Command::NewFolderWithSelection => "folder-new",
         Command::NewFile => "document-new",
         Command::Trash => "user-trash",
         Command::Delete | Command::EmptyTrash => "edit-delete",
+        Command::RemoveRecent | Command::ClearRecent => "clock",
         Command::Restore | Command::Undo => "edit-undo",
         Command::Redo => "edit-redo",
         Command::SelectAll => "edit-select-all",
@@ -148,7 +149,7 @@ impl App {
         self.entry_as(command, command.title())
     }
 
-    fn entry_as(&self, command: Command, label: &str) -> MenuEntry {
+    pub(super) fn entry_as(&self, command: Command, label: &str) -> MenuEntry {
         MenuEntry::Item {
             label: label.into(),
             icon: command_icon(command),
@@ -169,7 +170,7 @@ impl App {
         if selected.is_empty() {
             self.background_menu()
         } else {
-            self.selection_menu(&selected)
+            self.permitted(self.selection_menu(&selected))
         }
     }
 
@@ -207,6 +208,9 @@ impl App {
             MenuEntry::Separator,
             self.entry_as(Command::OpenTerminal, "Open terminal here")
                 .when(in_folder),
+        ];
+        entries.extend(pane.folder().map(|folder| self.open_folder_with(folder)));
+        entries.extend([
             MenuEntry::Separator,
             self.entry_for(Command::Paste).when(writable),
             self.entry_for(Command::PasteLink).when(writable),
@@ -216,8 +220,11 @@ impl App {
             self.group_menu(),
             self.view_menu(),
             MenuEntry::Separator,
-        ];
+        ]);
         entries.extend(self.action_entries(&[]));
+        if *pane.location() == Location::Recent {
+            entries.push(self.entry_for(Command::ClearRecent).when(!pane.is_empty()));
+        }
         entries.extend([
             MenuEntry::Separator,
             self.entry_for(Command::AddBookmark).when(in_folder),
@@ -231,14 +238,13 @@ impl App {
         let one = selected.len() == 1;
         let folders = selected.iter().all(|entry| entry.is_dir());
         let files = selected.iter().all(|entry| !entry.is_dir());
-        let writable = pane.writable && pane.folder().is_some();
         let mut entries = vec![self.entry_for(Command::Open)];
         if folders {
             entries.push(self.entry_for(Command::OpenInNewTab));
             entries.push(self.entry_for(Command::OpenInNewWindow));
             entries.push(self.entry_for(Command::OpenInOtherPane));
         }
-        if files {
+        if files || folders {
             entries.push(self.open_with_menu(selected));
         }
         if one && (folders || pane.folder().is_some()) {
@@ -264,7 +270,7 @@ impl App {
         entries.push(MenuEntry::Separator);
         let archives = self.selected_archives();
         if !archives.is_empty() && archives.len() == selected.len() {
-            entries.push(self.entry_for(Command::ExtractHere).when(writable));
+            entries.push(self.entry_for(Command::ExtractHere));
             let label = if one {
                 format!(
                     "Extract to “{}/”",
@@ -273,23 +279,16 @@ impl App {
             } else {
                 "Extract each to its own folder".into()
             };
-            entries.push(
-                self.entry_as(Command::ExtractToFolder, &label)
-                    .when(writable),
-            );
+            entries.push(self.entry_as(Command::ExtractToFolder, &label));
             entries.push(self.entry_as(Command::ExtractTo, "Extract to…"));
         }
-        entries.push(self.entry_as(Command::Compress, "Compress…").when(writable));
+        entries.push(self.entry_as(Command::Compress, "Compress…"));
         entries.push(MenuEntry::Separator);
-        entries.extend([
-            self.entry_for(Command::Cut).when(writable),
-            self.entry_for(Command::Copy),
-        ]);
-        entries.push(MenuEntry::Submenu {
-            label: "Copy or move".into(),
-            icon: "edit-copy",
-            entries: self.send_menu(writable),
-        });
+        entries.extend([self.entry_for(Command::Cut), self.entry_for(Command::Copy)]);
+        if one && folders {
+            entries.push(self.entry_for(Command::PasteInto));
+        }
+        entries.extend(self.send_menus());
         entries.push(MenuEntry::Submenu {
             label: "Copy as text".into(),
             icon: "",
@@ -301,11 +300,10 @@ impl App {
         entries.push(MenuEntry::Separator);
         let rename = if one { "Rename…" } else { "Rename all…" };
         entries.extend([
-            self.entry_as(Command::Rename, rename).when(writable),
-            self.entry_for(Command::Duplicate).when(writable),
-            self.entry_for(Command::CreateLink).when(writable),
-            self.entry_for(Command::NewFolderWithSelection)
-                .when(writable),
+            self.entry_as(Command::Rename, rename),
+            self.entry_for(Command::Duplicate),
+            self.entry_for(Command::CreateLink),
+            self.entry_for(Command::NewFolderWithSelection),
             MenuEntry::Separator,
         ]);
         entries.extend(self.action_entries(selected));
@@ -314,26 +312,17 @@ impl App {
         if folders {
             entries.push(self.entry_for(Command::AddBookmark));
         }
+        entries.push(MenuEntry::Separator);
+        if *pane.location() == Location::Recent {
+            entries.push(self.entry_for(Command::RemoveRecent));
+        }
         entries.extend([
-            MenuEntry::Separator,
-            self.entry_for(Command::Trash).when(writable),
-            self.entry_for(Command::Delete).when(writable),
+            self.entry_for(Command::Trash),
+            self.entry_for(Command::Delete),
             MenuEntry::Separator,
             self.entry_for(Command::Properties),
         ]);
         entries
-    }
-
-    fn send_menu(&self, writable: bool) -> Vec<MenuEntry> {
-        let split = self.tab().other().is_some_and(|pane| pane.accepts_files());
-        vec![
-            self.entry_as(Command::CopyTo, "Copy to…"),
-            self.entry_as(Command::MoveTo, "Move to…").when(writable),
-            MenuEntry::Separator,
-            self.entry_for(Command::CopyToOtherPane).when(split),
-            self.entry_for(Command::MoveToOtherPane)
-                .when(split && writable),
-        ]
     }
 
     fn tag_menu(&self, selected: &[&Entry]) -> MenuEntry {
@@ -365,10 +354,15 @@ impl App {
             .first()
             .map(|entry| entry.mime.clone())
             .unwrap_or_default();
+        self.open_with_entries(&mime, paths)
+    }
+
+    pub(super) fn open_with_entries(&self, mime: &str, paths: Vec<PathBuf>) -> MenuEntry {
         let mut entries: Vec<MenuEntry> = self
             .apps
-            .for_mime(&mime)
+            .for_mime(mime)
             .into_iter()
+            .filter(|app| super::opening::offered(mime, app))
             .take(12)
             .map(|app| MenuEntry::Item {
                 label: app.name.clone(),
@@ -709,8 +703,13 @@ impl App {
             MenuEntry::Separator,
         ];
         let sidebar = |label: &str, icon, message| item(label, icon, Message::Sidebar(message));
+        entries.extend(self.sidebar_file_entries(target));
+        entries.push(MenuEntry::Separator);
         match target {
             SidebarItem::Place(location) => {
+                if *location == Location::Recent {
+                    entries.push(self.entry_for(Command::ClearRecent));
+                }
                 if *location == Location::Trash {
                     entries.push(
                         self.entry_for(Command::EmptyTrash)

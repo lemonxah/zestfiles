@@ -6,6 +6,7 @@ mod connect;
 mod frame;
 mod name;
 mod open_with;
+mod opening;
 mod password;
 mod pieces;
 pub mod preferences;
@@ -37,6 +38,13 @@ pub fn view<'a>(app: &'a App, dialog: &'a Dialog) -> Element<'a> {
         Dialog::Connect(state) => connect::view(app, state),
         Dialog::OpenWith(state) => open_with::view(app, state),
         Dialog::Executable(path) => confirm::executable(app, path),
+        Dialog::Launcher(state) => opening::launcher(app, state),
+        Dialog::BrokenLink {
+            path,
+            target,
+            removable,
+        } => opening::broken_link(app, path, target, *removable),
+        Dialog::FolderName(state) => name::folder(app, state),
         Dialog::Choose(state) => choose::view(app, state),
         Dialog::Pattern(pattern) => name::pattern(app, pattern),
         Dialog::BookmarkName { uri, name } => name::bookmark(app, uri, name),

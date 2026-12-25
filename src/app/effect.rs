@@ -1,4 +1,5 @@
 use crate::app::dialog::{DialogMessage, Facts, Folders, ModeChange};
+use crate::app::errands::{self, Errand};
 use crate::app::message::{
     DropAction, DropZone, Dropped, Failure, Generation, JobDone, JobId, JobMessage, Listing,
     Loaded, Message, OpenIn, PaneId, PaneMessage,
@@ -205,7 +206,7 @@ pub enum Effect {
     Discover,
     SaveBookmarks(Vec<Bookmark>),
     SaveSession(Box<Session>),
-    ClearRecent,
+    Errand(Errand),
     Tree(PathBuf, bool),
     Mount(Box<Device>, OpenIn),
     Unmount(Box<Device>),
@@ -1273,7 +1274,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
             saved(places::write_bookmarks(&env.bookmarks_file, &bookmarks));
         }
         Effect::SaveSession(session) => saved(session::save(&env.session_file, &session)),
-        Effect::ClearRecent => saved(places::clear_recent(&env.recent_file)),
+        Effect::Errand(errand) => errands::work(errand, env, emit),
         Effect::Tree(folder, hidden) => {
             let folders = subfolders(&folder, hidden).unwrap_or_default();
             loaded(Loaded::Tree(folder, folders));

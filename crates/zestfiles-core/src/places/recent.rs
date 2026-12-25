@@ -4,7 +4,7 @@ use super::{
 };
 use quick_xml::Reader;
 use quick_xml::events::Event;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::ops::Range;
 use std::os::unix::fs::MetadataExt;
@@ -149,12 +149,16 @@ pub fn remove_recent(file: &Path, paths: &[PathBuf]) -> Result<()> {
     })
 }
 
-pub fn move_recent(file: &Path, from: &Path, to: &Path) -> Result<()> {
-    let uri = path_to_uri(to);
+pub fn move_recent(file: &Path, moves: &[(PathBuf, PathBuf)]) -> Result<()> {
+    let targets: HashMap<&PathBuf, &PathBuf> = moves.iter().map(|(from, to)| (from, to)).collect();
+    let taken: HashSet<&PathBuf> = targets.values().copied().collect();
     edit_file(file, |item| match &item.path {
-        Some(path) if path == from => Edit::Rename(uri.clone()),
-        Some(path) if path == to => Edit::Remove,
-        _ => Edit::Keep,
+        Some(path) => match targets.get(path) {
+            Some(to) => Edit::Rename(path_to_uri(to)),
+            None if taken.contains(path) => Edit::Remove,
+            None => Edit::Keep,
+        },
+        None => Edit::Keep,
     })
 }
 
@@ -200,6 +204,10 @@ mod tests {
         file
     }
 
+    fn move_one(file: &Path, from: &Path, to: &Path) -> Result<()> {
+        move_recent(file, &[(from.into(), to.into())])
+    }
+
     fn text(file: &Path) -> String {
         fs::read_to_string(file).unwrap()
     }
@@ -234,7 +242,7 @@ mod tests {
         let file = list_in(folder.path());
         let before = fs::metadata(&file).unwrap().ino();
         remove_recent(&file, &["/data".into()]).unwrap();
-        move_recent(&file, Path::new("/data"), Path::new("/moved")).unwrap();
+        move_one(&file, Path::new("/data"), Path::new("/moved")).unwrap();
         assert_eq!(fs::metadata(&file).unwrap().ino(), before);
         assert_eq!(text(&file), LIST);
     }
@@ -257,17 +265,28 @@ mod tests {
         let folder = tempdir().unwrap();
         let file = list_in(folder.path());
         let odd = Path::new(OsStr::from_bytes(b"/data/\xff & <new>"));
-        move_recent(&file, Path::new("/data/a b.txt"), odd).unwrap();
+        move_one(&file, Path::new("/data/a b.txt"), odd).unwrap();
         assert_eq!(items(&text(&file)).unwrap()[0].path.as_deref(), Some(odd));
         assert!(text(&file).contains("<title>Title &amp; more</title>"));
         assert!(text(&file).contains("id='say \"hi\"'"));
-        move_recent(&file, odd, Path::new("/data/other")).unwrap();
+        move_one(&file, odd, Path::new("/data/other")).unwrap();
         let left = items(&text(&file)).unwrap();
         assert_eq!(left.len(), 3);
         assert_eq!(left[0].path.as_deref(), Some(Path::new("/data/other")));
-        move_recent(&file, Path::new("/data/other"), Path::new("/data/a b.txt")).unwrap();
+        move_one(&file, Path::new("/data/other"), Path::new("/data/a b.txt")).unwrap();
         let expected = without(LIST, "  <bookmark href=\"file:///data/other\"", "/>\n");
         assert_eq!(text(&file), expected);
+    }
+
+    #[test]
+    fn files_that_swap_names_keep_their_entries() {
+        let folder = tempdir().unwrap();
+        let file = list_in(folder.path());
+        let (a, b) = (PathBuf::from("/data/a b.txt"), PathBuf::from("/data/other"));
+        move_recent(&file, &[(a.clone(), b.clone()), (b.clone(), a.clone())]).unwrap();
+        let left = items(&text(&file)).unwrap();
+        assert_eq!(left.len(), 4);
+        assert_eq!((&left[0].path, &left[1].path), (&Some(b), &Some(a)));
     }
 
     #[test]
@@ -275,7 +294,7 @@ mod tests {
         let folder = tempdir().unwrap();
         let file = folder.path().join("recent.xbel");
         remove_recent(&file, &["/a".into()]).unwrap();
-        move_recent(&file, Path::new("/a"), Path::new("/b")).unwrap();
+        move_one(&file, Path::new("/a"), Path::new("/b")).unwrap();
         clear_recent(&file).unwrap();
         assert!(!file.exists());
         for kept in ["", "\n", &empty_recent()] {

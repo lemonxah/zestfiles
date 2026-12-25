@@ -7,6 +7,7 @@ mod menus;
 mod mouse;
 mod navigation;
 mod operations;
+mod paste;
 mod pictures;
 mod reload;
 mod settings;

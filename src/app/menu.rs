@@ -61,6 +61,7 @@ pub struct Menu {
     pub first: Vec<usize>,
     pub pointer: Point,
     pub moved: bool,
+    pub check: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -141,6 +142,7 @@ impl Menu {
             first: Vec::new(),
             pointer: position,
             moved: false,
+            check: None,
         }
     }
 

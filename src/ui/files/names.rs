@@ -28,6 +28,9 @@ pub fn plain(text: &str) -> Cow<'_, str> {
 }
 
 pub fn shown<'a>(app: &App, entry: &'a Entry) -> Cow<'a, str> {
+    if let Some(name) = app.launcher_name(entry) {
+        return name.to_string().into();
+    }
     let name = match entry.extension() {
         Some(extension) if !app.config.view.show_extensions && !entry.is_dir() => {
             &entry.name[..entry.name.len() - extension.len() - 1]

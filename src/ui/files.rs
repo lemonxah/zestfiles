@@ -5,7 +5,7 @@ mod header;
 mod icon;
 mod item;
 mod marks;
-mod names;
+pub mod names;
 mod watch;
 
 use crate::app::layout::{GROUP_HEADER, Geometry, PADDING, Row};

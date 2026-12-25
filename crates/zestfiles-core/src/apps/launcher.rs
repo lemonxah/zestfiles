@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const LARGEST: u64 = 256 * 1024;
+const LARGEST_ICON: u64 = 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
@@ -141,6 +142,32 @@ fn fitting(name: &str) -> bool {
     !name.contains('/') && !name.chars().any(hides_text) && known == unknown
 }
 
+fn icon_folders() -> Vec<PathBuf> {
+    ["/usr", "/opt", "/var/lib", "/nix", "/snap"]
+        .into_iter()
+        .map(PathBuf::from)
+        .chain([crate::places::data_dir()])
+        .collect()
+}
+
+fn usable_icon(icon: &str, folders: &[PathBuf]) -> bool {
+    if !icon.contains('/') {
+        return true;
+    }
+    let path = Path::new(icon);
+    let picture = path.extension().is_some_and(|ending| {
+        ["png", "svg", "svgz"]
+            .iter()
+            .any(|known| ending.eq_ignore_ascii_case(known))
+    });
+    path.is_absolute()
+        && picture
+        && fs::canonicalize(path).is_ok_and(|path| {
+            folders.iter().any(|folder| path.starts_with(folder))
+                && fs::metadata(path).is_ok_and(|file| file.is_file() && file.len() <= LARGEST_ICON)
+        })
+}
+
 pub fn shown(path: &Path) -> Option<Shown> {
     if is_shortcut(path) {
         return None;
@@ -148,7 +175,10 @@ pub fn shown(path: &Path) -> Option<Shown> {
     let program = program(path, &text_of(path).ok()?)?;
     Some(Shown {
         name: Some(program.app.name).filter(|name| fitting(name)),
-        icon: program.app.icon,
+        icon: program
+            .app
+            .icon
+            .filter(|icon| usable_icon(icon, &icon_folders())),
     })
 }
 
@@ -305,6 +335,39 @@ mod tests {
             "x".repeat(300_000)
         ));
         assert_eq!(shown(&large), None);
+    }
+
+    #[test]
+    fn icons_are_names_or_small_pictures_of_installed_programs() {
+        let folder = tempdir().unwrap();
+        let downloads = tempdir().unwrap();
+        let folders = [folder.path().canonicalize().unwrap()];
+        let usable = |icon: &str| usable_icon(icon, &folders);
+        let picture = written(&folder, "a.png", "x");
+        assert!(usable("brush") && usable(picture.to_str().unwrap()));
+        let large = written(&folder, "large.png", &"x".repeat(2_000_000));
+        let text = written(&folder, "a.txt", "x");
+        let elsewhere = written(&downloads, "b.png", "x");
+        let link = folder.path().join("link.png");
+        std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+        for bad in [
+            large.as_path(),
+            &text,
+            &elsewhere,
+            &link,
+            Path::new("/no.png"),
+        ] {
+            assert!(!usable(bad.to_str().unwrap()), "{}", bad.display());
+        }
+        assert!(!usable("a/b.png"));
+        let shown_icon = |icon: &Path| {
+            let keys = format!("Name=N\nExec=x\nIcon={}\n", icon.display());
+            shown(&written(&folder, "a.desktop", &application(&keys)))
+                .unwrap()
+                .icon
+        };
+        assert_eq!(shown_icon(Path::new("brush")).as_deref(), Some("brush"));
+        assert_eq!(shown_icon(&elsewhere), None);
     }
 
     #[test]

@@ -97,7 +97,14 @@ pub fn view<'a>(app: &'a App, open: &'a OpenWithDialog) -> Element<'a> {
             .is_some_and(|id| known.iter().chain(&others).any(|app| app.id == *id));
     let kind = zestfiles_core::mime::description(&open.mime);
     let always: Element<'a> = if custom {
-        kit::muted(style, "The files are added after the command").into()
+        let added = if open.for_folders() {
+            "The folders are added after the command"
+        } else {
+            "The files are added after the command"
+        };
+        kit::muted(style, added).into()
+    } else if open.for_folders() {
+        nothing()
     } else {
         kit::check(
             style,

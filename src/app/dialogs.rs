@@ -3,6 +3,7 @@ use super::dialog::{
     Preferences, Properties, PropertiesPage, RunChoice, conflict_name,
 };
 use super::effect::{Answer, Effect, JobSpec};
+use super::errands::Errand;
 use super::files::refresh_rename;
 use super::message::{DropAction, JobId, JobMessage, Message, OpenIn};
 use super::{App, ToastKind, ids, keys};
@@ -242,6 +243,12 @@ impl App {
                 }
                 return;
             }
+            DialogMessage::Execute(choice)
+                if matches!(self.dialogs.last(), Some(Dialog::Launcher(_))) =>
+            {
+                self.answer_launcher(choice);
+                return;
+            }
             DialogMessage::Execute(choice) => {
                 if let Some(Dialog::Executable(path)) = self.dialogs.pop() {
                     let terminal = self.config.behaviour.terminal.clone();
@@ -467,6 +474,13 @@ impl App {
             }
             (Dialog::Pattern(pattern), DialogMessage::Text(text)) => *pattern = text,
             (Dialog::BookmarkName { name, .. }, DialogMessage::Text(text)) => *name = text,
+            (Dialog::FolderName(folder), DialogMessage::Text(text)) => {
+                folder.problem = zestfiles_core::ops::check_name(&text)
+                    .err()
+                    .filter(|_| !text.is_empty())
+                    .map(|error| error.to_string());
+                folder.name = text;
+            }
             (Dialog::Properties(properties), message) => match message {
                 DialogMessage::PropertiesPage(page) => {
                     properties.page = page;
@@ -649,6 +663,10 @@ impl App {
                     Confirm::EmptyTrash => {
                         self.start_job(JobSpec::EmptyTrash);
                     }
+                    Confirm::ClearRecent => {
+                        self.effects.push(Effect::Errand(Errand::ClearRecent));
+                    }
+                    Confirm::Open(opening) => self.open_agreed(opening),
                     Confirm::Close { .. } => self.handle(Message::CloseNow),
                 }
             }
@@ -787,6 +805,16 @@ impl App {
             Dialog::Executable(_) => {
                 self.dialog_message(DialogMessage::Execute(RunChoice::Run));
             }
+            Dialog::Launcher(_) => self.answer_launcher(RunChoice::Run),
+            Dialog::BrokenLink {
+                path, removable, ..
+            } => {
+                if removable {
+                    self.dialogs.pop();
+                    self.start_job(JobSpec::Trash(vec![path]));
+                }
+            }
+            Dialog::FolderName(_) => self.submit_folder_name(),
             Dialog::Choose(choose) => {
                 if let Some(address) = &choose.address {
                     self.choose_address(address, &choose.folder);
@@ -798,6 +826,7 @@ impl App {
                 self.dialogs.pop();
                 match choose.purpose {
                     ChooseFor::Transfer { action, paths } => {
+                        self.remember_target(&choose.folder);
                         self.start_job(JobSpec::Transfer {
                             action,
                             sources: paths,

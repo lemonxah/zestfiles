@@ -1,4 +1,6 @@
 use crate::app::dialog::DialogMessage;
+use crate::app::errands::Report;
+use crate::app::folders::FolderMessage;
 use crate::app::menu::MenuMessage;
 use crate::app::pane::SearchForm;
 use crate::ui::pointer::Pointer;
@@ -99,6 +101,7 @@ pub enum Message {
     Erase(Vec<TrashItem>),
     ShowContaining(PathBuf),
     CopyText(String),
+    Folder(FolderMessage),
     Pane(PaneId, PaneMessage),
     Tab(TabMessage),
     Sidebar(SidebarMessage),
@@ -321,6 +324,7 @@ pub enum Loaded {
         contents: Result<Option<Contents>, Failure>,
     },
     ClipboardChanged,
+    Errand(Report),
     TrashCounted(usize),
     Arrived(OpenIn, Result<Location, Failure>),
     ConnectFailed {
