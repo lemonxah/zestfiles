@@ -1,4 +1,4 @@
-use super::folders::moved_path;
+use super::folders::{Moves, moved_path};
 use super::message::PaneId;
 use super::pane::Pane;
 use super::{App, ToastKind};
@@ -186,7 +186,7 @@ impl Pane {
             return;
         };
         hold.renamed(from, to);
-        self.follow_move(from, to);
+        self.follow_moves(&Moves::new(&[(from.to_path_buf(), to.to_path_buf())]));
         let there = self.entries.iter().any(|entry| entry.path == to);
         if let Some(entry) = self
             .entries

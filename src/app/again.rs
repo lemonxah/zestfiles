@@ -2,6 +2,7 @@ use super::effect::JobSpec;
 use super::jobs::Job;
 use super::message::{JobDone, Message};
 use super::{App, ToastKind};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -69,10 +70,8 @@ impl App {
         let clears = wanted.cut
             && wanted.spec.copied().is_some_and(|(sources, _)| {
                 self.clipboard.as_ref().is_some_and(|files| {
-                    files.cut
-                        && sources
-                            .iter()
-                            .all(|source| files.paths.iter().any(|path| path == source))
+                    let cut: HashSet<&Path> = files.paths.iter().map(PathBuf::as_path).collect();
+                    files.cut && sources.iter().all(|source| cut.contains(source))
                 })
             });
         let id = self.start_job(wanted.spec);

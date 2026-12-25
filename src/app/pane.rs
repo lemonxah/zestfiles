@@ -385,6 +385,18 @@ impl Pane {
             .position(|index| self.entries[*index].path == path)
     }
 
+    pub(super) fn shown_of(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
+        if paths.is_empty() {
+            return Vec::new();
+        }
+        let shown: HashSet<&Path> = self.order().into_iter().collect();
+        paths
+            .iter()
+            .filter(|path| shown.contains(path.as_path()))
+            .cloned()
+            .collect()
+    }
+
     pub fn order(&self) -> Vec<&Path> {
         self.arrangement
             .order

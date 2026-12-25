@@ -25,6 +25,7 @@ use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
 use zestfiles_core::search::{Query, SavedSearch, Scope};
 use zestfiles_core::session::Session;
+use zestfiles_core::undo::Change;
 
 fn here(screen: &Screen) -> PathBuf {
     screen.app.pane().folder().unwrap().to_path_buf()
@@ -591,6 +592,7 @@ fn many_files_do_not_block_the_window() {
         writable: true,
     });
     let generation = screen.app.pane().generation;
+    screen.app.pane_mut().select_after = paths;
     let mut slow = Vec::new();
     let mut measure = |name: &str, screen: &mut Screen, message: Message| {
         let started = Instant::now();
@@ -618,4 +620,57 @@ fn many_files_do_not_block_the_window() {
         measure(command.name(), &mut screen, Message::Command(command));
     }
     assert_eq!(slow, Vec::<String>::new());
+}
+
+#[test]
+#[ignore = "measures the time for 10 000 renamed files, best in a release build"]
+fn many_renamed_files_do_not_block_the_window() {
+    let count = 10_000;
+    let mut screen = Screen::with(plain(), |home| {
+        for number in 0..count {
+            write(home.join(format!("many/file {number}.txt")), "");
+        }
+    });
+    let many = screen.path("many");
+    screen.send(Message::Go(OpenIn::Here, Location::Path(many)));
+    screen.settle();
+    let changes: Vec<Change> = screen
+        .app
+        .pane()
+        .entries
+        .iter()
+        .map(|entry| Change::Moved {
+            from: entry.path.clone(),
+            to: entry.path.with_extension("md"),
+        })
+        .collect();
+    let limit = Duration::from_secs(1);
+    let mut renamed = |screen: &mut Screen| {
+        screen.command(Command::SelectAll);
+        let message = Message::Loaded(Loaded::BulkRenamed(Ok(changes.clone())));
+        let started = Instant::now();
+        screen.app.handle(message);
+        let took = started.elapsed();
+        println!("{took:?}");
+        screen.app.take_effects();
+        assert!(took < limit, "{took:?}");
+    };
+    renamed(&mut screen);
+    let home = screen.home();
+    screen.send(Message::Go(OpenIn::Here, Location::Path(home)));
+    screen.settle();
+    let pane = screen.app.pane().id;
+    screen.command(Command::Search);
+    let query = Query {
+        text: "file".into(),
+        recursive: true,
+        ..Query::default()
+    };
+    screen.send(Message::Pane(
+        pane,
+        PaneMessage::SearchEdited(Box::new(query)),
+    ));
+    screen.settle();
+    assert_eq!(screen.app.pane().len(), count);
+    renamed(&mut screen);
 }

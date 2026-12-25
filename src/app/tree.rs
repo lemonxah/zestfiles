@@ -1,7 +1,7 @@
 use super::App;
 use super::ToastKind;
 use super::effect::{Effect, JobSpec};
-use super::folders::moved_path;
+use super::folders::Moves;
 use super::jobs::Job;
 use super::message::{Failure, Generation, PaneId};
 use super::pane::Pane;
@@ -35,8 +35,11 @@ impl Tree {
         self.waiting.retain(|open, _| !open.starts_with(folder));
     }
 
-    fn moved(&mut self, root: &Path, from: &Path, to: &Path) {
-        let new = |path: PathBuf| moved_path(&path, from, to).unwrap_or(path);
+    fn moved(&mut self, root: &Path, moves: &Moves) {
+        if self.open.is_empty() {
+            return;
+        }
+        let new = |path: PathBuf| moves.follow(&path).unwrap_or(path);
         let mut open: BTreeSet<PathBuf> = BTreeSet::new();
         for folder in std::mem::take(&mut self.open).into_iter().map(new) {
             let above = folder.parent();
@@ -55,7 +58,7 @@ impl Tree {
             .map(|(folder, entries)| (new(folder), entries))
             .filter(|(folder, _)| self.open.contains(folder))
             .map(|(folder, mut entries)| {
-                follow(&mut entries, &folder, from, to);
+                follow(&mut entries, &folder, moves);
                 (folder, entries)
             })
             .collect();
@@ -130,17 +133,30 @@ impl Tree {
     }
 }
 
-fn follow(entries: &mut Vec<Entry>, folder: &Path, from: &Path, to: &Path) {
-    let listed = entries.iter().any(|entry| entry.path == to);
+fn follow(entries: &mut Vec<Entry>, folder: &Path, moves: &Moves) {
+    let places: Vec<Option<PathBuf>> = entries
+        .iter()
+        .map(|entry| moves.follow(&entry.path))
+        .collect();
+    if places.iter().all(Option::is_none) {
+        return;
+    }
+    let kept: HashSet<PathBuf> = entries
+        .iter()
+        .zip(&places)
+        .filter(|(_, place)| place.is_none())
+        .map(|(entry, _)| entry.path.clone())
+        .collect();
+    let mut places = places.into_iter();
     entries.retain_mut(|entry| {
-        let Some(path) = moved_path(&entry.path, from, to) else {
+        let Some(path) = places.next().flatten() else {
             return true;
         };
-        if path == to {
-            entry.name = display_name(to);
+        if path.file_name() != entry.path.file_name() {
+            entry.name = display_name(&path);
         }
         entry.path = path;
-        entry.path.parent() == Some(folder) && !(listed && entry.path == to)
+        entry.path.parent() == Some(folder) && !kept.contains(&entry.path)
     });
 }
 
@@ -236,14 +252,13 @@ impl Pane {
         self.entries.clear();
     }
 
-    pub(super) fn follow_move(&mut self, from: &Path, to: &Path) {
+    pub(super) fn follow_moves(&mut self, moves: &Moves) {
         let Some(root) = self.folder().map(Path::to_path_buf) else {
             return;
         };
-        let root = moved_path(&root, from, to).unwrap_or(root);
-        self.tree.moved(&root, from, to);
-        self.selection
-            .follow(|path| moved_path(path, from, to).filter(|_| path != from));
+        let root = moves.follow(&root).unwrap_or(root);
+        self.tree.moved(&root, moves);
+        self.selection.follow(|path| moves.follow_above(path));
     }
 
     pub(super) fn selected_in(&self, folder: &Path) -> bool {
@@ -412,15 +427,12 @@ impl App {
                 pane.select_after.clear();
             }
         }
-        let mut wanted: Vec<PathBuf> = pane
-            .select_after
-            .iter()
-            .filter(|path| path.parent() == Some(folder) && pane.index_of(path).is_some())
-            .cloned()
-            .collect();
+        let mut wanted = pane.shown_of(&pane.select_after);
+        wanted.retain(|path| path.parent() == Some(folder));
         let selects = !pane.tree.listing && !wanted.is_empty();
         if selects {
-            pane.select_after.retain(|path| !wanted.contains(path));
+            let known: HashSet<&PathBuf> = wanted.iter().collect();
+            pane.select_after.retain(|path| !known.contains(path));
             if pane.selects_more {
                 wanted.extend(pane.every_selected());
             }

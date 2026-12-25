@@ -1,6 +1,6 @@
 use super::App;
 use super::effect::{Effect, JobSpec};
-use super::folders::moved_path;
+use super::folders::Moves;
 use super::message::{Generation, JobDone, PaneId};
 use super::pane::Pane;
 use std::collections::{HashMap, HashSet};
@@ -108,6 +108,7 @@ impl App {
         if paths.is_empty() {
             return;
         }
+        let moves = Moves::new(&moves);
         for id in self.searching_panes() {
             let Some(pane) = self.find_pane_mut(id) else {
                 continue;
@@ -120,16 +121,7 @@ impl App {
                     continue;
                 }
                 shown.push(entry.path.clone());
-                let targets: Vec<PathBuf> = moves
-                    .iter()
-                    .flat_map(|(from, to)| {
-                        [
-                            moved_path(&entry.path, from, to),
-                            moved_path(&entry.path, to, from),
-                        ]
-                    })
-                    .flatten()
-                    .collect();
+                let targets = moves.others(&entry.path);
                 if pane.selection.contains(&entry.path) {
                     chosen.extend(targets.iter().cloned());
                 }
@@ -376,10 +368,12 @@ impl App {
             search.found = found;
         }
         pane.arrange(config);
-        let wanted: Vec<PathBuf> = std::mem::take(&mut pane.select_after)
-            .into_iter()
-            .filter(|path| !keeps && pane.index_of(path).is_some())
-            .collect();
+        let after = std::mem::take(&mut pane.select_after);
+        let wanted = if keeps {
+            Vec::new()
+        } else {
+            pane.shown_of(&after)
+        };
         if !wanted.is_empty() {
             pane.selection.set_many(wanted);
             self.scroll_to_cursor(id);

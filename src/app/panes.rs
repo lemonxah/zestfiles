@@ -5,6 +5,7 @@ use super::menu::Menu;
 use super::message::{Message, OpenIn, PaneId, PaneMessage};
 use super::pane::{LocationEdit, SearchForm, Status, default_zoom, zoom_step};
 use super::{App, Drag, ToastKind, ids};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use zestfiles_core::Control;
@@ -697,16 +698,13 @@ impl App {
                         }
                     }
                     pane.arrange(&config);
-                    let wanted: Vec<PathBuf> = pane
-                        .select_after
-                        .iter()
-                        .filter(|_| !keeps && pane.selection.is_empty())
-                        .filter(|path| pane.index_of(path).is_some())
-                        .cloned()
-                        .collect();
-                    if !wanted.is_empty() {
-                        pane.select_after.retain(|path| !wanted.contains(path));
-                        pane.selection.set_many(wanted);
+                    if !keeps && pane.selection.is_empty() {
+                        let wanted = pane.shown_of(&pane.select_after);
+                        let known: HashSet<&PathBuf> = wanted.iter().collect();
+                        pane.select_after.retain(|path| !known.contains(path));
+                        if !wanted.is_empty() {
+                            pane.selection.set_many(wanted);
+                        }
                     }
                     self.load_tags(id);
                     self.recheck_waiting(id);
@@ -740,18 +738,13 @@ impl App {
         };
         let mut wanted = std::mem::take(&mut pane.select_after);
         wanted.retain(|_| !keeps);
-        let present: Vec<PathBuf> = wanted
-            .iter()
-            .filter(|path| pane.index_of(path).is_some())
-            .cloned()
-            .collect();
+        let present = pane.shown_of(&wanted);
+        let known: HashSet<&PathBuf> = present.iter().collect();
+        wanted.retain(|path| {
+            !known.contains(path) && path.parent().is_some_and(|folder| pane.is_open(folder))
+        });
         pane.selects_more = !present.is_empty();
-        pane.select_after = wanted
-            .iter()
-            .filter(|path| !present.contains(path))
-            .filter(|path| path.parent().is_some_and(|folder| pane.is_open(folder)))
-            .cloned()
-            .collect();
+        pane.select_after = wanted;
         if !present.is_empty() {
             pane.selection.set_many(present);
             self.scroll_to_cursor(id);

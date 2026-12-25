@@ -7,7 +7,7 @@ use super::menus::item;
 use super::message::{DropAction, Failure, Message, PaneId, SidebarItem};
 use super::results::{is_under, mentioned};
 use super::{App, ToastKind, ids};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use zestfiles_core::entry::display_name;
 use zestfiles_core::keymap::Command;
@@ -35,6 +35,72 @@ pub(super) fn moved_path(path: &Path, from: &Path, to: &Path) -> Option<PathBuf>
     } else {
         to.join(rest)
     })
+}
+
+pub(super) struct Moves<'a> {
+    all: &'a [(PathBuf, PathBuf)],
+    starts: HashMap<&'a Path, Vec<usize>>,
+    ends: HashMap<&'a Path, Vec<usize>>,
+}
+
+impl<'a> Moves<'a> {
+    pub(super) fn new(all: &'a [(PathBuf, PathBuf)]) -> Self {
+        let mut starts: HashMap<&Path, Vec<usize>> = HashMap::new();
+        let mut ends: HashMap<&Path, Vec<usize>> = HashMap::new();
+        for (index, (from, to)) in all.iter().enumerate() {
+            starts.entry(from).or_default().push(index);
+            ends.entry(to).or_default().push(index);
+        }
+        Self { all, starts, ends }
+    }
+
+    fn last(&self, path: &Path, skipped: usize) -> Option<PathBuf> {
+        let mut current: Option<PathBuf> = None;
+        let mut next = 0;
+        loop {
+            let place = current.as_deref().unwrap_or(path);
+            let index = place
+                .ancestors()
+                .skip(skipped)
+                .filter_map(|above| {
+                    let known = self.starts.get(above)?;
+                    known.get(known.partition_point(|index| *index < next))
+                })
+                .min()
+                .copied();
+            let Some((index, (from, to))) =
+                index.and_then(|index| Some((index, self.all.get(index)?)))
+            else {
+                return current;
+            };
+            current = moved_path(place, from, to).or(current);
+            next = index + 1;
+        }
+    }
+
+    pub(super) fn follow(&self, path: &Path) -> Option<PathBuf> {
+        self.last(path, 0)
+    }
+
+    pub(super) fn follow_above(&self, path: &Path) -> Option<PathBuf> {
+        self.last(path, 1)
+    }
+
+    pub(super) fn others(&self, path: &Path) -> Vec<PathBuf> {
+        let mut found: Vec<(usize, PathBuf)> = Vec::new();
+        for above in path.ancestors() {
+            for index in self.starts.get(above).into_iter().flatten() {
+                let (from, to) = &self.all[*index];
+                found.extend(moved_path(path, from, to).map(|path| (2 * index, path)));
+            }
+            for index in self.ends.get(above).into_iter().flatten() {
+                let (from, to) = &self.all[*index];
+                found.extend(moved_path(path, to, from).map(|path| (2 * index + 1, path)));
+            }
+        }
+        found.sort_by_key(|(order, _)| *order);
+        found.into_iter().map(|(_, path)| path).collect()
+    }
 }
 
 pub(super) fn place_of(target: &SidebarItem) -> Option<PathBuf> {
@@ -244,16 +310,10 @@ impl App {
 
     pub(super) fn follow_moves(&mut self, moves: &[(PathBuf, PathBuf)]) {
         let hidden = self.config.view.show_hidden;
-        let followed = |path: &Path| -> Option<PathBuf> {
-            let last = moves.iter().fold(path.to_path_buf(), |path, (from, to)| {
-                moved_path(&path, from, to).unwrap_or(path)
-            });
-            (last != path).then_some(last)
-        };
+        let known = Moves::new(moves);
+        let followed = |path: &Path| known.follow(path).filter(|last| last != path);
         for pane in self.tabs.iter_mut().flat_map(|tab| &mut tab.panes) {
-            for (from, to) in moves {
-                pane.follow_move(from, to);
-            }
+            pane.follow_moves(&known);
         }
         let panes: Vec<(PaneId, Location)> = self
             .panes()
@@ -409,5 +469,58 @@ impl App {
             }
         }
         self.refresh_tree(trashed.into_iter());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn one_by_one(path: &Path, moves: &[(PathBuf, PathBuf)], itself: bool) -> Option<PathBuf> {
+        let mut last = None;
+        for (from, to) in moves {
+            let place = last.as_deref().unwrap_or(path);
+            if itself || place != from {
+                last = moved_path(place, from, to).or(last);
+            }
+        }
+        last
+    }
+
+    #[test]
+    fn many_moves_are_followed_like_one_after_another() {
+        let mut state = 7_u64;
+        let mut below = |count: usize| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            usize::try_from(state >> 33).unwrap() % count
+        };
+        let mut path = || {
+            let mut path = PathBuf::from("/");
+            for _ in 0..=below(3) {
+                path.push(["a", "b", "ab", "c"][below(4)]);
+            }
+            path
+        };
+        for _ in 0..2_000 {
+            let moves: Vec<(PathBuf, PathBuf)> = (0..5).map(|_| (path(), path())).collect();
+            let known = Moves::new(&moves);
+            let place = path();
+            let text = format!("{} with {moves:?}", place.display());
+            assert_eq!(
+                known.follow(&place),
+                one_by_one(&place, &moves, true),
+                "{text}"
+            );
+            let above = one_by_one(&place, &moves, false);
+            assert_eq!(known.follow_above(&place), above, "{text}");
+            let others: Vec<PathBuf> = moves
+                .iter()
+                .flat_map(|(from, to)| [moved_path(&place, from, to), moved_path(&place, to, from)])
+                .flatten()
+                .collect();
+            assert_eq!(known.others(&place), others, "{text}");
+        }
     }
 }
