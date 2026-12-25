@@ -514,6 +514,7 @@ struct ThumbQueue {
 struct Watches {
     wanted: Mutex<(Vec<PathBuf>, bool)>,
     watcher: Mutex<Option<Watcher>>,
+    told: Mutex<Option<String>>,
 }
 
 impl Watches {
@@ -530,12 +531,28 @@ impl Watches {
         std::mem::take(&mut wanted.1).then(|| wanted.0.clone())
     }
 
-    fn apply(&self, outside: &dyn Outside) {
+    fn apply(&self, outside: &dyn Outside, emit: &Emit) {
         let mut watcher = lock(&self.watcher);
         if let (Some(paths), Some(watcher)) = (self.newest(), watcher.as_mut()) {
             watcher.set(&outside.near(paths));
+            if let Some(problem) = self.news(watcher.is_full()) {
+                emit(problem);
+            }
         }
     }
+
+    fn news(&self, problem: Option<String>) -> Option<Message> {
+        let mut told = lock(&self.told);
+        let new = problem.clone().filter(|_| *told != problem);
+        *told = problem;
+        new.map(unfollowed)
+    }
+}
+
+fn unfollowed(problem: String) -> Message {
+    Message::Loaded(Loaded::Launched(Err(Failure::from(Error::Invalid(
+        problem,
+    )))))
 }
 
 fn show_leftovers(named: Option<(PathBuf, Vec<PathBuf>)>, env: &Env, emit: &Emit) {
@@ -622,8 +639,9 @@ pub const DISKS: &str = "/dev/disk/by-uuid";
 impl Runtime {
     pub fn new(env: Arc<Env>, emit: Emit) -> Self {
         let sender = emit.clone();
-        let watcher =
-            Watcher::new(move |paths| sender(Message::Loaded(Loaded::Changed(paths)))).ok();
+        let watcher = Watcher::new(move |paths| sender(Message::Loaded(Loaded::Changed(paths))))
+            .inspect_err(|error| emit(unfollowed(error.to_string())))
+            .ok();
         if env.system {
             let sender = emit.clone();
             let followed = zestfiles_core::watch::mounts(move || {
@@ -652,6 +670,7 @@ impl Runtime {
             watches: Arc::new(Watches {
                 wanted: Mutex::default(),
                 watcher: Mutex::new(watcher),
+                told: Mutex::default(),
             }),
             turns: Arc::default(),
             awake: Arc::default(),
@@ -681,7 +700,8 @@ impl Runtime {
                 work();
             });
         if let Err(error) = spawned {
-            (self.emit)(Message::Loaded(Loaded::Notice(error.to_string())));
+            let error = Failure::from(Error::Invalid(error.to_string()));
+            (self.emit)(Message::Loaded(Loaded::Launched(Err(error))));
         }
     }
 
@@ -712,7 +732,8 @@ impl Runtime {
                 let watches = self.watches.clone();
                 watches.want(paths);
                 let env = self.env.clone();
-                self.background(move || watches.apply(env.outside.as_ref()));
+                let emit = self.emit.clone();
+                self.background(move || watches.apply(env.outside.as_ref(), &emit));
             }
             mut effect @ (Effect::List { .. } | Effect::Branch { .. }) => {
                 let watches = self.watches.clone();
@@ -727,12 +748,12 @@ impl Runtime {
                 let emit = self.emit.clone();
                 self.background(move || {
                     let outside = env.outside.as_ref();
-                    watches.apply(outside);
+                    watches.apply(outside, &emit);
                     let asleep = far_folder(&effect, outside);
                     work(effect, &env, &emit);
                     if asleep.is_some_and(|folder| !outside.is_remote(&folder)) {
                         watches.stir();
-                        watches.apply(outside);
+                        watches.apply(outside, &emit);
                     }
                 });
             }
@@ -2124,4 +2145,27 @@ fn open(
 pub fn next_id() -> u64 {
     static NEXT: AtomicUsize = AtomicUsize::new(1);
     NEXT.fetch_add(1, Ordering::Relaxed) as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_used_up_watch_limit_is_told_once() {
+        let watches = Watches::default();
+        let told = |problem: Option<&str>| {
+            watches
+                .news(problem.map(String::from))
+                .map(|message| match message {
+                    Message::Loaded(Loaded::Launched(Err(failure))) => failure.text,
+                    other => panic!("{other:?}"),
+                })
+        };
+        assert_eq!(told(None), None);
+        assert_eq!(told(Some("full")).as_deref(), Some("full"));
+        assert_eq!(told(Some("full")), None);
+        assert_eq!(told(None), None);
+        assert_eq!(told(Some("full")).as_deref(), Some("full"));
+    }
 }

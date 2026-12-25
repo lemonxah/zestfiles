@@ -113,6 +113,13 @@ impl Watcher {
         }
     }
 
+    pub fn is_full(&self) -> Option<String> {
+        self.problems()
+            .iter()
+            .any(|problem| problem.ends_with(FULL))
+            .then(|| format!("Changes are not followed: {FULL}"))
+    }
+
     pub fn problems(&self) -> Vec<String> {
         self.problems
             .lock()
@@ -128,20 +135,22 @@ impl Drop for Watcher {
     }
 }
 
+fn unfollowed(path: &Path, reason: &str) -> String {
+    format!("{}: changes are not followed, {reason}", path.display())
+}
+
+const FULL: &str = "the limit of watched folders is reached (fs.inotify.max_user_watches)";
+
 fn explain(error: &notify::Error) -> String {
     match &error.kind {
-        ErrorKind::MaxFilesWatch => {
-            "the limit of watched folders is reached (fs.inotify.max_user_watches)".into()
-        }
+        ErrorKind::MaxFilesWatch => FULL.into(),
         ErrorKind::PathNotFound => "no such file or folder".into(),
         ErrorKind::Io(source) => match source.raw_os_error() {
             Some(libc::EMFILE) => {
                 "the limit of programs that follow changes is reached (fs.inotify.max_user_instances)"
                     .into()
             }
-            Some(libc::ENOSPC) => {
-                "the limit of watched folders is reached (fs.inotify.max_user_watches)".into()
-            }
+            Some(libc::ENOSPC) => FULL.into(),
             _ if source.kind() == io::ErrorKind::PermissionDenied => "permission denied".into(),
             _ => source.to_string(),
         },
@@ -520,10 +529,7 @@ impl Worker {
                         .failed
                         .get(&spot.folder)
                         .map_or("no such file or folder", String::as_str);
-                    problems.push(format!(
-                        "{}: changes are not followed, {reason}",
-                        path.display()
-                    ));
+                    problems.push(unfollowed(path, reason));
                 }
             }
         }
@@ -1123,6 +1129,31 @@ mod tests {
         assert_eq!(follower.watcher.problems(), Vec::<String>::new());
         fs::write(&below, "").unwrap();
         follower.expect(&below);
+    }
+
+    #[test]
+    fn a_used_up_limit_is_told_apart_from_other_problems() {
+        let (_guard, root) = folder();
+        let closed = root.join("closed");
+        let watcher = Watcher::new(|_| {}).unwrap();
+        let problems = |reasons: &[notify::Error]| {
+            *watcher.problems.lock().unwrap() = reasons
+                .iter()
+                .map(|reason| unfollowed(&closed, &explain(reason)))
+                .collect();
+            watcher.is_full()
+        };
+        let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
+        let full = || io::Error::from_raw_os_error(libc::ENOSPC);
+        assert_eq!(problems(&[]), None);
+        assert_eq!(problems(&[notify::Error::io(denied())]), None);
+        for error in [
+            notify::Error::new(ErrorKind::MaxFilesWatch),
+            notify::Error::io(full()),
+        ] {
+            let text = problems(&[notify::Error::io(denied()), error]).unwrap();
+            assert!(text.starts_with("Changes are not followed: the limit"));
+        }
     }
 
     #[test]
