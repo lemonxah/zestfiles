@@ -714,6 +714,7 @@ pub enum DialogMessage {
     ActionEdited(Box<Action>),
     ActionSaved,
     ActionRemoved(usize),
+    ServerRemoved(usize),
     ActionClosed,
     EditServer(Option<usize>),
     ServerEdited(Box<Server>),

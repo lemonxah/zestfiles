@@ -1,4 +1,6 @@
 use crate::details::with_columns;
+use crate::jobs::{Gate, pump, queued_pair, running, start_copy, usb, waits};
+use crate::settings::reveal;
 use crate::support::{Screen, plain, sample, write};
 use iced::keyboard::key::{Code, NativeCode, Physical};
 use iced::keyboard::{self, Key, Location as KeyLocation, Modifiers, key::Named};
@@ -8,14 +10,17 @@ use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use zestfiles::app::dialog::Dialog;
+use zestfiles::app::dialog::{Dialog, DialogMessage, PreferencesPage};
 use zestfiles::app::effect::Effect;
 use zestfiles::app::message::{DragMessage, DropAction, DropZone, Message};
 use zestfiles::app::questions::READ_AFTER;
-use zestfiles::app::{Drag, ids};
+use zestfiles::app::{Drag, ToastKind, ids};
+use zestfiles::ui::jobs;
+use zestfiles_core::actions::Action;
 use zestfiles_core::config::{Column, Config, ViewMode};
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
+use zestfiles_core::network::Server;
 
 fn outside(screen: &Screen) -> PathBuf {
     let path = screen.folder.path().join("outside.txt");
@@ -450,4 +455,94 @@ fn a_second_click_does_not_answer_the_next_conflict() {
         fs::read_to_string(screen.path("Music").join(&second)).unwrap(),
         "new"
     );
+}
+
+#[test]
+fn a_double_click_removes_only_one_entry_of_the_preferences() {
+    let mut config = plain();
+    for name in ["one", "two", "three"] {
+        config.actions.push(Action {
+            name: name.into(),
+            command: name.into(),
+            ..Action::default()
+        });
+        config.servers.push(Server {
+            name: name.into(),
+            uri: format!("sftp://{name}/"),
+        });
+    }
+    for (page, button) in [
+        (PreferencesPage::Actions, "actions:0:remove"),
+        (PreferencesPage::Sidebar, "servers:0:remove"),
+    ] {
+        let mut screen = Screen::with(config.clone(), sample);
+        screen.command(Command::Preferences);
+        screen.send(Message::Dialog(DialogMessage::PreferencesPage(page)));
+        let left = |screen: &Screen| match page {
+            PreferencesPage::Actions => screen.app.config.actions.len(),
+            _ => screen.app.config.servers.len(),
+        };
+        let point = reveal(&mut screen, button).center();
+        screen.hasty = true;
+        screen.app.asked_since = None;
+        screen.click_at(point, Button::Left);
+        assert_eq!(left(&screen), 2, "{button}");
+        hold_the_clock(&mut screen);
+        screen.click_at(point, Button::Left);
+        assert_eq!(left(&screen), 2, "{button}");
+        screen.app.asked_since = Instant::now().checked_sub(READ_AFTER);
+        screen.click_at(point, Button::Left);
+        assert_eq!(left(&screen), 1, "{button}");
+    }
+}
+
+#[test]
+fn a_double_click_cancels_only_one_task() {
+    let gate = Gate::new();
+    let (mut screen, first, second) = queued_pair(plain(), &gate, usb("ext4"));
+    waits(&mut screen, second);
+    let third = start_copy(&mut screen, "gamma.md", "Music");
+    pump(&mut screen, "the third job to wait", |screen| {
+        screen
+            .app
+            .jobs
+            .iter()
+            .any(|job| job.id == third && job.queued)
+    });
+    let point = screen.bounds(jobs::cancel_id(second)).center();
+    screen.hasty = true;
+    screen.app.asked_since = None;
+    screen.click_at(point, Button::Left);
+    hold_the_clock(&mut screen);
+    pump(&mut screen, "the second job to stop", |screen| {
+        !running(screen, second)
+    });
+    screen.click_at(point, Button::Left);
+    let cancelled = |screen: &Screen, id| {
+        let mut jobs = screen.app.jobs.iter();
+        jobs.any(|job| job.id == id && job.control.is_cancelled())
+    };
+    assert!(running(&screen, third) && !cancelled(&screen, third));
+    assert!(running(&screen, first) && !cancelled(&screen, first));
+    gate.release();
+}
+
+#[test]
+fn a_double_click_answers_only_one_message() {
+    let mut screen = Screen::new();
+    for name in ["First", "Second"] {
+        let action = Some(("Go".into(), Message::Command(Command::NewTab)));
+        screen.app.toast_with(ToastKind::Error, name, action);
+    }
+    screen.send(Message::Nothing);
+    let point = screen.text_at("Go").center();
+    screen.hasty = true;
+    screen.app.asked_since = None;
+    screen.click_at(point, Button::Left);
+    assert_eq!(screen.app.tabs.len(), 2);
+    hold_the_clock(&mut screen);
+    let point = screen.text_at("Go").center();
+    screen.click_at(point, Button::Left);
+    assert_eq!(screen.app.tabs.len(), 2);
+    assert_eq!(screen.toasts().len(), 1);
 }

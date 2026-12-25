@@ -224,6 +224,19 @@ impl App {
                 }
                 return;
             }
+            DialogMessage::ActionRemoved(_) | DialogMessage::ServerRemoved(_)
+                if self.strikes_twice() =>
+            {
+                return;
+            }
+            DialogMessage::ServerRemoved(index) => {
+                self.change_config(|config| {
+                    if index < config.servers.len() {
+                        config.servers.remove(index);
+                    }
+                });
+                return;
+            }
             DialogMessage::ActionRemoved(index) => {
                 self.change_config(|config| {
                     if index < config.actions.len() {

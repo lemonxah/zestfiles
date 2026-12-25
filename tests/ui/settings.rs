@@ -88,7 +88,7 @@ fn frame(screen: &mut Screen) -> Rectangle {
         .expect("a page of a dialog")
 }
 
-fn reveal(screen: &mut Screen, name: &str) -> Rectangle {
+pub fn reveal(screen: &mut Screen, name: &str) -> Rectangle {
     let frame = frame(screen);
     let over = Point::new(frame.x + 4.0, frame.center_y());
     scroll_to(screen, over, name)

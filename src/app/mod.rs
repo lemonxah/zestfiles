@@ -69,7 +69,9 @@ use iced::{Point, Size};
 use jobs::Job;
 use lookups::{Lookup, Purpose, Reason, Waiting};
 use menu::{Menu, MenuMessage};
-use message::{DropAction, DropZone, Failure, Message, PaneId, PaneMessage, SidebarItem};
+use message::{
+    DropAction, DropZone, Failure, JobMessage, Message, PaneId, PaneMessage, SidebarItem,
+};
 use pane::Pane;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -693,6 +695,10 @@ impl App {
             Message::Sidebar(message) => self.sidebar_message(message),
             Message::Dialog(message) => self.dialog_message(message),
             Message::Menu(message) => self.menu_message(message),
+            Message::Job(_, JobMessage::Cancel)
+            | Message::ToastAction(_)
+            | Message::ToastOther(_)
+                if self.strikes_twice() => {}
             Message::Job(id, message) => self.job_message(id, message),
             Message::Drag(message) => self.drag_message(message),
             Message::CloseToast(id) => self.toasts.retain(|toast| toast.id != id),

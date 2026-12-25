@@ -119,9 +119,20 @@ impl App {
                     | Dialog::Confirm(Confirm::Leftovers(_))
             )
         );
-        late && self
-            .asked_since
+        late && self.has_just_changed()
+    }
+
+    fn has_just_changed(&self) -> bool {
+        self.asked_since
             .is_some_and(|since| self.now.duration_since(since) < READ_AFTER)
+    }
+
+    pub(super) fn strikes_twice(&mut self) -> bool {
+        let twice = self.has_just_changed();
+        if !twice {
+            self.asked_since = Some(self.now);
+        }
+        twice
     }
 
     pub(super) fn reply_by_enter(&mut self) {

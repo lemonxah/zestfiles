@@ -216,9 +216,7 @@ fn servers(page: Page<'_>) -> Element<'_> {
                         app,
                         "edit-delete",
                         "Remove",
-                        Some(page.change(|config| {
-                            config.servers.remove(index);
-                        })),
+                        Some(Message::Dialog(DialogMessage::ServerRemoved(index))),
                     )
                 ),
             ];
