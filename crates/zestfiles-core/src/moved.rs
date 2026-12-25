@@ -301,6 +301,42 @@ mod tests {
     }
 
     #[test]
+    fn a_window_that_answers_too_late_does_not_stay_open() {
+        let folder = tempfile::tempdir().unwrap();
+        let fifo = folder.path().join("fifo");
+        rustix::fs::mkfifoat(
+            rustix::fs::CWD,
+            &fifo,
+            rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+        )
+        .unwrap();
+        let mut held = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&fifo)
+            .unwrap();
+        let script = format!("exec 3<> '{0}'\nread line <&3", fifo.display());
+        let window = program(folder.path(), &script);
+        assert!(send(&window, &tab(), Duration::from_millis(100)).is_err());
+        let started = Instant::now();
+        let running = || {
+            fs::read_dir("/proc")
+                .unwrap()
+                .flatten()
+                .filter_map(|entry| fs::read(entry.path().join("cmdline")).ok())
+                .any(|line| {
+                    line.windows(window.as_os_str().len())
+                        .any(|part| part == window.as_os_str().as_bytes())
+                })
+        };
+        while running() {
+            assert!(started.elapsed() < LONG, "the window is still there");
+            thread::sleep(Duration::from_millis(5));
+        }
+        held.write_all(b"end\n").unwrap();
+    }
+
+    #[test]
     fn nothing_is_confirmed_without_a_tab() {
         for bytes in ["", "{}", "rubbish"] {
             let mut answer = Vec::new();

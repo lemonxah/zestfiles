@@ -15,6 +15,7 @@ use zestfiles::app::dialog::{
     RenameForm, RenameMode, list_row,
 };
 use zestfiles::app::effect::{Effect, JobSpec};
+use zestfiles::app::folders::FolderMessage;
 use zestfiles::app::ids;
 use zestfiles::app::message::{
     DropAction, Failure, FailureKind, Loaded, Message, OpenIn, SidebarItem, SidebarMessage,
@@ -502,6 +503,12 @@ fn moving_to_the_trash_can_be_confirmed() {
     screen.click("Move to trash");
     assert!(!exists(&screen, "alpha.txt"));
     assert_eq!(screen.app.env.trash.list().unwrap().len(), 1);
+    let folder = screen.path("Music");
+    screen.send(Message::Folder(FolderMessage::Trash(folder.clone())));
+    assert!(screen.shows("Move “Music” to the trash?"));
+    assert!(folder.exists());
+    screen.click("Move to trash");
+    assert!(!folder.exists());
 }
 
 #[test]

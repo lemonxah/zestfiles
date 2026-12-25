@@ -129,6 +129,26 @@ fn the_trash_is_emptied_after_a_question() {
 }
 
 #[test]
+fn an_item_deleted_in_the_trash_leaves_no_record_behind() {
+    let mut screen = Screen::new();
+    screen.select(&["alpha.txt", "beta.txt"]);
+    screen.key("delete");
+    let items = screen.app.env.trash.list().unwrap();
+    let info = items[0].item.info.parent().unwrap().to_path_buf();
+    let records = || std::fs::read_dir(&info).unwrap().count();
+    assert_eq!(records(), 2);
+    let id = screen.app.pane().id;
+    screen.app.navigate(id, Location::Trash);
+    screen.key("f5");
+    screen.select(&["alpha.txt"]);
+    screen.key("delete");
+    assert_eq!(records(), 2);
+    screen.click("Delete");
+    assert_eq!(screen.names(), ["beta.txt"]);
+    assert_eq!(records(), 1);
+}
+
+#[test]
 fn an_undo_that_fails_says_why_and_replaces_nothing() {
     let mut screen = Screen::new();
     screen.select(&["alpha.txt"]);
