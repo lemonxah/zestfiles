@@ -302,7 +302,10 @@ fn merging_a_folder_again_asks_nothing_about_equal_files() {
     fs::write(world.source.join("new"), "new").unwrap();
     let merge = answers(OnFailure::Cancel, false);
     let outcome = world.copy(&merge);
-    assert_eq!(merge.conflicts.borrow()[..], [world.source.clone()]);
+    assert_eq!(
+        merge.conflicts.borrow()[..],
+        *std::slice::from_ref(&world.source)
+    );
     assert_eq!(outcome.changes.len(), 1);
     let one = world.source.join("0001");
     let time = fs::metadata(&one).unwrap().modified().unwrap();

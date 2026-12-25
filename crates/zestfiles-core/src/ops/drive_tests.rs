@@ -502,7 +502,7 @@ impl Bin {
 #[test]
 fn a_drive_without_a_trash_is_asked_about_once() {
     let bin = bin();
-    let paths = vec![bin.world.file("a", "a"), bin.world.file("d/b", "b")];
+    let paths = [bin.world.file("a", "a"), bin.world.file("d/b", "b")];
     let paths = vec![paths[0].clone(), bin.world.from.join("d")];
     let asked = Asked::one(Reply::Cancel);
     let outcome = bin.put(&paths, &asked);
