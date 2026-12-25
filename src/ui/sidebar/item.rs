@@ -53,11 +53,20 @@ pub fn path_text(path: &Path) -> String {
         .replace(|letter: char| letter.is_control(), " ")
 }
 
+pub fn marks(app: &App, item: &SidebarItem) -> bool {
+    app.is_current_place(item) && !app.sidebar.marked.replace(true)
+}
+
 impl<'a> Row<'a> {
     pub fn new(app: &'a App, name: impl Into<String>, item: SidebarItem) -> Self {
+        let current = marks(app, &item);
+        Self::marked(app, name, item, current)
+    }
+
+    pub fn marked(app: &'a App, name: impl Into<String>, item: SidebarItem, current: bool) -> Self {
         let press = Message::Sidebar(SidebarMessage::Open(OpenIn::Here, item.clone()));
         Self {
-            current: app.is_current_place(&item),
+            current,
             item: Some(item),
             ..Self::plain(app, name, press)
         }

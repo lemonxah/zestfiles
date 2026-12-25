@@ -1,4 +1,4 @@
-mod access;
+pub mod access;
 pub mod again;
 pub mod archives;
 pub mod areas;
@@ -73,6 +73,7 @@ use message::{
     DropAction, DropZone, Failure, JobMessage, Message, PaneId, PaneMessage, SidebarItem,
 };
 use pane::Pane;
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -193,6 +194,7 @@ pub struct Sidebar {
     pub tree_open: HashSet<PathBuf>,
     pub tree: HashMap<PathBuf, Vec<(PathBuf, String)>>,
     pub followed: Option<PathBuf>,
+    pub marked: Cell<bool>,
 }
 
 pub struct App {

@@ -34,6 +34,10 @@ pub fn view(app: &App) -> Element<'_> {
     let missing = interface.tree && !interface.sections.contains(&Section::Places);
     let untagged = app.chooser.is_some() && app.config.tags.is_empty();
     let follow = places::followed(app);
+    let in_the_tree = follow.is_some()
+        && follow.as_deref() == app.pane().folder()
+        && !app.sidebar.collapsed.contains(&Section::Places);
+    app.sidebar.marked.set(in_the_tree);
     let sections = missing
         .then_some(Section::Places)
         .into_iter()

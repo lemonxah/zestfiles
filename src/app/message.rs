@@ -188,6 +188,11 @@ pub enum PaneMessage {
         by: i32,
     },
     ToggleFolder(PathBuf),
+    Granted {
+        generation: Generation,
+        folder: PathBuf,
+        paths: HashSet<PathBuf>,
+    },
     Branched {
         generation: Generation,
         folder: PathBuf,

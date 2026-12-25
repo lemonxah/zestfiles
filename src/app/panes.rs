@@ -116,6 +116,7 @@ impl App {
             pane.usage = None;
             pane.writable = false;
             pane.read_only.clear();
+            pane.granted.clear();
             pane.band = None;
             pane.press = None;
             pane.offset = 0.0;
@@ -437,6 +438,16 @@ impl App {
                 folder,
                 result,
             } => self.branched(id, generation, &folder, result),
+            PaneMessage::Granted {
+                generation,
+                folder,
+                paths,
+            } => {
+                if let Some(pane) = self.current(id, generation) {
+                    pane.granted.retain(|path| path.parent() != Some(&*folder));
+                    pane.granted.extend(paths);
+                }
+            }
             PaneMessage::ToggleFolder(folder) => self.toggle_folder(id, &folder),
             PaneMessage::Repository(generation, repository) => {
                 if let Some(pane) = self.current(id, generation) {
