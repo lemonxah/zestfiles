@@ -681,6 +681,9 @@ impl App {
             .as_ref()
             .is_some_and(|target| target.zone == DropZone::Bookmarks)
             && self.carries_folder();
+        let stays = self.drag.as_ref().is_some_and(|drag| {
+            !drag.paths.is_empty() && drag.paths.iter().all(|path| self.is_in_trash(path))
+        });
         let outside = self.env.outside.as_ref();
         let Some(drag) = &mut self.drag else {
             return;
@@ -695,7 +698,7 @@ impl App {
         }
         let action = target.as_ref().and_then(|target| match &target.zone {
             DropZone::Trash | DropZone::Bookmarks | DropZone::BookmarkGap(_) if inside => None,
-            DropZone::Trash => Some(DropAction::Move),
+            DropZone::Trash => (!stays).then_some(DropAction::Move),
             DropZone::BookmarkGap(_) => Some(DropAction::Link),
             DropZone::Bookmarks => match &drag.over {
                 Some(over) if over.zone == DropZone::Bookmarks => drag.action,
@@ -752,7 +755,11 @@ impl App {
                 }
             }
             DropZone::Trash => {
-                self.start_job(JobSpec::Trash(paths));
+                let kept = paths.into_iter().filter(|path| !self.is_in_trash(path));
+                let paths: Vec<PathBuf> = kept.collect();
+                if !paths.is_empty() {
+                    self.start_job(JobSpec::Trash(paths));
+                }
             }
             DropZone::BookmarkGap(gap) => {
                 let place = self.place_of_gap(*gap);
