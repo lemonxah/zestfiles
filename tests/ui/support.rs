@@ -44,6 +44,7 @@ pub struct Screen {
     pub exited: bool,
     pub network: Arc<Network>,
     pub impatient: bool,
+    pub by_hand: bool,
     pub holds: Option<fn(&Effect) -> bool>,
     pub held: Vec<Effect>,
     pub runtime: Runtime,
@@ -205,6 +206,7 @@ impl Screen {
             exited: false,
             network,
             impatient: false,
+            by_hand: false,
             holds: None,
             held: Vec::new(),
             runtime,
@@ -240,7 +242,7 @@ impl Screen {
         self.send(Message::Command(command));
     }
 
-    fn dispatch(&mut self, message: Message) {
+    pub fn dispatch(&mut self, message: Message) {
         self.app.now = Instant::now();
         self.app.handle(message);
         self.perform();
@@ -381,6 +383,10 @@ impl Screen {
     }
 
     pub fn settle(&mut self) {
+        if self.by_hand {
+            self.perform();
+            return;
+        }
         if self.impatient {
             self.pump();
             return;
@@ -424,6 +430,10 @@ impl Screen {
             self.runtime.run(effect);
         }
         self.settle();
+    }
+
+    pub fn window(&self) -> Size {
+        self.size
     }
 
     pub fn pump(&mut self) {
