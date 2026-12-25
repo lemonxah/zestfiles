@@ -1,3 +1,7 @@
+mod image;
+
+pub use image::{is_attached_image, is_image, mount_image};
+
 use crate::{Control, Error, IoContext, Result, network, process};
 use process::Output;
 use serde_json::Value;
@@ -606,6 +610,15 @@ fn busy_text(label: &str, programs: &[String]) -> String {
 fn udisks(verb: &str, node: &Path, key: Option<&[u8]>, control: &Control) -> Result<Output> {
     let program = process::find_program("udisksctl")
         .ok_or_else(|| Error::MissingProgram("udisksctl".into()))?;
+    let mut command = udisksctl(&program);
+    command.arg(verb).arg("-b").arg(node);
+    if key.is_some() {
+        command.args(["--key-file", "/dev/stdin"]);
+    }
+    process::capture(&mut command, key, control)
+}
+
+fn udisksctl(program: &Path) -> Command {
     let terminal = File::open("/dev/tty").is_ok();
     let mut command = match process::find_program("setsid") {
         Some(setsid) if terminal => {
@@ -615,12 +628,8 @@ fn udisks(verb: &str, node: &Path, key: Option<&[u8]>, control: &Control) -> Res
         }
         _ => Command::new(program),
     };
-    command.arg(verb).arg("-b").arg(node);
-    if key.is_some() {
-        command.args(["--key-file", "/dev/stdin"]);
-    }
     command.env("LC_ALL", "C.UTF-8").env_remove("LANGUAGE");
-    process::capture(&mut command, key, control)
+    command
 }
 
 fn udisks_message(stderr: &str) -> String {

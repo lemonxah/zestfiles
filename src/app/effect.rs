@@ -226,6 +226,7 @@ pub enum Effect {
         control: Control,
     },
     CountTrash,
+    MountImage(PathBuf),
     MountShare(Share, OpenIn),
     LoadSupport,
     Disconnect(Share),
@@ -1332,10 +1333,15 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         Effect::Eject(device) => {
             if env.system {
                 let name = device.label.clone();
+                let done = if devices::is_attached_image(&device) {
+                    "was unmounted"
+                } else {
+                    "can be removed"
+                };
                 let result = devices::eject(&device, &Control::default());
                 loaded(Loaded::Settled(device.node));
                 match result {
-                    Ok(()) => loaded(Loaded::Notice(format!("{name} can be removed"))),
+                    Ok(()) => loaded(Loaded::Notice(format!("{name} {done}"))),
                     Err(error) => launched(Err(error)),
                 }
             }
@@ -1370,6 +1376,16 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         Effect::CountTrash => {
             if let Ok(items) = env.trash.list() {
                 loaded(Loaded::TrashCounted(items.len()));
+            }
+        }
+        Effect::MountImage(file) => {
+            if env.system {
+                let result = devices::mount_image(&file, &Control::default());
+                loaded(Loaded::Settled(file));
+                loaded(Loaded::Arrived(
+                    OpenIn::Here,
+                    result.map(Location::Path).map_err(Failure::from),
+                ));
             }
         }
         Effect::MountShare(share, open) => {

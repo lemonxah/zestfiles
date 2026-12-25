@@ -509,6 +509,10 @@ impl App {
                 self.drag_waits();
                 self.pull_bands();
             }
+            Message::MountImage(file) => {
+                self.menu = None;
+                self.mount_image(file);
+            }
             Message::Go(open, location) => {
                 self.menu = None;
                 self.go(open, location);

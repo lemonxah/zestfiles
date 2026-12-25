@@ -13,7 +13,7 @@ A file browser for Wayland, written in Rust with iced. The interface is small, s
 - Search by name or contents, with regular expressions and filters for type, size and date
 - Renaming many files at once: replace text, insert, remove, number, date, change case and templates
 - Drag and drop, and a clipboard shared with other programs
-- Drives: mount, unmount, eject and unlock encrypted disks
+- Drives: mount, unmount, eject and unlock encrypted disks. Disk images can be mounted too
 - Network: SMB, SFTP, NFS, FTP, FTPS and WebDAV servers, and phones with MTP
 - Properties with permissions, owner and checksums (MD5, SHA-1, SHA-256, BLAKE3)
 - Own commands in the context menu, with import from Thunar
@@ -57,7 +57,7 @@ zestfiles starts other programs for some tasks. Without them only that task is m
 | `7z` | 7zip | 7zip | 7z archives and passwords |
 | `unrar` | unrar | unrar | RAR archives |
 | `gio` | glib2, gvfs | libglib2.0-bin, gvfs | Network addresses and phones |
-| `udisksctl`, `lsblk` | udisks2, util-linux | udisks2, util-linux | Drives |
+| `udisksctl`, `lsblk` | udisks2, util-linux | udisks2, util-linux | Drives and disk images |
 | `pdftoppm`, `pdfinfo` | poppler | poppler-utils | Thumbnails and details of PDF files |
 | `rsvg-convert` | librsvg | librsvg2-bin | Thumbnails of SVG files |
 | `ffprobe` | ffmpeg | ffmpeg | Details of audio and video |
@@ -126,6 +126,10 @@ Limits:
 - The last session keeps the folder of an archive that is itself inside an archive, not the place in it
 
 "Compress" makes an archive of the selected items. A password for a zip or 7z file has to be typed twice.
+
+### Disk images
+
+"Mount" in the context menu of an `.iso` or `.img` file attaches it read-only with `udisksctl` and opens its first volume. It is shown under Devices until it is ejected there. An `.iso` file can also be browsed as an archive, which needs no mounting.
 
 ### Shortcuts
 

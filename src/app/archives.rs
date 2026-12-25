@@ -308,6 +308,12 @@ impl App {
         self.env.archives.keep_only(&shown);
     }
 
+    pub(super) fn mount_image(&mut self, file: PathBuf) {
+        if self.sidebar.busy.insert(file.clone()) {
+            self.effects.push(Effect::MountImage(file));
+        }
+    }
+
     fn choices(&self, paths: &[PathBuf]) -> Vec<Choice> {
         let mut choices: Vec<Choice> = Vec::new();
         for path in paths {

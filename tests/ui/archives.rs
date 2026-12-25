@@ -7,9 +7,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use zestfiles::app::dialog::{Dialog, Password, PasswordFor};
 use zestfiles::app::effect::Effect;
-use zestfiles::app::message::{DragMessage, DropZone, Message, OpenIn};
+use zestfiles::app::menu::MenuEntry;
+use zestfiles::app::message::{DragMessage, DropZone, Loaded, Message, OpenIn};
 use zestfiles::app::pane::Status;
 use zestfiles::app::{Start, ids};
+use zestfiles::ui::symbols;
 use zestfiles_core::Control;
 use zestfiles_core::archive::{self, Compression, Format};
 use zestfiles_core::clipboard::Contents;
@@ -751,4 +753,47 @@ fn an_archived_folder_opens_in_a_tab_and_the_other_pane() {
     ));
     assert_eq!(screen.names(), ["two.txt"]);
     assert!(at(&screen, "docs/deep"));
+}
+
+#[test]
+fn a_disk_image_is_mounted_from_its_menu() {
+    let mut screen = Screen::with(plain(), |home| {
+        sample(home);
+        write(home.join("disc.iso"), "x");
+        write(home.join("card.img"), "x");
+    });
+    for name in ["disc.iso", "card.img"] {
+        let image = screen.path(name);
+        screen.menu_on(name);
+        for entry in &screen.app.menu.as_ref().unwrap().entries {
+            if let MenuEntry::Item { icon, .. } = entry {
+                assert!(icon.is_empty() || symbols::find(icon).is_some(), "{icon}");
+            }
+        }
+        screen.choose("Mount");
+        screen.settle();
+        assert!(screen.did(|effect| matches!(effect, Effect::MountImage(file) if *file == image)));
+        let asked = |screen: &Screen| {
+            screen
+                .performed
+                .iter()
+                .filter(|effect| matches!(effect, Effect::MountImage(file) if *file == image))
+                .count()
+        };
+        screen.menu_on(name);
+        screen.choose("Mount");
+        assert_eq!(asked(&screen), 1, "a second mount was started");
+        screen.send(Message::Loaded(Loaded::Settled(image.clone())));
+        screen.menu_on(name);
+        screen.choose("Mount");
+        assert_eq!(asked(&screen), 2);
+    }
+    screen.menu_on("alpha.txt");
+    assert!(screen.app.menu.as_ref().unwrap().find("Mount").is_none());
+    let folder = screen.path("Music");
+    screen.send(Message::Loaded(Loaded::Arrived(
+        OpenIn::Here,
+        Ok(Location::Path(folder.clone())),
+    )));
+    assert_eq!(*screen.app.pane().location(), Location::Path(folder));
 }

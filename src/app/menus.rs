@@ -289,6 +289,13 @@ impl App {
             );
             entries.push(self.entry_as(Command::ExtractTo, "Extract to…"));
         }
+        if one && zestfiles_core::devices::is_image(selected[0]) {
+            entries.push(item(
+                "Mount",
+                "drive",
+                Message::MountImage(selected[0].path.clone()),
+            ));
+        }
         entries.push(self.entry_as(Command::Compress, "Compress…").when(writable));
         entries.push(MenuEntry::Separator);
         entries.extend([
