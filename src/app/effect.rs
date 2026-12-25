@@ -3,6 +3,7 @@ use crate::app::message::{
     DropAction, DropZone, Dropped, Failure, Generation, JobDone, JobId, JobMessage, Listing,
     Loaded, Message, OpenIn, PaneId, PaneMessage,
 };
+use crate::app::turns::{self, Turn, Turns};
 use iced::Point;
 use iced::widget::Id;
 use std::collections::VecDeque;
@@ -17,7 +18,7 @@ use zestfiles_core::actions::Action;
 use zestfiles_core::apps::Apps;
 use zestfiles_core::archive::{self, Compression, Destination};
 use zestfiles_core::clipboard::{self, Contents, Files};
-use zestfiles_core::config::{self, Config};
+use zestfiles_core::config::{self, Config, OneAtATime};
 use zestfiles_core::devices::{self, Device};
 use zestfiles_core::drives::Drives;
 use zestfiles_core::icons::IconTheme;
@@ -77,6 +78,7 @@ pub enum Answer {
     Decision(Decision),
     Recovery(OnFailure),
     Reply(Answered),
+    StartNow,
 }
 
 #[derive(Clone, Debug)]
@@ -89,6 +91,15 @@ impl Answers {
             .unwrap_or_else(PoisonError::into_inner)
             .recv()
             .ok()
+    }
+
+    fn hurried(&self) -> bool {
+        let next = self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .try_recv();
+        matches!(next, Ok(Answer::StartNow))
     }
 }
 
@@ -155,6 +166,7 @@ pub enum Effect {
         spec: JobSpec,
         control: Control,
         answers: Answers,
+        turns: OneAtATime,
     },
     NewFolder {
         pane: PaneId,
@@ -362,6 +374,7 @@ pub struct Runtime {
     saver: Arc<Saver>,
     saves: Arc<Queue>,
     watches: Arc<Watches>,
+    turns: Arc<Turns>,
     pub save_delay: Duration,
 }
 
@@ -408,6 +421,7 @@ impl Runtime {
             saver: Arc::default(),
             saves: Arc::default(),
             watches: Arc::default(),
+            turns: Arc::default(),
         }
     }
 
@@ -475,6 +489,27 @@ impl Runtime {
                     if let Some(save) = next {
                         work(save, &env, &emit, &watcher);
                     }
+                });
+            }
+            Effect::Job {
+                id,
+                spec,
+                control,
+                answers,
+                turns: mode,
+            } => {
+                let (env, emit) = (self.env.clone(), self.emit.clone());
+                let turns = self.turns.clone();
+                self.background(move || {
+                    let disks = turns::disks(&spec, mode, &env);
+                    let turn = turns.take(
+                        id,
+                        disks,
+                        &control,
+                        || answers.hurried(),
+                        |waits| emit(Message::Job(id, JobMessage::Queued(waits))),
+                    );
+                    job(id, spec, &control, &answers, &turn, &env, &emit);
                 });
             }
             Effect::SaveConfig(config) => self.save_config(config),
@@ -586,6 +621,16 @@ struct JobObserver<'a> {
     id: JobId,
     emit: &'a Emit,
     answers: &'a Answers,
+    turn: &'a Turn<'a>,
+}
+
+impl JobObserver<'_> {
+    fn wait(&self) -> Option<Answer> {
+        self.turn.asking(true);
+        let answer = self.answers.wait();
+        self.turn.asking(false);
+        answer
+    }
 }
 
 impl Observer for JobObserver<'_> {
@@ -602,7 +647,7 @@ impl Observer for JobObserver<'_> {
             JobMessage::Conflict(Box::new(conflict.clone())),
         ));
         loop {
-            match self.answers.wait() {
+            match self.wait() {
                 Some(Answer::Decision(decision)) => return decision,
                 Some(Answer::Recovery(OnFailure::Cancel)) | None => {
                     return Decision {
@@ -624,7 +669,7 @@ impl Observer for JobObserver<'_> {
             },
         ));
         loop {
-            match self.answers.wait() {
+            match self.wait() {
                 Some(Answer::Recovery(choice)) => return choice,
                 Some(Answer::Decision(Decision {
                     resolution: Resolution::Cancel,
@@ -646,7 +691,7 @@ impl Observer for JobObserver<'_> {
             for_all: true,
         };
         loop {
-            match self.answers.wait() {
+            match self.wait() {
                 Some(Answer::Reply(answered)) => return answered,
                 Some(Answer::Recovery(OnFailure::Cancel)) | None => return cancelled,
                 Some(_) => {}
@@ -747,8 +792,21 @@ fn revert(result: Result<undo::Reverted, Error>) -> JobDone {
     }
 }
 
-fn job(id: JobId, spec: JobSpec, control: &Control, answers: &Answers, env: &Env, emit: &Emit) {
-    let observer = JobObserver { id, emit, answers };
+fn job(
+    id: JobId,
+    spec: JobSpec,
+    control: &Control,
+    answers: &Answers,
+    turn: &Turn<'_>,
+    env: &Env,
+    emit: &Emit,
+) {
+    let observer = JobObserver {
+        id,
+        emit,
+        answers,
+        turn,
+    };
     let progress = |progress: &Progress| observer.progress(progress);
     let done = match spec {
         JobSpec::Transfer {
@@ -938,6 +996,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         | Effect::StartDrag(_)
         | Effect::AcceptDrop(_)
         | Effect::Exit
+        | Effect::Job { .. }
         | Effect::Watch(_)
         | Effect::Thumbnails(_)
         | Effect::LoadConfig
@@ -1074,12 +1133,6 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
                 ));
             }
         }
-        Effect::Job {
-            id,
-            spec,
-            control,
-            answers,
-        } => job(id, spec, &control, &answers, env, emit),
         Effect::NewFolder { pane, parent, name } => loaded(Loaded::Created {
             pane,
             rename: false,

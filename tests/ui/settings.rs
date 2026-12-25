@@ -211,6 +211,8 @@ fn fields(config: &Config) -> Vec<(String, String)> {
             middle_click_opens_tab,
             open_extracted,
             ask_on_drop,
+            one_at_a_time,
+            keep_awake,
             notify_after_seconds
         }
     );
@@ -338,6 +340,12 @@ const CONTROLS: &[(PreferencesPage, &str, Use)] = &[
         toggle,
     ),
     (PreferencesPage::Behaviour, "behaviour.executables", second),
+    (
+        PreferencesPage::Behaviour,
+        "behaviour.one-at-a-time",
+        second,
+    ),
+    (PreferencesPage::Behaviour, "behaviour.keep-awake", second),
     (
         PreferencesPage::Behaviour,
         "behaviour.terminal",

@@ -17,6 +17,7 @@ pub struct Job {
     pub started: Instant,
     pub paused: bool,
     pub waiting: bool,
+    pub queued: bool,
     pub clears_clipboard: bool,
     samples: VecDeque<(Instant, u64)>,
     answer: Sender<Answer>,
@@ -37,6 +38,7 @@ impl Job {
                 started: now,
                 paused: false,
                 waiting: false,
+                queued: false,
                 clears_clipboard: false,
                 samples: VecDeque::new(),
                 answer,
@@ -48,6 +50,12 @@ impl Job {
     pub fn answer(&mut self, answer: Answer) {
         self.waiting = false;
         let _ = self.answer.send(answer);
+    }
+
+    pub fn start_now(&mut self) {
+        if self.queued {
+            let _ = self.answer.send(Answer::StartNow);
+        }
     }
 
     pub fn update(&mut self, progress: Progress, now: Instant) {
@@ -89,7 +97,7 @@ impl Job {
     }
 
     pub fn visible(&self, now: Instant) -> bool {
-        self.waiting || now.duration_since(self.started) > Duration::from_millis(400)
+        self.waiting || self.queued || now.duration_since(self.started) > Duration::from_millis(400)
     }
 }
 

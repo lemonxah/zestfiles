@@ -305,7 +305,7 @@ impl Screen {
                 .app
                 .jobs
                 .iter()
-                .filter(|job| job.waiting || job.paused)
+                .filter(|job| job.waiting || job.paused || job.queued)
                 .count();
             let busy = self.runtime.pending() > waiting;
             let mut quiet = true;

@@ -2,7 +2,7 @@ use super::page::{Page, named, text};
 use crate::app::ids;
 use crate::ui::kit::{self, Element};
 use iced::widget::column;
-use zestfiles_core::config::{Executables, StartIn};
+use zestfiles_core::config::{Executables, KeepAwake, OneAtATime, StartIn};
 use zestfiles_core::format::count;
 
 const DELAYS: [u64; 7] = [0, 5, 10, 30, 60, 300, 1800];
@@ -110,6 +110,34 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a> {
                     ),
                     behaviour.open_extracted,
                     |config, on| config.behaviour.open_extracted = on,
+                ),
+                page.pick(
+                    text(
+                        "behaviour.one-at-a-time",
+                        "Work on the same disk",
+                        "One after another is faster on hard disks and USB drives"
+                    ),
+                    vec![
+                        named(OneAtATime::Auto, "Depends on the disk"),
+                        named(OneAtATime::Always, "One after another"),
+                        named(OneAtATime::Never, "At the same time"),
+                    ],
+                    behaviour.one_at_a_time,
+                    |config, mode| config.behaviour.one_at_a_time = mode,
+                ),
+                page.pick(
+                    text(
+                        "behaviour.keep-awake",
+                        "While work is running",
+                        "An idle screen can turn off and lock during work unless it is kept on"
+                    ),
+                    vec![
+                        named(KeepAwake::Computer, "Prevent suspend"),
+                        named(KeepAwake::Screen, "Prevent suspend and keep the screen on"),
+                        named(KeepAwake::No, "Do nothing"),
+                    ],
+                    behaviour.keep_awake,
+                    |config, what| config.behaviour.keep_awake = what,
                 ),
                 page.pick(
                     text(

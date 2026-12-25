@@ -231,6 +231,8 @@ pub enum JobMessage {
     Conflict(Box<Conflict>),
     Failed { path: PathBuf, text: String },
     Question(Box<Question>),
+    Queued(bool),
+    StartNow,
     Decide(Decision),
     Recover(OnFailure),
     Done(Box<JobDone>),

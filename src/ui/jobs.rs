@@ -1,7 +1,7 @@
 use crate::app::App;
 use crate::app::jobs::Job;
 use crate::app::message::{JobId, JobMessage, Message};
-use crate::ui::kit::{self, Element, SMALL, filled, nothing};
+use crate::ui::kit::{self, Element, Look, SMALL, filled, nothing};
 use crate::ui::shorten;
 use iced::widget::{Id, column, container, keyed_column, row, tooltip};
 use iced::{Alignment, Length, Padding};
@@ -15,6 +15,10 @@ pub fn job_id(job: JobId) -> Id {
 
 pub fn pause_id(job: JobId) -> Id {
     Id::from(format!("job:pause:{job}"))
+}
+
+pub fn start_id(job: JobId) -> Id {
+    Id::from(format!("job:start:{job}"))
 }
 
 pub fn cancel_id(job: JobId) -> Id {
@@ -71,6 +75,13 @@ fn entry<'a>(app: &'a App, job: &'a Job) -> Element<'a> {
         ("Cancelling", style.muted)
     } else if job.waiting {
         ("Waiting for an answer", style.warning)
+    } else if job.queued {
+        let text = if room < 30.0 {
+            "Waiting"
+        } else {
+            "Waiting for another task"
+        };
+        (text, style.muted)
     } else if job.paused {
         ("Paused", style.warning)
     } else if job.progress.writing {
@@ -79,7 +90,7 @@ fn entry<'a>(app: &'a App, job: &'a Job) -> Element<'a> {
         ("", style.muted)
     };
     let writing = job.progress.writing && !stopping;
-    let steady = !stopping && !job.waiting && !job.paused && !writing;
+    let steady = !stopping && !job.waiting && !job.paused && !job.queued && !writing;
     let bar = if steady || writing {
         style.accent
     } else {
@@ -101,7 +112,18 @@ fn entry<'a>(app: &'a App, job: &'a Job) -> Element<'a> {
         ))
         .id(place)
     };
-    let switch = if job.paused {
+    let switch = if job.queued && !stopping {
+        container(
+            kit::text_button(
+                style,
+                "Start now",
+                Look::Outlined,
+                Some(Message::Job(id, JobMessage::StartNow)),
+            )
+            .padding([4, 10]),
+        )
+        .id(start_id(id))
+    } else if job.paused {
         button(
             "media-play",
             "Resume",

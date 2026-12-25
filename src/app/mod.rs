@@ -19,6 +19,7 @@ pub mod questions;
 mod sidebar;
 mod tabs;
 pub mod toolbar;
+mod turns;
 
 use crate::ui::icons::Icons;
 use crate::ui::style::Style;
@@ -37,7 +38,7 @@ use std::time::{Duration, Instant, SystemTime};
 use zestfiles_core::Control;
 use zestfiles_core::apps::Apps;
 use zestfiles_core::clipboard::Files;
-use zestfiles_core::config::{Config, Section, StartIn};
+use zestfiles_core::config::{Config, OneAtATime, Section, StartIn};
 use zestfiles_core::devices::{Device, Usage};
 use zestfiles_core::keymap::Keymap;
 use zestfiles_core::nav::{self, Input, Location};
@@ -413,6 +414,7 @@ impl App {
             spec,
             control: job.control.clone(),
             answers,
+            turns: self.config.behaviour.one_at_a_time,
         });
         self.jobs.push(job);
         id
@@ -761,6 +763,9 @@ impl App {
         if !old.view.thumbnails && config.view.thumbnails {
             self.thumbs
                 .retain(|_, thumb| matches!(thumb, Thumb::Ready(..)));
+        }
+        if config.behaviour.one_at_a_time == OneAtATime::Never {
+            self.jobs.iter_mut().for_each(Job::start_now);
         }
         self.thumbs_stale = true;
         if save {

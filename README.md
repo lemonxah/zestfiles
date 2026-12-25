@@ -238,6 +238,8 @@ uri = "smb://media/films"
 | `middle-click-opens-tab` | `true` | Middle click opens a tab. When false, it opens a window |
 | `open-extracted` | `false` | Open the folder after extracting an archive |
 | `ask-on-drop` | `false` | Ask whether to move, copy or link on every drop without a key |
+| `one-at-a-time` | `"auto"` | Whether jobs that write to the same disk wait for each other: `auto` for hard disks and removable drives, `always` or `never` |
+| `keep-awake` | `"computer"` | What stays awake while a job runs: `computer` prevents suspend, `screen` also prevents what happens when the user is idle, such as locking, `no` prevents nothing |
 | `notify-after-seconds` | `10` | Send a notification for jobs that took at least this long when the window has no focus. 0 turns it off |
 
 ### `[view]`

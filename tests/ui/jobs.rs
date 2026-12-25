@@ -11,7 +11,7 @@ use zestfiles::app::message::{DropAction, JobMessage, Message};
 use zestfiles::app::questions::Asking;
 use zestfiles::app::{Start, ids};
 use zestfiles::ui::jobs;
-use zestfiles_core::config::Config;
+use zestfiles_core::config::{Config, OneAtATime};
 use zestfiles_core::devices::Usage;
 use zestfiles_core::drives::{Drives, Place};
 use zestfiles_core::ops::Question;
@@ -342,6 +342,143 @@ fn waiting_for_the_drive_can_be_cancelled() {
     gate.release();
 }
 
+fn running(screen: &Screen, id: u64) -> bool {
+    screen.app.jobs.iter().any(|job| job.id == id)
+}
+
+fn queued_pair(config: Config, gate: &Gate, place: Place) -> (Screen, u64, u64) {
+    let mut screen = on(config, sample, |env| {
+        env.drives = gate.drives(mounted(vec![(env.home.join("Music"), place)]));
+    });
+    screen.impatient = true;
+    let first = start_copy(&mut screen, "alpha.txt", "Music");
+    pump(&mut screen, "the first job to write", |_| {
+        gate.calls.load(Ordering::SeqCst) == 1
+    });
+    let second = start_copy(&mut screen, "beta.txt", "Music");
+    (screen, first, second)
+}
+
+fn waits(screen: &mut Screen, id: u64) {
+    pump(screen, "the second job to wait", |screen| {
+        screen.app.jobs.iter().any(|job| job.id == id && job.queued)
+    });
+    assert!(screen.shows("Waiting for another task"));
+    assert!(!screen.path("Music/beta.txt").exists());
+}
+
+#[test]
+fn jobs_on_the_same_stick_run_one_after_another() {
+    let gate = Gate::new();
+    let (mut screen, first, second) = queued_pair(plain(), &gate, usb("ext4"));
+    waits(&mut screen, second);
+    assert!(!screen.is_shown(&jobs::pause_id(second)));
+    let other = start_copy(&mut screen, "gamma.md", "Documents");
+    pump(&mut screen, "the job on another disk", |screen| {
+        !running(screen, other)
+    });
+    assert!(running(&screen, first) && running(&screen, second));
+    gate.release();
+    pump(&mut screen, "both jobs", |screen| {
+        screen.app.jobs.is_empty()
+    });
+    assert_eq!(listing(screen.path("Music")), ["alpha.txt", "beta.txt"]);
+}
+
+#[test]
+fn a_waiting_job_starts_at_once_when_told_to() {
+    let gate = Gate::new();
+    let (mut screen, first, second) = queued_pair(plain(), &gate, usb("ext4"));
+    waits(&mut screen, second);
+    screen.click("Start now");
+    pump(&mut screen, "the second job to copy", |screen| {
+        screen.path("Music/beta.txt").exists()
+    });
+    assert!(running(&screen, first));
+    pump(&mut screen, "the button to go", |screen| {
+        !screen.shows("Start now")
+    });
+    gate.release();
+    pump(&mut screen, "both jobs", |screen| {
+        screen.app.jobs.is_empty()
+    });
+}
+
+#[test]
+fn a_waiting_job_can_be_cancelled() {
+    let gate = Gate::new();
+    let (mut screen, first, second) = queued_pair(plain(), &gate, usb("ext4"));
+    waits(&mut screen, second);
+    screen.click_id(jobs::cancel_id(second));
+    pump(&mut screen, "the second job to stop", |screen| {
+        !running(screen, second)
+    });
+    assert!(running(&screen, first));
+    assert!(!screen.path("Music/beta.txt").exists());
+    gate.release();
+}
+
+#[test]
+fn the_setting_decides_whether_jobs_wait() {
+    let with = |mode| {
+        let mut config = plain();
+        config.behaviour.one_at_a_time = mode;
+        config
+    };
+    let gate = Gate::new();
+    let share = Place {
+        remote: true,
+        disks: Vec::new(),
+        ..drive("nfs4")
+    };
+    let (mut screen, _, second) = queued_pair(with(OneAtATime::Always), &gate, share.clone());
+    waits(&mut screen, second);
+    screen.app.configure(with(OneAtATime::Never), false);
+    pump(&mut screen, "the second job to copy", |screen| {
+        screen.path("Music/beta.txt").exists()
+    });
+    gate.release();
+    for (mode, place) in [
+        (OneAtATime::Never, usb("ext4")),
+        (OneAtATime::Auto, share.clone()),
+    ] {
+        let gate = Gate::new();
+        let (mut screen, first, _) = queued_pair(with(mode), &gate, place);
+        pump(&mut screen, "the second job to copy", |screen| {
+            screen.path("Music/beta.txt").exists()
+        });
+        assert!(running(&screen, first), "{mode:?}");
+        gate.release();
+    }
+}
+
+#[test]
+fn a_job_that_waits_for_an_answer_does_not_hold_up_the_others() {
+    let gate = Gate::new();
+    gate.release();
+    let mut screen = on(
+        plain(),
+        |home| {
+            sample(home);
+            write(home.join("Music/alpha.txt"), "old");
+        },
+        |env| {
+            env.drives = gate.drives(mounted(vec![(env.home.join("Music"), usb("ext4"))]));
+        },
+    );
+    let first = start_copy(&mut screen, "alpha.txt", "Music");
+    screen.settle();
+    assert!(screen.shows("Waiting for an answer"));
+    let second = start_copy(&mut screen, "beta.txt", "Music");
+    screen.wait("the second job", |app| {
+        !app.jobs.iter().any(|job| job.id == second)
+    });
+    assert!(running(&screen, first));
+    screen.click("Replace");
+    screen.wait("the first job", |app| app.jobs.is_empty());
+    assert_eq!(text(screen.path("Music/alpha.txt")), "alpha\n");
+}
+
 fn asked(question: Question) -> Dialog {
     Dialog::Question(Box::new(Asking::new(1, question)))
 }
@@ -453,5 +590,43 @@ fn pictures() {
                     .join(format!("target/pictures/jobs-{name}-{theme}-{size}.png")),
             );
         }
+    }
+}
+
+#[test]
+#[ignore = "writes pictures to target/pictures"]
+fn panel_pictures() {
+    for (theme, size, width, height) in [
+        ("dark", 14.0, 1000.0, 600.0),
+        ("light", 24.0, 900.0, 700.0),
+        ("light", 11.0, 420.0, 300.0),
+        ("dark", 24.0, 420.0, 400.0),
+    ] {
+        let mut config = plain();
+        config.appearance.theme = theme.into();
+        config.appearance.font_size = size;
+        let mut screen = Screen::with(config, sample);
+        screen.system_icons();
+        for number in 0..3 {
+            let spec = JobSpec::Transfer {
+                action: DropAction::Copy,
+                sources: vec!["/home/me/Holiday pictures".into()],
+                folder: "/run/media/me/STICK".into(),
+            };
+            let started = Instant::now() - Duration::from_secs(5);
+            let mut job = Job::new(number, spec.title(Path::new("/")), spec, started).0;
+            job.progress.total_bytes = 5 << 30;
+            job.progress.done_bytes = 2 << 30;
+            job.progress.current = "IMG_2034.JPG".into();
+            job.progress.writing = number == 0;
+            job.queued = number == 1;
+            screen.app.jobs.push(job);
+        }
+        screen.send(Message::Nothing);
+        screen.resize(width, height);
+        screen.picture(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("target/pictures/panel-{theme}-{size}-{width}.png")),
+        );
     }
 }

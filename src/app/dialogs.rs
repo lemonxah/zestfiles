@@ -1002,6 +1002,8 @@ impl App {
                 job.waiting = true;
                 self.ask(id, *question);
             }
+            JobMessage::Queued(queued) => job.queued = queued,
+            JobMessage::StartNow => job.start_now(),
             JobMessage::Decide(decision) => job.answer(Answer::Decision(decision)),
             JobMessage::Recover(choice) => job.answer(Answer::Recovery(choice)),
             JobMessage::Pause => {
