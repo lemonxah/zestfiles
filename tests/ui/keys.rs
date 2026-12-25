@@ -36,10 +36,15 @@ pub fn stop(screen: &mut Screen) -> Option<Rectangle> {
 
 pub fn stop_text(screen: &mut Screen) -> Option<String> {
     let bounds = stop(screen)?;
+    let around = bounds.expand(1.0);
     let words: Vec<String> = screen
         .texts()
         .into_iter()
-        .filter(|(_, place)| bounds.expand(1.0).contains(place.center()))
+        .filter(|(_, place)| {
+            around.contains(place.center())
+                && place.x >= around.x
+                && place.x + place.width <= around.x + around.width
+        })
         .map(|(text, _)| text)
         .collect();
     Some(words.join(" "))

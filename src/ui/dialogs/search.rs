@@ -21,10 +21,22 @@ pub fn save<'a>(app: &'a App, save: &'a SaveSearch) -> Element<'a> {
     let style = app.style;
     let name = save.search.name.as_str();
     let known = app.knows_search(name);
-    let about = if known {
-        "A search with this name is saved already. It will be replaced.".to_string()
+    let about: Element<'a> = if known {
+        kit::wrapped(
+            style,
+            "A search with this name is saved already. It will be replaced.",
+        )
+        .size(style.size * kit::SMALL)
+        .color(style.muted)
+        .into()
     } else {
-        describe(app, &save.search)
+        shortened(
+            style,
+            &describe(app, &save.search),
+            style.size * kit::SMALL,
+            style.muted,
+            Length::Fill,
+        )
     };
     frame("Save this search", width(app))
         .part(labelled(
@@ -32,13 +44,7 @@ pub fn save<'a>(app: &'a App, save: &'a SaveSearch) -> Element<'a> {
             "Name",
             kit::input(style, ids::dialog(), "Name", name, typed),
         ))
-        .close_part(shortened(
-            style,
-            &about,
-            style.size * kit::SMALL,
-            style.muted,
-            Length::Fill,
-        ))
+        .close_part(about)
         .cancel(app)
         .submit(
             app,

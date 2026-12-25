@@ -506,6 +506,32 @@ fn saved_searches_are_replaced_renamed_and_removed() {
 }
 
 #[test]
+fn the_warning_before_a_saved_search_is_replaced_is_never_cut() {
+    for size in [11.0, 14.0, 24.0] {
+        for width in [420.0, 1000.0] {
+            let mut config = details();
+            config.appearance.font_size = size;
+            let mut screen = Screen::with(config, sample);
+            screen.resize(width, 640.0);
+            screen.key("ctrl+f");
+            screen.write("alpha");
+            for _ in 0..2 {
+                screen.send(Message::Command(Command::SaveSearch));
+                screen.key("ctrl+a");
+                screen.write("One");
+                if saved_names(&screen).is_empty() {
+                    screen.key("enter");
+                }
+            }
+            assert!(
+                screen.shows("A search with this name is saved already. It will be replaced."),
+                "{size} {width}"
+            );
+        }
+    }
+}
+
+#[test]
 fn searches_saved_in_another_window_appear() {
     let mut screen = Screen::new();
     write(

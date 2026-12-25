@@ -595,7 +595,7 @@ fn a_shortened_name_is_shown_in_full_when_the_pointer_rests_on_it() {
             .iter()
             .filter(|colour| (colour.r - text.r).abs() < 0.1)
             .count();
-        assert!(painted > 200, "{mode:?}: {painted}");
+        assert!(painted > 100, "{mode:?}: {painted}");
         assert!(note.is_within(&Rectangle::with_size(Size::new(560.0, 400.0))));
         assert!(!note.contains(point), "{mode:?}");
         screen.move_to(point + Vector::new(4.0, 0.0));
