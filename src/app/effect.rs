@@ -469,7 +469,11 @@ impl Watches {
 }
 
 fn show_leftovers(named: Option<(PathBuf, Vec<PathBuf>)>, env: &Env, emit: &Emit) {
-    if let Some(found) = named.and_then(|named| leftovers::check(named, env.outside.as_ref())) {
+    if let Some(found) = named.and_then(|named| {
+        leftovers::check(named, env.outside.as_ref(), || {
+            thread::sleep(leftovers::SETTLED);
+        })
+    }) {
         emit(Message::Leftovers(found));
     }
 }

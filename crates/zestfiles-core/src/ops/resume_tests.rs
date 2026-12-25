@@ -403,6 +403,25 @@ fn a_part_that_is_being_written_is_not_a_leftover() {
 }
 
 #[test]
+fn a_look_at_a_part_does_not_keep_its_owner_from_locking_it() {
+    let root = tempdir().unwrap();
+    let part = root.path().join(".album.zestfiles-part");
+    fs::create_dir(&part).unwrap();
+    let look = fs::File::open(&part).unwrap();
+    look.lock().unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        drop(look);
+    });
+    let owner = super::hold(&part);
+    assert!(owner.is_some());
+    assert_eq!(leftover(&part), None);
+    release.join().unwrap();
+    drop(owner);
+    assert!(leftover(&part).is_some());
+}
+
+#[test]
 fn only_names_of_the_program_are_leftovers() {
     let root = tempdir().unwrap();
     let folder = root.path().canonicalize().unwrap();

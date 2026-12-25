@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const ATTEMPTS: usize = 5;
+const OWNER_ATTEMPTS: usize = 50;
 const PAUSE: Duration = Duration::from_millis(10);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,6 +24,10 @@ pub struct Leftover {
 }
 
 pub(crate) fn hold(path: &Path) -> Option<File> {
+    lock(path, OWNER_ATTEMPTS)
+}
+
+fn lock(path: &Path, attempts: usize) -> Option<File> {
     let kind = lstat(path).ok()?;
     if !kind.is_file() && !kind.is_dir() {
         return None;
@@ -35,10 +40,10 @@ pub(crate) fn hold(path: &Path) -> Option<File> {
         )
         .ok()?,
     );
-    for attempt in 0..ATTEMPTS {
+    for attempt in 0..attempts {
         match rustix::fs::flock(&file, FlockOperation::NonBlockingLockExclusive) {
             Ok(()) => return Some(file),
-            Err(Errno::WOULDBLOCK) if attempt + 1 < ATTEMPTS => std::thread::sleep(PAUSE),
+            Err(Errno::WOULDBLOCK) if attempt + 1 < attempts => std::thread::sleep(PAUSE),
             Err(_) => return None,
         }
     }
@@ -104,14 +109,14 @@ pub fn is_leftover_name(path: &Path) -> bool {
 
 pub fn leftover(path: &Path) -> Option<Leftover> {
     let found = named(path)?;
-    hold(path)?;
+    lock(path, ATTEMPTS)?;
     Some(found)
 }
 
 fn claimed(path: &Path) -> Result<(Leftover, File)> {
     lstat(path).at(path)?;
     named(path)
-        .and_then(|found| Some((found, hold(path)?)))
+        .and_then(|found| Some((found, lock(path, ATTEMPTS)?)))
         .ok_or_else(|| {
             Error::Invalid(format!(
                 "{} is in use by another task",

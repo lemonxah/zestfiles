@@ -5,11 +5,14 @@ use super::outside::Outside;
 use super::{App, ToastKind};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use zestfiles_core::common::is_writable;
 use zestfiles_core::entry::{Entry, display_name};
 use zestfiles_core::format::count;
 use zestfiles_core::nav::Location;
 use zestfiles_core::ops::{self, Leftover};
+
+pub(super) const SETTLED: Duration = Duration::from_millis(60);
 
 #[derive(Clone, Debug)]
 pub enum LeftoverMessage {
@@ -31,14 +34,19 @@ pub(super) fn named(folder: &Path, entries: &[Entry]) -> Option<(PathBuf, Vec<Pa
 pub(super) fn check(
     (folder, named): (PathBuf, Vec<PathBuf>),
     outside: &dyn Outside,
+    settle: impl FnOnce(),
 ) -> Option<LeftoverMessage> {
     if outside.is_remote(&folder) || !is_writable(&folder) {
         return None;
     }
-    let found: Vec<Leftover> = named
+    let mut found: Vec<Leftover> = named
         .iter()
         .filter_map(|path| ops::leftover(path))
         .collect();
+    if !found.is_empty() {
+        settle();
+        found.retain(|item| ops::leftover(&item.path).is_some());
+    }
     (!found.is_empty()).then_some(LeftoverMessage::Found(folder, found))
 }
 
@@ -128,5 +136,41 @@ impl App {
 
     pub(super) fn remove_leftovers(&mut self, paths: Vec<PathBuf>) {
         self.start_job(JobSpec::Leftovers(paths));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs::File;
+
+    #[derive(Debug)]
+    struct Near;
+
+    impl Outside for Near {
+        fn is_remote(&self, _: &Path) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn an_item_that_is_locked_right_after_it_was_made_is_not_offered() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().to_path_buf();
+        let parts = [".one.zestfiles-part", ".two.zestfiles-part"].map(|name| folder.join(name));
+        for part in &parts {
+            std::fs::create_dir(part).unwrap();
+        }
+        let owner = File::open(&parts[0]).unwrap();
+        let named = || (folder.clone(), parts.to_vec());
+        let paths = |message| match message {
+            Some(LeftoverMessage::Found(place, found)) if place == folder => {
+                found.into_iter().map(|item| item.path).collect()
+            }
+            _ => Vec::new(),
+        };
+        assert_eq!(paths(check(named(), &Near, || {})), parts);
+        let locked = check(named(), &Near, || owner.lock().unwrap());
+        assert_eq!(paths(locked), parts[1..]);
     }
 }
