@@ -82,7 +82,7 @@ pub fn reach_id(screen: &mut Screen, id: iced::widget::Id) {
     panic!("tab does not reach {id:?}");
 }
 
-fn held(screen: &mut Screen, name: Named) {
+pub fn held(screen: &mut Screen, name: Named) {
     screen.interact(iced::Event::Keyboard(keyboard::Event::KeyPressed {
         key: Key::Named(name),
         modified_key: Key::Named(name),

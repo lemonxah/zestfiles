@@ -41,15 +41,15 @@ impl Engine<'_> {
             self.outcome.skipped.push(path.to_path_buf());
             return Ok(());
         }
+        let error = match trash.put(path) {
+            Ok(item) => {
+                self.outcome.changes.push(Change::Trashed(item));
+                return Ok(());
+            }
+            Err(error @ Error::NoTrash(_)) => error,
+            Err(error) => return Err(error),
+        };
         if !verdicts.delete.contains(path) {
-            let error = match trash.put(path) {
-                Ok(item) => {
-                    self.outcome.changes.push(Change::Trashed(item));
-                    return Ok(());
-                }
-                Err(error @ Error::NoTrash(_)) => error,
-                Err(error) => return Err(error),
-            };
             let reply = match verdicts.rest.clone() {
                 Some(reply) => reply,
                 None => {

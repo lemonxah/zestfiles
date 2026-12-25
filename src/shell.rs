@@ -29,7 +29,7 @@ pub struct Shell {
 pub fn translate(event: &Event, status: event::Status, id: window::Id) -> Option<Message> {
     match event {
         Event::Keyboard(keyboard::Event::KeyPressed {
-            key: Key::Named(Named::Enter | Named::Space),
+            key: Key::Named(Named::Enter | Named::Space | Named::Delete),
             repeat: true,
             ..
         }) => None,

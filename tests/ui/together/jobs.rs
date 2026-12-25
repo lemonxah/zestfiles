@@ -4,13 +4,15 @@ use crate::chooser::{answer, chosen};
 use crate::details::{asks as asks_to_clean, cleaned};
 use crate::drives::server::Network;
 use crate::drives::{devices, stick};
-use crate::jobs::{Gate, asks, mounted, on, opened, pump, start_copy, usb, without_trash};
+use crate::jobs::{Gate, asks, mounted, on, opened, pump, start_copy, text, usb, without_trash};
+use crate::keys::{held, reach, round, stop_text};
 use crate::paste::{go, lock, unlock};
 use crate::support::{Screen, plain, sample, write};
 use crate::tree::{details, rows, toggle};
+use iced::keyboard::key::Named;
 use iced::{Point, window};
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use zestfiles::app::Start;
 use zestfiles::app::chooser::ChooserMessage;
@@ -83,6 +85,160 @@ fn items_without_a_trash_are_deleted_from_opened_folders() {
     assert!(!rows(&screen).iter().any(|(_, name)| name == "letter.txt"));
     assert!(screen.path("Documents").exists());
     assert!(!screen.path("Documents/letter.txt").exists());
+}
+
+fn plugged_later() -> (Arc<Mutex<Vec<PathBuf>>>, Screen) {
+    let mounted = Arc::new(Mutex::new(Vec::new()));
+    let source = mounted.clone();
+    let screen = on(plain(), sample, |env| {
+        env.trash = Trash::following("/proc/zestfiles/Trash".into(), move || {
+            source.lock().unwrap().clone()
+        });
+    });
+    (mounted, screen)
+}
+
+#[test]
+fn a_drive_that_was_mounted_later_does_not_offer_to_delete() {
+    let (mounted, mut screen) = plugged_later();
+    screen.select(&["alpha.txt"]);
+    screen.key("delete");
+    assert!(asks(&screen));
+    screen.key("escape");
+    screen.wait("the job to stop", |app| app.jobs.is_empty());
+    screen.app.toasts.clear();
+
+    mounted.lock().unwrap().push(screen.home());
+    screen.key("delete");
+    assert!(screen.app.dialogs.is_empty());
+    screen.wait("the trash", |app| app.jobs.is_empty());
+    assert_eq!(screen.toasts(), ["1 item moved to trash"]);
+    assert!(!screen.path("alpha.txt").exists());
+    screen.click("Undo");
+    screen.wait("the file", |app| app.jobs.is_empty());
+    assert_eq!(text(screen.path("alpha.txt")), "alpha\n");
+
+    screen.key("ctrl+f");
+    screen.write("letter");
+    screen.wait("the result", |app| app.pane().len() == 1);
+    screen.click_file("letter.txt");
+    screen.key("delete");
+    assert!(screen.app.dialogs.is_empty());
+    screen.wait("the trash", |app| app.jobs.is_empty());
+    assert!(!screen.path("Documents/letter.txt").exists());
+    assert_eq!(screen.app.env.trash.list().unwrap().len(), 1);
+
+    mounted.lock().unwrap().clear();
+    screen.key("escape");
+    screen.click_file("beta.txt");
+    screen.key("delete");
+    assert!(asks(&screen) && screen.shows("Delete permanently"));
+}
+
+#[test]
+fn a_drive_that_comes_while_the_question_is_shown_keeps_the_item() {
+    let (mounted, mut screen) = plugged_later();
+    screen.select(&["alpha.txt"]);
+    screen.key("delete");
+    assert!(asks(&screen));
+    mounted.lock().unwrap().push(screen.home());
+    screen.click("Delete permanently");
+    screen.wait("the trash", |app| app.jobs.is_empty());
+    assert_eq!(screen.toasts(), ["1 item moved to trash"]);
+    assert_eq!(screen.app.env.trash.list().unwrap().len(), 1);
+}
+
+const DELETE: &str = "Delete permanently";
+
+#[test]
+fn no_key_alone_deletes_for_good() {
+    let mut screen = without_trash();
+    screen.select(&["alpha.txt", "beta.txt"]);
+    screen.key("delete");
+    for key in [
+        "enter",
+        "space",
+        "delete",
+        "shift+delete",
+        "ctrl+enter",
+        "shift+enter",
+        "ctrl+a",
+        "up",
+        "down",
+        "left",
+        "right",
+        "home",
+        "end",
+        "backspace",
+        "d",
+        "y",
+        "f8",
+        "shift+f8",
+        "f10",
+        "menu",
+        "enter",
+    ] {
+        screen.key(key);
+        assert!(asks(&screen) && screen.app.dialogs.len() == 1, "{key}");
+        assert_eq!(screen.app.jobs.len(), 1, "{key}");
+    }
+    for name in [Named::Delete, Named::Enter, Named::Space, Named::Escape] {
+        for _ in 0..5 {
+            if name != Named::Escape {
+                held(&mut screen, name);
+                assert!(asks(&screen), "{name:?}");
+            }
+        }
+    }
+    screen.key("escape");
+    screen.wait("the job to stop", |app| app.jobs.is_empty());
+    assert!(screen.app.dialogs.is_empty());
+    assert!(screen.path("alpha.txt").exists() && screen.path("beta.txt").exists());
+}
+
+#[test]
+fn deleting_for_good_by_key_needs_its_button() {
+    for (key, first) in [("tab", "Cancel"), ("shift+tab", "Cancel")] {
+        let mut screen = without_trash();
+        screen.select(&["alpha.txt"]);
+        screen.key("delete");
+        screen.key(key);
+        assert_eq!(stop_text(&mut screen).as_deref(), Some(first), "{key}");
+        for name in [Named::Enter, Named::Space, Named::Delete] {
+            held(&mut screen, name);
+            assert!(asks(&screen), "{name:?}");
+        }
+        screen.key("enter");
+        screen.wait("the job to stop", |app| app.jobs.is_empty());
+        assert!(screen.path("alpha.txt").exists());
+    }
+    let mut screen = without_trash();
+    screen.select(&["alpha.txt"]);
+    screen.key("delete");
+    assert_eq!(round(&mut screen, "tab"), ["Cancel", DELETE]);
+    reach(&mut screen, DELETE);
+    for name in [Named::Enter, Named::Space, Named::Delete] {
+        held(&mut screen, name);
+        assert!(asks(&screen), "{name:?}");
+    }
+    screen.key("delete");
+    assert!(asks(&screen));
+    screen.key("enter");
+    screen.wait("the file to go", |app| app.jobs.is_empty());
+    assert!(!screen.path("alpha.txt").exists());
+}
+
+#[test]
+fn a_held_delete_key_acts_once() {
+    let mut screen = Screen::new();
+    screen.select(&["alpha.txt"]);
+    screen.key("delete");
+    screen.wait("the trash", |app| app.jobs.is_empty());
+    screen.select(&["beta.txt"]);
+    for _ in 0..5 {
+        held(&mut screen, Named::Delete);
+    }
+    assert!(screen.app.jobs.is_empty() && screen.path("beta.txt").exists());
 }
 
 fn with_leftovers(home: &Path) {

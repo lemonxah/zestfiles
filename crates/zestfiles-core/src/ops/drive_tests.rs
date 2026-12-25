@@ -523,6 +523,62 @@ fn a_drive_without_a_trash_is_asked_about_once() {
     assert_eq!(names(&bin.world.from), [""; 0]);
 }
 
+struct Plugged {
+    asked: Asked,
+    mounted: Arc<Mutex<Vec<PathBuf>>>,
+    drive: PathBuf,
+}
+
+impl Observer for Plugged {
+    fn progress(&self, _: &Progress) {}
+
+    fn conflict(&self, conflict: &Conflict) -> Decision {
+        self.asked.conflict(conflict)
+    }
+
+    fn failure(&self, path: &Path, error: &Error) -> OnFailure {
+        self.asked.failure(path, error)
+    }
+
+    fn question(&self, question: &Question) -> Answered {
+        self.mounted.lock().unwrap().push(self.drive.clone());
+        self.asked.question(question)
+    }
+}
+
+#[test]
+fn a_drive_that_comes_while_the_question_is_open_keeps_the_items() {
+    let mut bin = bin();
+    let paths = vec![bin.world.file("a", "a"), bin.world.file("d/b", "b")];
+    let mounted = Arc::new(Mutex::new(Vec::new()));
+    let source = mounted.clone();
+    bin.trash = Trash::following("/proc/zestfiles/Trash".into(), move || {
+        source.lock().unwrap().clone()
+    });
+    let observer = Plugged {
+        asked: Asked::one(Reply::Delete),
+        mounted: mounted.clone(),
+        drive: bin.world.from.clone(),
+    };
+    let outcome = trash_with(&bin.trash, &paths, &Control::new(), &observer).unwrap();
+    assert_eq!(observer.asked.questions().len(), 1);
+    assert!(outcome.failed.is_empty() && outcome.skipped.is_empty());
+    assert_eq!(outcome.changes.len(), 2);
+    let kept: Vec<String> = bin
+        .trash
+        .list()
+        .unwrap()
+        .into_iter()
+        .map(|trashed| text(trashed.item.file))
+        .collect();
+    assert_eq!(kept.len(), 2);
+    assert!(kept.contains(&"a".into()) && kept.contains(&"b".into()));
+
+    let later = bin.world.file("later", "c");
+    let outcome = bin.put(&[later], &Asked::default());
+    assert_eq!(outcome.changes.len(), 1);
+}
+
 #[test]
 fn an_unanswered_question_deletes_nothing() {
     let bin = bin();

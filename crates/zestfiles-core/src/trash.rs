@@ -2,6 +2,7 @@ mod old;
 
 pub use old::Erased;
 
+use crate::common::is_writable;
 use crate::ops::{
     Engine, Numbered, Transfer, exists, explain, fit, free, label, lstat, name_of, names_in,
     protect, relocate, remove_tree, tidy, transfer_exact,
@@ -82,12 +83,17 @@ impl Store {
     }
 
     fn is_possible(&self) -> bool {
-        let place = if exists(&self.root) {
-            self.is_sound(&self.root).then_some(self.root.as_path())
-        } else {
-            self.root.parent()
-        };
-        place.is_some_and(crate::common::is_writable)
+        if !exists(&self.root) {
+            return self.root.parent().is_some_and(is_writable);
+        }
+        self.is_sound(&self.root)
+            && [self.files(), self.infos()].iter().all(|folder| {
+                if exists(folder) {
+                    self.is_sound(folder) && is_writable(folder)
+                } else {
+                    is_writable(&self.root)
+                }
+            })
     }
 
     fn prepare(&self) -> io::Result<()> {
@@ -592,7 +598,7 @@ impl Trash {
         let Ok(here) = device(&folder) else {
             return false;
         };
-        crate::common::is_writable(&folder)
+        is_writable(&folder)
             && !device(&self.home).is_ok_and(|home| home == here)
             && !stores_for(mounts, &folder, here, device)
                 .iter()
@@ -886,6 +892,112 @@ mod tests {
         assert_eq!(place.trash.restore(&item).unwrap(), path);
         place.put_on_disk(&other).unwrap();
         assert_eq!(place.trash.empty(&Control::new()).unwrap(), 1);
+    }
+
+    fn asks_first(place: &Place, path: &Path) -> bool {
+        let paths = [path.to_path_buf()];
+        !place.trash.refused_by(&paths, &place.device()).is_empty()
+    }
+
+    fn agrees(state: &str, change: impl FnOnce(&Path, &Path)) -> bool {
+        let place = place();
+        let path = place.file("disk/folder/a.txt", "a");
+        let (disk, own) = (place.base.join("disk"), place.own());
+        change(&disk, &own);
+        let asks = asks_first(&place, &path);
+        let result = place.put_on_disk(&path);
+        for folder in [&disk, &own, &own.join("files"), &own.join("info")] {
+            if folder.is_dir() && !folder.is_symlink() {
+                chmod(folder, 0o700);
+            }
+        }
+        match result {
+            Ok(item) => assert!(!asks && exists(&item.file), "{state}"),
+            Err(Error::NoTrash(_)) => assert!(asks && exists(&path), "{state}"),
+            Err(error) => panic!("{state}: {error}"),
+        }
+        !asks
+    }
+
+    #[test]
+    fn deleting_is_offered_only_when_the_trash_of_the_drive_cannot_be_used() {
+        if rustix::process::geteuid().is_root() {
+            return;
+        }
+        let made = |own: &Path| {
+            fs::create_dir_all(own.join("files")).unwrap();
+            fs::create_dir_all(own.join("info")).unwrap();
+        };
+        assert!(agrees("no trash yet", |_, _| {}));
+        assert!(agrees("a trash", |_, own| made(own)));
+        assert!(agrees("an empty trash folder", |_, own| {
+            fs::create_dir(own).unwrap();
+        }));
+        assert!(agrees(
+            "a trash on a drive with a closed top",
+            |disk, own| {
+                made(own);
+                chmod(disk, 0o500);
+            }
+        ));
+        assert!(agrees("a closed folder around an open trash", |_, own| {
+            made(own);
+            chmod(own, 0o500);
+        }));
+        assert!(agrees("a shared trash", |disk, _| {
+            let shared = disk.join(".Trash");
+            fs::create_dir(&shared).unwrap();
+            chmod(&shared, 0o1777);
+            chmod(disk, 0o500);
+        }));
+
+        assert!(!agrees("a closed top without a trash", |disk, _| {
+            chmod(disk, 0o500);
+        }));
+        assert!(!agrees(
+            "a shared trash without the sticky bit",
+            |disk, _| {
+                fs::create_dir(disk.join(".Trash")).unwrap();
+                chmod(disk, 0o500);
+            }
+        ));
+        assert!(!agrees("a file in place of the trash", |_, own| {
+            fs::write(own, "").unwrap();
+        }));
+        assert!(!agrees("a link in place of the trash", |disk, own| {
+            fs::create_dir(disk.join("elsewhere")).unwrap();
+            std::os::unix::fs::symlink("elsewhere", own).unwrap();
+        }));
+        assert!(!agrees("a closed trash without folders", |_, own| {
+            fs::create_dir(own).unwrap();
+            chmod(own, 0o500);
+        }));
+        assert!(!agrees("a closed trash without one folder", |_, own| {
+            fs::create_dir_all(own.join("files")).unwrap();
+            chmod(own, 0o500);
+        }));
+        for (name, other) in [("files", "info"), ("info", "files")] {
+            assert!(!agrees("a file in the trash", |_, own| {
+                fs::create_dir_all(own.join(other)).unwrap();
+                fs::write(own.join(name), "").unwrap();
+            }));
+        }
+    }
+
+    #[test]
+    fn deleting_is_offered_only_while_the_drive_is_not_known() {
+        let mut place = place();
+        let mounted = Arc::new(Mutex::new(Vec::new()));
+        let source = mounted.clone();
+        place.trash = Trash::following(place.base.join("data/Trash"), move || {
+            source.lock().unwrap().clone()
+        });
+        let path = place.file("disk/a.txt", "a");
+        assert!(asks_first(&place, &path));
+        mounted.lock().unwrap().push(place.base.join("disk"));
+        assert!(!asks_first(&place, &path));
+        mounted.lock().unwrap().clear();
+        assert!(asks_first(&place, &path));
     }
 
     #[test]
