@@ -81,6 +81,10 @@ fn is_fish(words: &[String]) -> bool {
     words.iter().rev().find_map(|word| shell(word)) == Some("fish")
 }
 
+pub(crate) fn takes_other_quotes(words: &[String]) -> bool {
+    takes_script(words) && is_fish(words)
+}
+
 pub(super) fn base(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }
@@ -929,6 +933,16 @@ mod tests {
             "$SHELL -c",
         ] {
             assert!(script(line), "{line}");
+            assert!(!takes_other_quotes(&split(line).unwrap()), "{line}");
+        }
+        for (line, other) in [
+            ("fish -c", true),
+            ("env A=1 /usr/bin/fish -l -c", true),
+            ("fish", false),
+            ("fish -c script", false),
+            ("fish -c script sh -c", false),
+        ] {
+            assert_eq!(takes_other_quotes(&split(line).unwrap()), other, "{line}");
         }
         for line in ["", "sh", "sh -x", "tar -c", "sh -c script", "wc -c"] {
             assert!(!script(line), "{line}");

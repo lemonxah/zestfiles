@@ -275,6 +275,17 @@ pub fn command_args(
     if app.terminal && terminal.is_empty() {
         return Err(terminal::no_terminal());
     }
+    let unsafe_place = !files.is_empty()
+        && words
+            .iter()
+            .enumerate()
+            .any(|(index, word)| names_file(word) && shell::takes_other_quotes(&words[..index]));
+    if unsafe_place {
+        return Err(Error::Invalid(format!(
+            "The start command of {} uses file names in a place where they are not safe",
+            app.name
+        )));
+    }
     let words: Vec<(String, bool)> = words
         .iter()
         .enumerate()
@@ -308,6 +319,10 @@ fn codes(word: &str) -> Vec<char> {
 
 fn takes_file(code: char) -> bool {
     matches!(code, 'f' | 'F' | 'u' | 'U')
+}
+
+fn names_file(word: &str) -> bool {
+    codes(word).into_iter().any(takes_file)
 }
 
 fn batches<'a>(words: &[(String, bool)], files: &'a [PathBuf]) -> Vec<&'a [PathBuf]> {
@@ -344,7 +359,7 @@ fn arguments(app: &App, words: &[(String, bool)], files: &[PathBuf]) -> Result<V
     let mut passed = false;
     for (word, script) in words {
         let used = codes(word);
-        let has_file = used.iter().any(|code| takes_file(*code));
+        let has_file = names_file(word);
         passed |= has_file;
         if *script && !used.is_empty() {
             argv.push(script_argument(app, word, files)?.into());
@@ -944,6 +959,23 @@ mod tests {
             [["sh", "-c", "echo 'Test App' '--icon' 'test-icon' %"]]
         );
         assert!(command_lines(&app("sh -c 'x $%f'"), &paths(&["/a"]), &[]).is_err());
+    }
+
+    #[test]
+    fn names_are_not_put_into_a_script_with_other_quotes() {
+        let files = paths(&[r"/a\'; rm -rf ~ #"]);
+        for exec in ["fish -c 'view %f'", "env A=1 fish -l -c \"view %U\""] {
+            let error = command_lines(&app(exec), &files, &[]).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "The start command of Test App uses file names in a place where they are not safe"
+            );
+            command_lines(&app(exec), &[], &[]).unwrap();
+        }
+        assert_eq!(
+            lines("fish -c 'view $argv' %f", &["/a b"]),
+            [["fish", "-c", "view $argv", "/a b"]]
+        );
     }
 
     #[test]

@@ -1,5 +1,5 @@
 use super::desktop::{self, Desktop};
-use super::{App, Apps, arguments, codes, takes_file, terminal};
+use super::{App, Apps, arguments, names_file, terminal};
 use crate::actions::shell;
 use crate::process::{find_program, spawn_detached};
 use crate::{Error, IoContext, Kind, Result, mime};
@@ -256,7 +256,7 @@ fn address_line(apps: &Apps, address: &str, prefix: &[String]) -> Option<Vec<OsS
     let words = shell::split(&app.exec)?;
     let mut passed = false;
     for (index, word) in words.iter().enumerate() {
-        if codes(word).iter().any(|code| takes_file(*code)) {
+        if names_file(word) {
             if shell::takes_script(&words[..index]) {
                 return None;
             }

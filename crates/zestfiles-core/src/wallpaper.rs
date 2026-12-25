@@ -72,6 +72,9 @@ fn own_command(configured: &str, file: &Path) -> Result<Command> {
     let mut command = Command::new(fill(words.first().map_or("", String::as_str), file));
     for (index, word) in words.iter().enumerate().skip(1) {
         if word.contains(PLACEHOLDER) && shell::takes_script(&words[..index]) {
+            if shell::takes_other_quotes(&words[..index]) {
+                return Err(unsafe_place());
+            }
             command.arg(script(word, file)?);
         } else {
             command.arg(fill(word, file));
@@ -90,11 +93,13 @@ fn script(word: &str, file: &Path) -> Result<String> {
         '%' => Some(Vec::new()),
         _ => None,
     })
-    .map_err(|_| {
-        Error::Invalid(format!(
-            "The wallpaper command uses {PLACEHOLDER} in a place where file names are not safe"
-        ))
-    })
+    .map_err(|_| unsafe_place())
+}
+
+fn unsafe_place() -> Error {
+    Error::Invalid(format!(
+        "The wallpaper command uses {PLACEHOLDER} in a place where file names are not safe"
+    ))
 }
 
 fn fill(word: &str, file: &Path) -> OsString {
@@ -450,12 +455,13 @@ mod tests {
                 assert!(!marker.exists(), "{script}");
             }
         }
-        let error = desk
-            .set("sh -c 'show $(({file}))'", &desk.picture("x.png"))
-            .unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "The wallpaper command uses {file} in a place where file names are not safe"
-        );
+        for command in ["sh -c 'show $(({file}))'", "fish -c 'show {file}'"] {
+            let error = desk.set(command, &desk.picture("x.png")).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "The wallpaper command uses {file} in a place where file names are not safe",
+                "{command}"
+            );
+        }
     }
 }
