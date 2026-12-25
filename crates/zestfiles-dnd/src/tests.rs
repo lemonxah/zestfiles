@@ -1984,3 +1984,32 @@ fn our_own_files_are_not_listed_again() {
         );
     }
 }
+
+#[test]
+fn a_token_activates_the_right_window() {
+    let Some(rig) = Rig::new(Style::Strict) else {
+        return;
+    };
+    let (_first, _) = rig.attach(0);
+    let (second, _) = rig.attach(1);
+    second.activate("a\0b".into());
+    second.activate("token-1".into());
+    rig.server.wait_until("the activation", |state| {
+        state.activations == [("token-1".to_string(), 1)]
+    });
+}
+
+#[test]
+fn a_compositor_without_activation_is_no_problem() {
+    let globals = Globals {
+        activation: false,
+        ..Globals::default()
+    };
+    let Some(mut rig) = Rig::with(Style::Strict, globals) else {
+        return;
+    };
+    let (handle, events) = rig.attach(0);
+    handle.activate("token-1".into());
+    rig.sync();
+    events.assert_silent();
+}

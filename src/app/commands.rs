@@ -55,6 +55,8 @@ impl App {
                     self.config.behaviour.terminal.clone(),
                 ));
             }
+            Command::SetWallpaper => self.set_wallpaper(),
+            Command::MoveTabToWindow => self.move_to_window(self.active),
             Command::Back => self.step_history(id, false),
             Command::Forward => self.step_history(id, true),
             Command::Up => self.go_up(id),

@@ -2,7 +2,7 @@ use super::page::{Page, named, text};
 use crate::app::ids;
 use crate::ui::kit::{self, Element};
 use iced::widget::column;
-use zestfiles_core::config::{Executables, StartIn};
+use zestfiles_core::config::{Executables, OpenFoldersIn, StartIn};
 use zestfiles_core::format::count;
 
 const DELAYS: [u64; 7] = [0, 5, 10, 30, 60, 300, 1800];
@@ -36,9 +36,33 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a> {
                     vec![
                         named(StartIn::Home, "The home folder"),
                         named(StartIn::LastSession, "The last tabs"),
+                        named(StartIn::Folder, "The start folder"),
                     ],
                     behaviour.start_in,
                     |config, start| config.behaviour.start_in = start,
+                ),
+                start_folder(page),
+                page.pick(
+                    text(
+                        "behaviour.open-folders-in",
+                        "Folders from other programs open in",
+                        "Also folders given on the command line"
+                    ),
+                    vec![
+                        named(OpenFoldersIn::Window, "A new window"),
+                        named(OpenFoldersIn::Tab, "A tab of the last window"),
+                    ],
+                    behaviour.open_folders_in,
+                    |config, open| config.behaviour.open_folders_in = open,
+                ),
+                page.toggle(
+                    text(
+                        "behaviour.confirm-close-tabs",
+                        "Ask before closing a window with several tabs",
+                        ""
+                    ),
+                    behaviour.confirm_close_tabs,
+                    |config, on| config.behaviour.confirm_close_tabs = on,
                 ),
                 page.toggle(
                     text("behaviour.single-click", "Open with a single click", ""),
@@ -124,10 +148,49 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a> {
                     behaviour.notify_after_seconds,
                     |config, seconds| config.behaviour.notify_after_seconds = seconds,
                 ),
+                wallpaper(page),
             ],
         ),
     ]
     .into()
+}
+
+fn start_folder(page: Page<'_>) -> Element<'_> {
+    page.setting(
+        text(
+            "behaviour.start-folder",
+            "Start folder",
+            "Used when new windows show the start folder",
+        ),
+        false,
+        kit::input(
+            page.style(),
+            ids::setting("behaviour.start-folder:input"),
+            "~/Work",
+            &page.config().behaviour.start_folder,
+            move |text| page.change(|config| config.behaviour.start_folder = text),
+        )
+        .into(),
+    )
+}
+
+fn wallpaper(page: Page<'_>) -> Element<'_> {
+    page.setting(
+        text(
+            "behaviour.wallpaper-command",
+            "Set as wallpaper",
+            "A command, such as feh --bg-fill {file}",
+        ),
+        false,
+        kit::input(
+            page.style(),
+            ids::setting("behaviour.wallpaper-command:input"),
+            "Automatic",
+            &page.config().behaviour.wallpaper_command,
+            move |text| page.change(|config| config.behaviour.wallpaper_command = text),
+        )
+        .into(),
+    )
 }
 
 fn terminal(page: Page<'_>) -> Element<'_> {

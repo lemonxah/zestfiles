@@ -471,6 +471,14 @@ fn behaviour(behaviour: &mut Behaviour) -> impl FnOnce(&mut Fields) {
             &mut behaviour.notify_after_seconds,
             whole(0..=i64::MAX as u64),
         );
+        fields.read("start-folder", &mut behaviour.start_folder, text);
+        fields.read("open-folders-in", &mut behaviour.open_folders_in, choice);
+        fields.read(
+            "confirm-close-tabs",
+            &mut behaviour.confirm_close_tabs,
+            flag,
+        );
+        fields.read("wallpaper-command", &mut behaviour.wallpaper_command, text);
     }
 }
 

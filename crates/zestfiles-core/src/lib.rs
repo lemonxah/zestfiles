@@ -8,8 +8,10 @@ pub mod devices;
 pub mod entry;
 pub mod format;
 pub mod icons;
+pub mod instance;
 pub mod keymap;
 pub mod mime;
+pub mod moved;
 pub mod nav;
 pub mod network;
 pub mod ops;
@@ -28,6 +30,7 @@ pub mod trash;
 pub mod undo;
 pub mod vcs;
 pub mod view;
+pub mod wallpaper;
 pub mod watch;
 
 pub use common::{Control, Error, IoContext, Progress, Result};

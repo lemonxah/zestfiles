@@ -107,6 +107,12 @@ impl NativeDrag {
         })
     }
 
+    pub fn activate(&self, token: String) {
+        if let Some(drag) = self.connection() {
+            drag.activate(token);
+        }
+    }
+
     pub fn accept(&self, action: Option<DropAction>) {
         if let Some(drag) = self.connection() {
             drag.set_target(action.map(to_action));

@@ -3,6 +3,7 @@ use super::menu::MenuEntry;
 use super::message::{
     DragMessage, DropAction, Message, OpenIn, PaneMessage, SidebarItem, SidebarMessage, TabMessage,
 };
+use super::windows::WindowMessage;
 use std::path::{Path, PathBuf};
 use zestfiles_core::Entry;
 use zestfiles_core::config::{Column, Section, ViewMode};
@@ -95,7 +96,7 @@ pub fn command_icon(command: Command) -> &'static str {
     match command {
         Command::Open => "document-open",
         Command::OpenInNewTab => "tab-new",
-        Command::OpenInNewWindow | Command::NewWindow => "window-new",
+        Command::OpenInNewWindow | Command::NewWindow | Command::MoveTabToWindow => "window-new",
         Command::OpenTerminal => "utilities-terminal",
         Command::Back => "go-previous",
         Command::Forward => "go-next",
@@ -123,6 +124,7 @@ pub fn command_icon(command: Command) -> &'static str {
         | Command::Compress => "package-x-generic",
         Command::Properties => "document-properties",
         Command::AddBookmark => "bookmark-new",
+        Command::SetWallpaper => "preferences-desktop-wallpaper",
         Command::Preferences => "preferences-system",
         Command::ConnectServer => "network-server",
         Command::SplitView => "view-split-left-right",
@@ -310,6 +312,9 @@ impl App {
         ]);
         entries.extend(self.action_entries(selected));
         entries.push(MenuEntry::Separator);
+        if one && selected[0].mime.starts_with("image/") {
+            entries.push(self.entry_for(Command::SetWallpaper));
+        }
         entries.push(self.tag_menu(selected));
         if folders {
             entries.push(self.entry_for(Command::AddBookmark));
@@ -679,6 +684,12 @@ impl App {
                 }),
             )
             .when(index + 1 < self.tabs.len()),
+            item(
+                "Move to new window",
+                "window-new",
+                Message::Window(WindowMessage::MoveTab(index)),
+            )
+            .when(several),
             MenuEntry::Separator,
             item(
                 "Close other tabs",

@@ -2,6 +2,7 @@ use crate::app::Start;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use zestfiles_core::moved::OPTION;
 use zestfiles_core::nav::normalise;
 use zestfiles_core::places::{path_to_uri, uri_to_path};
 
@@ -9,6 +10,7 @@ use zestfiles_core::places::{path_to_uri, uri_to_path};
 pub enum Run {
     Window(Start),
     Service,
+    TakeTab,
     Print(String),
     Fail(String),
 }
@@ -21,7 +23,7 @@ to show in its folder, a file:// address, a network address such as
 smb://server/share, or one of trash:, recent:, network: and tag:NAME.
 
 Options:
-  -n, --new-window       Do not restore the last session
+  -n, --new-window       Always open a window, without the last tabs
   -s, --select PATH      Open the folder of PATH and select it
   -p, --properties PATH  Show the properties of PATH
       --service          Answer org.freedesktop.FileManager1 on the session bus
@@ -71,6 +73,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>, current: &Path) -> Run
             }
             "-n" | "--new-window" => start.fresh = true,
             "--service" => service = true,
+            OPTION => return Run::TakeTab,
             "-s" | "--select" | "-p" | "--properties" => {
                 let Some(path) = attached.or_else(|| arguments.next()) else {
                     return Run::Fail(format!("{name} needs a path"));

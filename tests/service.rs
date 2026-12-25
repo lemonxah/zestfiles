@@ -149,10 +149,7 @@ fn every_method_starts_the_browser() {
             service.call(method, &["file:///tmp/a%20b"], id).unwrap();
             assert_eq!(
                 service.launched(),
-                (
-                    vec!["--new-window".into(), argument.into()],
-                    (!id.is_empty()).then(|| id.into())
-                )
+                (vec![argument.into()], (!id.is_empty()).then(|| id.into()))
             );
         }
         service.call("ShowItems", &["rubbish", "/tmp"], "").unwrap();

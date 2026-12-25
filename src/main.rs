@@ -22,6 +22,13 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Run::TakeTab => match zestfiles::shell::take_tab() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("zestfiles: {error}");
+                ExitCode::FAILURE
+            }
+        },
         Run::Window(start) => match zestfiles::shell::run(start) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {

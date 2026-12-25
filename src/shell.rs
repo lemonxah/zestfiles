@@ -1,5 +1,6 @@
 use crate::app::effect::{Effect, Emit, Env, Runtime};
 use crate::app::message::{DragMessage, DropZone, Message};
+use crate::app::windows::{self, WindowMessage};
 use crate::app::{App, Start, ids};
 use crate::drag_icon;
 use crate::native_drag::NativeDrag;
@@ -10,15 +11,19 @@ use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key};
 use iced::widget::{Id, operation, selector};
 use iced::{Event, Rectangle, Size, Subscription, Task, event, window};
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 use zestfiles_core::config::Config;
+use zestfiles_core::instance::{self, Instance};
+use zestfiles_core::moved;
 use zestfiles_core::session::Session;
 
 pub struct Shell {
     pub app: App,
     runtime: Runtime,
     drag: NativeDrag,
+    instance: Option<Instance>,
 }
 
 pub fn translate(event: &Event, status: event::Status, id: window::Id) -> Option<Message> {
@@ -88,7 +93,21 @@ impl Shell {
         let app = App::new(env, config, session, start);
         let drag = NativeDrag::default();
         drag.set_scale(app.config.appearance.scale);
-        (Self { app, runtime, drag }, receiver)
+        let shell = Self {
+            app,
+            runtime,
+            drag,
+            instance: None,
+        };
+        (shell, receiver)
+    }
+
+    pub fn listen(&mut self, folder: &Path) {
+        let emit = self.runtime.emit.clone();
+        self.instance = Instance::listen(folder, move |request| {
+            emit(Message::Window(WindowMessage::Asked(Box::new(request))));
+        })
+        .ok();
     }
 
     pub fn begin(&mut self, receiver: UnboundedReceiver<Message>) -> Task<Message> {
@@ -98,6 +117,11 @@ impl Shell {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         if let Message::Opened(id) = message {
             return self.drag.connect(id, self.runtime.emit.clone());
+        }
+        if matches!(message, Message::Focused(true))
+            && let Some(instance) = &self.instance
+        {
+            instance.touch();
         }
         self.app.now = Instant::now();
         self.app.handle(message);
@@ -171,7 +195,17 @@ impl Shell {
                 self.drag.accept(action);
                 Task::none()
             }
+            Effect::Attention(_) if self.app.focused => Task::none(),
+            Effect::Attention(token) => {
+                if let Some(token) = token {
+                    self.drag.activate(token);
+                }
+                window::latest().and_then(|id| {
+                    window::request_user_attention(id, Some(window::UserAttention::Informational))
+                })
+            }
             Effect::Exit => {
+                self.instance = None;
                 self.runtime.finish();
                 self.drag.disconnect();
                 iced::exit()
@@ -198,10 +232,35 @@ impl Shell {
     }
 }
 
+pub fn take_tab() -> Result<(), Box<dyn std::error::Error>> {
+    let tab = moved::receive(std::io::stdin().lock(), std::io::stdout().lock())?;
+    run(Start {
+        fresh: true,
+        tab: Some(Box::new(tab)),
+        ..Start::default()
+    })?;
+    Ok(())
+}
+
+fn joins_a_window(config: &Config, start: &Start, home: &Path, meeting: Option<&Path>) -> bool {
+    let current = std::env::current_dir().unwrap_or_else(|_| home.to_path_buf());
+    match (meeting, windows::request(config, start, &current, home)) {
+        (Some(folder), Some(mut request)) => {
+            request.token = std::env::var(crate::service::TOKEN).ok();
+            instance::hand_over(folder, &request)
+        }
+        _ => false,
+    }
+}
+
 pub fn run(start: Start) -> iced::Result {
     let env = Env::system();
     let (config, warnings) = zestfiles_core::config::load(&env.config_file)
         .unwrap_or_else(|error| (Config::default(), vec![error.to_string()]));
+    let meeting = instance::folder();
+    if joins_a_window(&config, &start, &env.home, meeting.as_deref()) {
+        return Ok(());
+    }
     let session = zestfiles_core::session::load(&env.session_file);
     let size = Size::new(session.width, session.height);
     let first = Mutex::new(Some((env, config, session, start, warnings)));
@@ -224,6 +283,9 @@ pub fn run(start: Start) -> iced::Result {
             let (mut shell, receiver) = Shell::new(env, config, session, start);
             for warning in warnings {
                 shell.app.toast(crate::app::ToastKind::Error, warning);
+            }
+            if let Some(folder) = &meeting {
+                shell.listen(folder);
             }
             let task = shell.begin(receiver);
             (shell, task)

@@ -3,6 +3,7 @@ use crate::app::message::{
     DropAction, DropZone, Dropped, Failure, Generation, JobDone, JobId, JobMessage, Listing,
     Loaded, Message, OpenIn, PaneId, PaneMessage,
 };
+use crate::app::windows::WindowMessage;
 use iced::Point;
 use iced::widget::Id;
 use std::collections::VecDeque;
@@ -20,6 +21,7 @@ use zestfiles_core::clipboard::{self, Contents, Files};
 use zestfiles_core::config::{self, Config};
 use zestfiles_core::devices::{self, Device};
 use zestfiles_core::icons::IconTheme;
+use zestfiles_core::moved::{self, MovedTab};
 use zestfiles_core::nav::{self, Location};
 use zestfiles_core::network::{self, Attempt, Credentials, Share};
 use zestfiles_core::ops::{self, Conflict, Decision, Observer, OnFailure, Resolution, Transfer};
@@ -33,7 +35,7 @@ use zestfiles_core::undo::{self, Record};
 use zestfiles_core::watch::Watcher;
 use zestfiles_core::{
     Control, Entry, Error, Kind, Progress, actions, apps, entry, icons, preview, process,
-    properties, tags, theme, vcs,
+    properties, tags, theme, vcs, wallpaper,
 };
 
 #[derive(Clone, Debug)]
@@ -187,6 +189,12 @@ pub enum Effect {
         terminal: String,
     },
     NewWindow(Option<String>),
+    MoveTab(u64, Box<MovedTab>),
+    Attention(Option<String>),
+    Wallpaper {
+        command: String,
+        file: PathBuf,
+    },
     CopyFiles(Files),
     CopyText(String),
     ReadClipboard {
@@ -370,6 +378,7 @@ impl Drop for Pending {
 
 const THUMB_WORKERS: usize = 6;
 const SAVE_DELAY: Duration = Duration::from_millis(400);
+const WINDOW_LIMIT: Duration = Duration::from_secs(10);
 pub const MOUNTS: &str = "/proc/self/mountinfo";
 pub const DISKS: &str = "/dev/disk/by-uuid";
 
@@ -903,6 +912,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         | Effect::StartDrag(_)
         | Effect::AcceptDrop(_)
         | Effect::Exit
+        | Effect::Attention(_)
         | Effect::Watch(_)
         | Effect::Thumbnails(_)
         | Effect::LoadConfig
@@ -1162,6 +1172,24 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
                             )
                         }),
                 );
+            }
+        }
+        Effect::MoveTab(id, tab) => {
+            let result = if env.system {
+                std::env::current_exe()
+                    .map_err(|error| Error::Invalid(error.to_string()))
+                    .and_then(|program| moved::send(&program, &tab, WINDOW_LIMIT))
+            } else {
+                Ok(())
+            };
+            emit(Message::Window(WindowMessage::TabMoved(
+                id,
+                result.map_err(Failure::from),
+            )));
+        }
+        Effect::Wallpaper { command, file } => {
+            if env.system || !command.is_empty() {
+                launched(wallpaper::set(&command, &file));
             }
         }
         Effect::CopyFiles(files) => {

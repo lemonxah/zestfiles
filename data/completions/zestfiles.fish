@@ -1,4 +1,4 @@
-complete -c zestfiles -s n -l new-window -d 'Do not restore the last session'
+complete -c zestfiles -s n -l new-window -d 'Always open a window, without the last tabs'
 complete -c zestfiles -s s -l select -r -F -d 'Open the folder of a path and select it'
 complete -c zestfiles -s p -l properties -r -F -d 'Show the properties of a path'
 complete -c zestfiles -l service -f -d 'Answer org.freedesktop.FileManager1 on the session bus'

@@ -6,7 +6,7 @@ _zestfiles_locations() {
 
 _zestfiles() {
     _arguments -s -S \
-        '(-n --new-window)'{-n,--new-window}'[do not restore the last session]' \
+        '(-n --new-window)'{-n,--new-window}'[always open a window, without the last tabs]' \
         '*'{-s,--select=}'[open the folder of a path and select it]:path:_files' \
         '*'{-p,--properties=}'[show the properties of a path]:path:_files' \
         '(-)--service[answer org.freedesktop.FileManager1 on the session bus]' \

@@ -178,6 +178,13 @@ impl DragAndDrop {
         });
     }
 
+    pub fn activate(&self, token: String) {
+        self.window.worker.send(Command::Activate {
+            id: self.window.id,
+            token,
+        });
+    }
+
     pub fn incoming(&self) -> Option<Incoming> {
         self.window
             .incoming

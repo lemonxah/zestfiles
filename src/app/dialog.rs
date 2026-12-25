@@ -18,6 +18,7 @@ pub enum Confirm {
     Delete(Vec<PathBuf>),
     EmptyTrash,
     Close { jobs: usize },
+    CloseTabs { ask_again: bool },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

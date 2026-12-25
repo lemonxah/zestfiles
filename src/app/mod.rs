@@ -18,6 +18,7 @@ pub mod pointer;
 mod sidebar;
 mod tabs;
 pub mod toolbar;
+pub mod windows;
 
 use crate::ui::icons::Icons;
 use crate::ui::style::Style;
@@ -39,6 +40,7 @@ use zestfiles_core::clipboard::Files;
 use zestfiles_core::config::{Config, Section, StartIn};
 use zestfiles_core::devices::{Device, Usage};
 use zestfiles_core::keymap::Keymap;
+use zestfiles_core::moved::MovedTab;
 use zestfiles_core::nav::{self, Input, Location};
 use zestfiles_core::network::{Host, Share, Support};
 use zestfiles_core::places::{Bookmark, Place};
@@ -181,6 +183,7 @@ pub struct Start {
     pub select: Vec<PathBuf>,
     pub properties: bool,
     pub fresh: bool,
+    pub tab: Option<Box<MovedTab>>,
 }
 
 pub const TOOLBAR_HEIGHT: f32 = 48.0;
@@ -242,7 +245,7 @@ impl App {
         app
     }
 
-    fn start(&mut self, start: Start) {
+    fn start(&mut self, mut start: Start) {
         self.effects.extend([
             Effect::LoadIcons(self.config.appearance.icon_theme.clone()),
             Effect::LoadApps,
@@ -272,6 +275,16 @@ impl App {
             }
             self.active = self.session.active.min(self.tabs.len().saturating_sub(1));
         }
+        if let Some(tab) = start.tab.take() {
+            self.take_tab(*tab);
+        }
+        if self.tabs.is_empty() && start.locations.is_empty() && start.select.is_empty() {
+            start.locations.extend(self.start_folder());
+        }
+        self.show(start);
+    }
+
+    fn show(&mut self, start: Start) {
         let mut remote = Vec::new();
         for text in &start.locations {
             let current = std::env::current_dir().unwrap_or_else(|_| self.env.home.clone());
@@ -302,12 +315,13 @@ impl App {
         for paths in folders {
             self.add_tab_showing(paths);
         }
-        if self.tabs.is_empty() {
+        let open = if self.tabs.is_empty() {
             self.add_tab(Location::Path(self.env.home.clone()));
-        }
-        for uri in remote {
-            self.connect(uri, None, message::OpenIn::Here);
-        }
+            message::OpenIn::Here
+        } else {
+            message::OpenIn::NewTab
+        };
+        self.connect_all(remote, open);
         if start.properties {
             let entries: Vec<_> = start
                 .select
@@ -483,7 +497,7 @@ impl App {
             Message::ListClosed => self.list_closed = true,
             Message::CloseRequested => {
                 if self.jobs.is_empty() {
-                    self.close();
+                    self.close_or_ask();
                 } else {
                     let jobs = self.jobs.len();
                     self.dialogs
@@ -560,6 +574,7 @@ impl App {
             }
             Message::Pane(id, message) => self.pane_message(id, message),
             Message::Tab(message) => self.tab_message(message),
+            Message::Window(message) => self.window_message(message),
             Message::Sidebar(message) => self.sidebar_message(message),
             Message::Dialog(message) => self.dialog_message(message),
             Message::Menu(message) => self.menu_message(message),

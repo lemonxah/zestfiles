@@ -69,11 +69,13 @@ pub fn launch(show: Show, uris: &[String], token: &str) -> Option<Launch> {
         Show::Items => Some("--select"),
         Show::Properties => Some("--properties"),
     };
-    let mut arguments = vec!["--new-window".to_string()];
-    arguments.extend(found.into_iter().map(|uri| match option {
-        Some(option) => format!("{option}={uri}"),
-        None => uri,
-    }));
+    let arguments = found
+        .into_iter()
+        .map(|uri| match option {
+            Some(option) => format!("{option}={uri}"),
+            None => uri,
+        })
+        .collect();
     Some(Launch {
         arguments,
         token: (!token.is_empty()).then(|| token.to_string()),
@@ -181,7 +183,7 @@ mod tests {
     }
 
     #[test]
-    fn folders_open_in_one_new_window() {
+    fn folders_open_together() {
         assert_eq!(
             started(
                 Show::Folders,
@@ -189,7 +191,6 @@ mod tests {
             ),
             Some(Start {
                 locations: vec!["file:///home/me/Music".into(), "file:///tmp/a%20b".into()],
-                fresh: true,
                 ..Start::default()
             })
         );
@@ -211,7 +212,6 @@ mod tests {
             ),
             Some(Start {
                 select: paths(&["/tmp/a b.txt", "/tmp/-c=d"]),
-                fresh: true,
                 ..Start::default()
             })
         );
@@ -224,7 +224,6 @@ mod tests {
             Some(Start {
                 select: paths(&["/tmp/a", "/tmp/b"]),
                 properties: true,
-                fresh: true,
                 ..Start::default()
             })
         );
@@ -279,10 +278,7 @@ mod tests {
             assert_eq!(launch.token.as_deref(), expected);
             let command = command(Path::new("/opt/zestfiles"), &launch);
             assert_eq!(command.get_program(), "/opt/zestfiles");
-            assert_eq!(
-                command.get_args().collect::<Vec<_>>(),
-                ["--new-window", "file:///tmp"]
-            );
+            assert_eq!(command.get_args().collect::<Vec<_>>(), ["file:///tmp"]);
             assert_eq!(
                 command.get_envs().collect::<Vec<_>>(),
                 [(OsStr::new(TOKEN), expected.map(OsStr::new))]

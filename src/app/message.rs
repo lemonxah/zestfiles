@@ -1,6 +1,7 @@
 use crate::app::dialog::DialogMessage;
 use crate::app::menu::MenuMessage;
 use crate::app::pane::SearchForm;
+use crate::app::windows::WindowMessage;
 use crate::ui::pointer::Pointer;
 use iced::keyboard::{Key, Modifiers};
 use iced::{Point, Rectangle, Size};
@@ -101,6 +102,7 @@ pub enum Message {
     CopyText(String),
     Pane(PaneId, PaneMessage),
     Tab(TabMessage),
+    Window(WindowMessage),
     Sidebar(SidebarMessage),
     Dialog(DialogMessage),
     Menu(MenuMessage),

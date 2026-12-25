@@ -650,6 +650,7 @@ impl App {
                         self.start_job(JobSpec::EmptyTrash);
                     }
                     Confirm::Close { .. } => self.handle(Message::CloseNow),
+                    Confirm::CloseTabs { ask_again } => self.close_with_tabs(ask_again),
                 }
             }
             Dialog::New(new) => {

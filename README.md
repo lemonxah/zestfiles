@@ -6,6 +6,7 @@ A file browser for Wayland, written in Rust with iced. The interface is small, s
 
 - Icon, compact and details views, with sorting, grouping, zoom and thumbnails. Every folder can keep its own view
 - Tabs, split view, folder tree and a preview panel for text, pictures, PDF files, archives and media details
+- Tabs can move to a window of their own, and folders from other programs can open as tabs of the open window
 - Sidebar with places, bookmarks, devices, network and tags
 - Copy, move, link, duplicate and delete, with progress, pause, conflict questions, undo and redo
 - Trash shared with other programs, on every disk, with restore
@@ -62,6 +63,7 @@ zestfiles starts other programs for some tasks. Without them only that task is m
 | `rsvg-convert` | librsvg | librsvg2-bin | Thumbnails of SVG files |
 | `ffprobe` | ffmpeg | ffmpeg | Details of audio and video |
 | `git` | git | git | Git status |
+| `zesthue`, `swww`, `awww` or `hyprctl` | swww, hyprland | not packaged | Setting the wallpaper |
 | `avahi-browse` | avahi | avahi-utils | Finding servers on the local network |
 | `notify-send` | libnotify | libnotify-bin | Notifications for long jobs |
 | `gsettings` | glib2 | libglib2.0-bin | Name of the system icon theme |
@@ -78,7 +80,7 @@ to show in its folder, a file:// address, a network address such as
 smb://server/share, or one of trash:, recent:, network: and tag:NAME.
 
 Options:
-  -n, --new-window       Do not restore the last session
+  -n, --new-window       Always open a window, without the last tabs
   -s, --select PATH      Open the folder of PATH and select it
   -p, --properties PATH  Show the properties of PATH
       --service          Answer org.freedesktop.FileManager1 on the session bus
@@ -86,7 +88,7 @@ Options:
   -V, --version          Print the version
 ```
 
-`--select` and `--properties` can be given more than once. Use `--` before a name that starts with `-`. The exit code is 2 when an option is wrong. Every call opens a new window.
+`--select` and `--properties` can be given more than once. Use `--` before a name that starts with `-`. The exit code is 2 when an option is wrong. A call opens a new window. With `open-folders-in = "tab"`, a call with a location adds tabs to the window that was used last instead. `--new-window` always opens a window.
 
 The location bar takes the same locations. `Ctrl+L` starts editing it, and it completes folder names.
 
@@ -129,6 +131,7 @@ The names in the first column are used in `[keys]`.
 | `reopen-tab` | Reopen closed tab | `Ctrl+Shift+T` |
 | `next-tab` | Next tab | `Ctrl+Tab`, `Ctrl+PageDown` |
 | `previous-tab` | Previous tab | `Ctrl+Shift+Tab`, `Ctrl+PageUp` |
+| `move-tab-to-window` | Move tab to new window | |
 | `new-window` | New window | `Ctrl+N` |
 | `close-window` | Close window | `Ctrl+Q` |
 | `split-view` | Split view | `F3` |
@@ -176,6 +179,7 @@ The names in the first column are used in `[keys]`.
 | `toggle-preview` | Show preview | `F11` |
 | `toggle-status-bar` | Show status bar | |
 | `toggle-thumbnails` | Show thumbnails | |
+| `set-wallpaper` | Set as wallpaper | |
 | `add-bookmark` | Add bookmark | `Ctrl+B` |
 | `connect-server` | Connect to server | `Ctrl+K` |
 | `preferences` | Preferences | `Ctrl+,` |
@@ -228,7 +232,7 @@ uri = "smb://media/films"
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `start-in` | `"home"` | What a start without a location opens: `home` or `last-session` |
+| `start-in` | `"home"` | What a start without a location opens: `home`, `last-session` or `folder` for the one in `start-folder` |
 | `single-click` | `false` | Open with one click |
 | `confirm-trash` | `false` | Ask before moving to the trash |
 | `confirm-delete` | `true` | Ask before deleting permanently |
@@ -239,6 +243,10 @@ uri = "smb://media/films"
 | `open-extracted` | `false` | Open the folder after extracting an archive |
 | `ask-on-drop` | `false` | Ask whether to move, copy or link on every drop without a key |
 | `notify-after-seconds` | `10` | Send a notification for jobs that took at least this long when the window has no focus. 0 turns it off |
+| `start-folder` | `""` | Location for `start-in = "folder"`, such as `"~/Work"`. When it is empty or missing, the home folder opens |
+| `open-folders-in` | `"window"` | Where folders from other programs and from the command line open: in a new `window`, or in a `tab` of the window that was used last |
+| `confirm-close-tabs` | `true` | Ask before closing a window with several tabs |
+| `wallpaper-command` | `""` | Command of "Set as wallpaper", such as `"feh --bg-fill {file}"`. See [Wallpaper](#wallpaper) |
 
 ### `[view]`
 
@@ -356,6 +364,12 @@ Values are quoted for the shell, with or without quotes around the placeholder. 
 
 The preferences window can import the custom actions of Thunar from `~/.config/Thunar/uca.xml`.
 
+### Wallpaper
+
+"Set as wallpaper" in the menu of a picture runs `wallpaper-command`. `{file}` in it is replaced by the path of the picture. Without `{file}` the path is added at the end. The command is not run by a shell, so quotes group words but `|` and `$` have no meaning.
+
+When the setting is empty, these are tried in order until one works: `zesthue set`, `swww img`, `awww img`, and hyprpaper through `hyprctl` for every monitor. hyprpaper must be version 0.8 or newer.
+
 ## Themes
 
 Themes are files in `~/.config/zestfiles/themes`. `theme = "ocean"` loads `ocean.toml`:
@@ -461,7 +475,7 @@ just install-service
 
 This adds a file to `~/.local/share/dbus-1/services`, which comes before those of other file browsers. The bus reads it at the next login. `just uninstall-service` removes it.
 
-The service starts when it is called, opens a window for each call, and ends after 60 seconds without one. The windows stay open. The bus must know the Wayland display, which most desktops arrange. If no window opens, run this when the compositor starts:
+The service starts when it is called, opens a window for each call, or tabs with `open-folders-in = "tab"`, and ends after 60 seconds without one. The windows stay open. The bus must know the Wayland display, which most desktops arrange. If no window opens, run this when the compositor starts:
 
 ```sh
 dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP
@@ -506,7 +520,8 @@ just test
 - Tags need a file system with extended attributes
 - Undo does not bring back files that were deleted permanently
 - A window has at most 100 tabs
-- The activation token of other programs is passed on, but new windows do not use it. The compositor decides about the focus
+- A tab that moves to a new window keeps its folder, history, view, filter and selection. A running search does not move
+- The activation token of other programs is passed on. A window that gets new tabs uses it to ask for the focus, new windows do not use it. The compositor decides about the focus
 
 ## Licence
 
