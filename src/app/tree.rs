@@ -68,6 +68,10 @@ impl Tree {
         self.listing = listing;
     }
 
+    pub(super) fn is_listing(&self) -> bool {
+        self.listing
+    }
+
     pub(super) fn reopen(&mut self, other: Self) {
         self.open = other.open;
     }

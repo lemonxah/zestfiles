@@ -617,7 +617,7 @@ pub fn focused_in(screen: &mut Screen, part: Part) -> bool {
 }
 
 pub fn enter(screen: &mut Screen, part: Part) {
-    for _ in 0..8 {
+    for _ in 0..Part::ALL.len() {
         screen.key("f8");
         if focused_in(screen, part) && innermost(screen, part) {
             return;

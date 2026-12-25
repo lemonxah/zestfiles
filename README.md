@@ -106,7 +106,7 @@ zestfiles starts other programs for some tasks. Without them only that task is m
 | `gsettings` | glib2 | libglib2.0-bin | Name of the system icon theme |
 | `xdg-open` | xdg-utils | xdg-utils | Web links when no default web browser is set |
 
-Thumbnails of PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, QOI, TGA and PNM pictures are built in. For other types, such as video, the `.thumbnailer` files of installed programs are used, for example those of ffmpegthumbnailer. Thumbnails are stored in `~/.cache/thumbnails`, which other programs share.
+Thumbnails of PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, QOI, TGA and PNM pictures are built in. For other types, such as video, the `.thumbnailer` files of installed programs are used, for example those of ffmpegthumbnailer. A program that makes a thumbnail is stopped after 20 seconds, one that reads the details of a file after 10. Both get at most 4 GiB of memory. Thumbnails are stored in `~/.cache/thumbnails`, which other programs share.
 
 ## Use
 
@@ -416,6 +416,8 @@ The names in the first column are used in `[keys]`.
 | `close-window` | Close window | `Ctrl+Q` |
 | `split-view` | Split view | `F3` |
 | `other-pane` | Switch pane | `F6` |
+| `move-split-left` | Move the split left | `Ctrl+Alt+Left` |
+| `move-split-right` | Move the split right | `Ctrl+Alt+Right` |
 | `next-area` | Next area of the window | `F8` |
 | `previous-area` | Previous area of the window | `Shift+F8` |
 | `cut` | Cut | `Ctrl+X` |
@@ -496,6 +498,8 @@ These keys cannot be changed. The shortcut page of the preferences (`F1`) lists 
 | Move inside an area of the window | Arrow keys, Home, End, Tab, Shift+Tab |
 | Go back to the files | Escape in another area |
 | Open or close a folder of the tree or a section of the sidebar | Right, Left |
+| Move the column with the ring in the headers of the details view | Shift+Left, Shift+Right |
+| Change the width of the column with the ring | Ctrl+Left, Ctrl+Right |
 | Go to the next or previous control of a dialog | Tab, Shift+Tab |
 | Press the control with the ring | Space, Enter |
 | Change a list or a slider with the ring | Arrow keys, Home, End, PageUp, PageDown |
@@ -504,12 +508,13 @@ The current item has a thin outline when it is not selected or when several item
 
 ### Keyboard use without a mouse
 
-- `F8` and `Shift+F8` go to the next and previous area: sidebar, toolbar, path bar, tabs, search and filter bar, running tasks, messages, files. Areas that are not shown are left out. In the small window for running tasks, `Tab` also goes to the buttons
+- `F8` and `Shift+F8` go to the next and previous area: sidebar, toolbar, path bar, tabs, search and filter bar, headers of the columns, running tasks, messages, files. Areas that are not shown are left out. In the small window for running tasks, `Tab` also goes to the buttons
 - A ring in the accent colour marks the control that takes the keys. It appears after a key and goes with a click
 - In the sidebar, `Enter` opens a row, and `Ctrl+Enter`, `Shift+Enter`, `Menu` and `Ctrl+M` open it in a tab or window, show its menu, and mount or unmount it. `F2` renames a bookmark, a saved search, a folder of the tree or a tag. A saved search opens in a tab in place of a window
 - In the toolbar, `Menu` on Back or Forward shows the list of visited places
 - In the path bar, `Enter` opens the folder, `Menu` shows its menu, and `F2` renames it
 - In the tabs, `Enter` goes to the tab, `Ctrl+W` closes the tab with the ring, and `Menu` shows its menu
+- In the headers of the details view, `Enter` sorts by the column, `Shift` with `Left` or `Right` moves it, `Ctrl` with `Left` or `Right` changes its width, and `Menu` shows the columns to choose from
 - Outside the files, keys that act on selected files do nothing, so that a file is not deleted by mistake
 - The button with the eye beside a password shows and hides what was typed, for the passwords of servers, archives and drives. `Tab` goes to it from the field, and `Space` presses it. The next dialog hides the password again
 - In a dialog, a button that deletes or replaces files is never the first one that `Tab` or `Shift+Tab` reaches. `Enter` in a text field confirms the dialog
@@ -1052,7 +1057,7 @@ The scripts in `pkg` build the packages in containers and need podman or docker.
 - Undo knows the last 100 changes made in the window. It does not bring back files that were deleted permanently or replaced
 - Recent lists the last 200 files
 - Characters in names that turn the direction of the text are shown as `�`
-- Recent and tag lists show changes made in the same window. Changes of other programs appear after a reload (`F5`)
+- Tag lists follow changes of other programs in the folders of the files shown, up to 256 folders. A file that another program tags in another folder appears after a reload (`F5`)
 - Launchers show their name in the list, but sorting, search and renaming use the file name. The file name is shown when the name in the launcher looks like that of another type of file. On network folders the file name is always shown
 - An icon file named by a launcher is shown only when it belongs to an installed program
 - Tasks of different windows do not wait for each other
@@ -1062,7 +1067,7 @@ The scripts in `pkg` build the packages in containers and need podman or docker.
 - Leftovers on network drives and in read-only folders are not offered for removal
 - `keep-awake` needs logind. It does not stop the computer from sleeping when the lid is closed
 - A window has at most 100 tabs
-- The status bar, the headers of the columns and the borders between the panels need a mouse. Zoom, sorting and the parts of the window have commands or are in menus and preferences
+- The status bar and the borders beside the sidebar and the preview do not take keys. Zoom, the filter and hidden files have shortcuts, and the widths are in the preferences
 - A search shows at most 100000 results
 - A search for contents reads the first 64 MiB of text of each file and stops after 20 seconds for a PDF or office file. doc, xls, ppt and files with a password are not read
 - "Everywhere" leaves out network folders and file systems in memory

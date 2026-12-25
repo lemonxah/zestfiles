@@ -6,6 +6,7 @@ use super::pane::Pane;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use zestfiles_core::config::Config;
+use zestfiles_core::nav::Location;
 use zestfiles_core::search::{Area, Hit, Query};
 use zestfiles_core::undo::Change;
 use zestfiles_core::{Control, Entry};
@@ -79,7 +80,7 @@ pub(super) fn is_under(path: &Path, folders: &HashSet<PathBuf>) -> bool {
 impl Pane {
     pub fn result_folders(&self) -> HashSet<&Path> {
         let mut folders = HashSet::new();
-        if self.is_asking() {
+        if self.is_asking() || matches!(self.location(), Location::Recent | Location::Tag(_)) {
             for entry in &self.entries {
                 folders.extend(entry.path.parent());
                 if folders.len() >= WATCHED {

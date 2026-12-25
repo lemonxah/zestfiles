@@ -48,6 +48,14 @@ pub fn search<'a>(app: &'a App, pane: &'a Pane, content: impl Into<Element<'a>>)
     area
 }
 
+pub fn columns<'a>(app: &'a App, pane: &'a Pane, content: impl Into<Element<'a>>) -> Area<'a> {
+    let mut area = part(app, Part::Columns, content);
+    if app.pane().id != pane.id {
+        area.id = Id::new("other-columns");
+    }
+    area
+}
+
 pub fn area<'a>(id: Id, content: impl Into<Element<'a>>) -> Area<'a> {
     Area {
         content: content.into(),

@@ -222,6 +222,13 @@ impl App {
         }
     }
 
+    pub(super) fn move_split(&mut self, by: f32) {
+        if self.tab().panes.len() > 1 {
+            let ratio = self.tab().ratio + by;
+            self.tab_message(TabMessage::SplitResized(ratio));
+        }
+    }
+
     pub(super) fn asked_here(&self, open: OpenIn) -> OpenIn {
         match open {
             OpenIn::Here => OpenIn::Pane(self.pane().id),

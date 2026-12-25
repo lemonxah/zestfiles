@@ -512,6 +512,18 @@ impl App {
             PaneMessage::ToggleColumn(column) => self.toggle_column(id, column),
             PaneMessage::MoveColumn { column, by } => self.move_column(id, column, by),
             PaneMessage::PlaceColumn { column, after } => self.place_column(id, column, after),
+            PaneMessage::CarryColumn { column, after } => {
+                self.place_column(id, column, after);
+                self.effects
+                    .push(Effect::Focus(ids::column_button(id, column)));
+            }
+            PaneMessage::WidenColumn(column, width) => {
+                self.resize_column(id, column, width);
+                self.save_config();
+            }
+            PaneMessage::Relooked(generation, relooked) => {
+                self.relooked(id, generation, *relooked);
+            }
             PaneMessage::ColumnMenu(point) => {
                 self.menu = Some(Menu::new(point, self.column_menu()));
             }
@@ -797,6 +809,7 @@ impl App {
         self.load_tags(id);
         self.check_listed(id);
         self.look_at_launchers(id);
+        self.follow_list(id);
     }
 
     pub(super) fn drop_drag(&mut self) -> Option<Drag> {

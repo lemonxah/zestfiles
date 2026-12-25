@@ -20,6 +20,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub mod large;
 
 const PROGRAM_TIME: Duration = Duration::from_secs(20);
+const PROGRAM_MEMORY: u64 = 4 << 30;
 const MAX_SIDE: u32 = 65_535;
 const MAX_ALLOC: u64 = 512 * 1024 * 1024;
 const MAX_FILE: u64 = 512 * 1024 * 1024;
@@ -487,7 +488,11 @@ pub(crate) fn run_within(
                 }
             }
         });
-        let result = process::run(command, &inner);
+        let limits = process::Limits {
+            data: Some(PROGRAM_MEMORY),
+            ..process::Limits::default()
+        };
+        let result = process::run_limited(command, &inner, limits);
         drop(finished);
         (result, watcher.join().unwrap_or(false))
     });
@@ -1588,6 +1593,12 @@ mod tests {
             Duration::from_secs(20),
         );
         assert_eq!(output.unwrap().stdout, b"x\n");
+        let output = run_within(
+            Command::new("sh").args(["-c", "sleep 0.3; ulimit -d"]),
+            &Control::new(),
+            Duration::from_secs(20),
+        );
+        assert_eq!(output.unwrap().stdout, b"4194304\n");
     }
 
     #[test]

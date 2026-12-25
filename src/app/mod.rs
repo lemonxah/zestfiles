@@ -44,6 +44,7 @@ pub mod pointer;
 pub mod questions;
 pub mod quick_look;
 mod recent;
+pub mod relook;
 mod results;
 mod seeker;
 mod sidebar;
@@ -1045,6 +1046,9 @@ impl App {
         paths.extend(self.sidebar.tree_open.iter().cloned());
         for pane in self.tabs.iter().flat_map(|tab| &tab.panes) {
             paths.extend(pane.result_folders().into_iter().map(Path::to_path_buf));
+            if *pane.location() == Location::Recent {
+                paths.push(self.env.recent_file.clone());
+            }
         }
         paths.extend(self.config_paths());
         if self.env.system {

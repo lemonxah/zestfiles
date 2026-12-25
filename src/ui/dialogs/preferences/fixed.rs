@@ -5,7 +5,7 @@ use iced::widget::text::Wrapping;
 use iced::widget::{column, container, row};
 use iced::{Alignment, Length, Padding};
 
-pub const KEYS: [(&str, &str); 15] = [
+pub const KEYS: [(&str, &str); 17] = [
     (
         "Move the selection",
         "Arrow keys, Home, End, PageUp, PageDown",
@@ -41,6 +41,14 @@ pub const KEYS: [(&str, &str); 15] = [
     (
         "Open or close a folder of the tree or a section of the sidebar",
         "Right, Left",
+    ),
+    (
+        "Move the column with the ring in the headers of the details view",
+        "Shift+Left, Shift+Right",
+    ),
+    (
+        "Change the width of the column with the ring",
+        "Ctrl+Left, Ctrl+Right",
     ),
     (
         "Go to the next or previous control of a dialog",

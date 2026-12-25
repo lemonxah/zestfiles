@@ -75,6 +75,8 @@ commands! {
     CloseWindow "close-window" "Close window" ["Ctrl+Q"],
     SplitView "split-view" "Split view" ["F3"],
     OtherPane "other-pane" "Switch pane" ["F6"],
+    MoveSplitLeft "move-split-left" "Move the split left" ["Ctrl+Alt+Left"],
+    MoveSplitRight "move-split-right" "Move the split right" ["Ctrl+Alt+Right"],
     NextArea "next-area" "Next area of the window" ["F8"],
     PreviousArea "previous-area" "Previous area of the window" ["Shift+F8"],
     Cut "cut" "Cut" ["Ctrl+X"],

@@ -13,6 +13,7 @@ use crate::app::lookups::LookupMessage;
 use crate::app::menu::MenuMessage;
 use crate::app::pane::SearchForm;
 use crate::app::quick_look::QuickLookMessage;
+use crate::app::relook::Relooked;
 use crate::app::signin::SecretMessage;
 use crate::app::views::ViewsMessage;
 use crate::app::web_drop::WebDropMessage;
@@ -205,7 +206,13 @@ pub enum PaneMessage {
         column: Column,
         after: Option<Column>,
     },
+    CarryColumn {
+        column: Column,
+        after: Option<Column>,
+    },
+    WidenColumn(Column, f32),
     ColumnMenu(Point),
+    Relooked(Generation, Box<Relooked>),
     FilterChanged(String),
     FilterClosed,
     FieldLeft,

@@ -3,27 +3,33 @@ use crate::app::menus::column_title;
 use crate::app::message::{Message, PaneId, PaneMessage};
 use crate::app::pane::Pane;
 use crate::app::{App, DETAILS_HEADER, ids};
+use crate::ui::area;
 use crate::ui::files::carry::Carry;
 use crate::ui::files::columns::{Slot, align, least_name};
 use crate::ui::files::fit::fit;
 use crate::ui::files::item::MARGIN;
+use crate::ui::keyed::{Reply, Stroke, press};
 use crate::ui::kit::{self, Element, Look, SMALL, nothing};
-use crate::ui::pointer::{Kind, area};
+use crate::ui::pointer::{self, Kind};
 use crate::ui::style::Style;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Shell, Widget, mouse, renderer};
 use iced::alignment::Horizontal;
+use iced::keyboard::key::Named;
+use iced::keyboard::{Key, Modifiers};
 use iced::widget::{Id, Row, button, column, container, row, space, stack};
-use iced::{Alignment, Event, Length, Padding, Rectangle, Size, Theme};
+use iced::{Alignment, Event, Length, Padding, Point, Rectangle, Size, Theme};
 use zestfiles_core::config::Column;
+use zestfiles_core::keymap::Command;
 
 const GRIP: f32 = 9.0;
+const STEP: f32 = 10.0;
 
 pub fn view<'a>(app: &'a App, pane: &'a Pane, slots: &[Slot]) -> Element<'a> {
     let style = app.style;
     let id = pane.id;
-    let cells = slots.iter().map(|slot| cell(app, pane, *slot));
+    let cells = (0..slots.len()).map(|at| cell(app, pane, slots, at));
     let bar = stack![
         Element::from(Carry {
             style,
@@ -38,7 +44,7 @@ pub fn view<'a>(app: &'a App, pane: &'a Pane, slots: &[Slot]) -> Element<'a> {
         grips(app, pane, slots),
     ]
     .height(DETAILS_HEADER - 1.0);
-    area(
+    let header = pointer::area(
         column![
             container(bar)
                 .padding(Padding::default().left(PADDING))
@@ -53,15 +59,60 @@ pub fn view<'a>(app: &'a App, pane: &'a Pane, slots: &[Slot]) -> Element<'a> {
             }
             _ => Message::Nothing,
         },
-    )
-    .into()
+    );
+    area::columns(app, pane, header).into()
 }
 
-fn cell<'a>(app: &'a App, pane: &'a Pane, slot: Slot) -> Element<'a> {
+fn spare(app: &App, pane: &Pane, slots: &[Slot]) -> f32 {
+    let name = slots
+        .iter()
+        .find(|slot| slot.column == Column::Name)
+        .map_or(0.0, |slot| slot.width);
+    (name - least_name(&app.config, pane.zoom as f32)).max(0.0)
+}
+
+fn answer(app: &App, pane: &Pane, slots: &[Slot], at: usize, stroke: &Stroke<'_>) -> Option<Reply> {
+    let Slot { column, width } = slots[at];
+    let to = |message| Some(Reply::Stay(Message::Pane(pane.id, message)));
+    if app.bound(stroke.key, stroke.modified, stroke.modifiers) == Some(Command::Menu) {
+        let Rectangle { x, y, height, .. } = stroke.bounds;
+        return to(PaneMessage::ColumnMenu(Point::new(x, y + height)));
+    }
+    let right = match stroke.key {
+        Key::Named(Named::ArrowRight) => true,
+        Key::Named(Named::ArrowLeft) => false,
+        _ => return None,
+    };
+    if stroke.modifiers == Modifiers::SHIFT {
+        let after = if right {
+            Some(slots.get(at + 1)?.column)
+        } else {
+            at.checked_sub(1)?.checked_sub(1).map(|at| slots[at].column)
+        };
+        return to(PaneMessage::CarryColumn { column, after });
+    }
+    if stroke.modifiers != Modifiers::CTRL {
+        return None;
+    }
+    if column == Column::Name {
+        return Some(Reply::Stay(Message::Nothing));
+    }
+    let wider = if right {
+        (width + STEP).min(width + spare(app, pane, slots))
+    } else {
+        width - STEP
+    };
+    to(PaneMessage::WidenColumn(column, wider))
+}
+
+fn cell<'a>(app: &'a App, pane: &'a Pane, slots: &[Slot], at: usize) -> Element<'a> {
     let style = app.style;
+    let slot = slots[at];
+    let slots = slots.to_vec();
     let label = column_title(slot.column, pane.is_trash());
     let key = slot.column.sort_key();
     let sorted = key == Some(pane.sort.key);
+    let sort = key.map(|key| Message::Pane(pane.id, PaneMessage::SortBy(key)));
     let title = fit(style, label)
         .size(style.size * SMALL)
         .colour(if sorted { style.text } else { style.muted });
@@ -90,18 +141,23 @@ fn cell<'a>(app: &'a App, pane: &'a Pane, slot: Slot) -> Element<'a> {
         _ => Alignment::Start,
     };
     container(
-        button(
+        press(
+            style,
             container(content.align_y(Alignment::Center))
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .align_x(side)
                 .align_y(Alignment::Center)
                 .clip(true),
+            sort.clone(),
         )
+        .by_key(sort.unwrap_or(Message::Nothing))
+        .id(ids::column_button(pane.id, slot.column))
+        .on_key(move |stroke| answer(app, pane, &slots, at, stroke))
+        .ring_inside()
         .padding([0.0, MARGIN])
         .width(Length::Fill)
         .height(Length::Fill)
-        .on_press_maybe(key.map(|key| Message::Pane(pane.id, PaneMessage::SortBy(key))))
         .style(move |_, status| {
             let status = match status {
                 button::Status::Disabled => button::Status::Active,
@@ -122,9 +178,7 @@ fn grips<'a>(app: &'a App, pane: &'a Pane, slots: &[Slot]) -> Element<'a> {
         .iter()
         .position(|slot| slot.column == Column::Name)
         .unwrap_or(0);
-    let spare = (slots.get(at).map_or(0.0, |slot| slot.width)
-        - least_name(&app.config, pane.zoom as f32))
-    .max(0.0);
+    let spare = spare(app, pane, slots);
     let mut parts: Vec<Element<'a>> = Vec::with_capacity(slots.len() * 2);
     for (index, pair) in slots.windows(2).enumerate() {
         let (slot, sign) = if index < at {

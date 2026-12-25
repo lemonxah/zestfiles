@@ -8,6 +8,8 @@ use zestfiles::app::effect::{Edited, Effect, Emit, Env, Runtime};
 use zestfiles::app::message::{Loaded, Message};
 use zestfiles_core::actions::Action;
 use zestfiles_core::config::{self, Config, ViewMode};
+use zestfiles_core::nav::Location;
+use zestfiles_core::places;
 use zestfiles_core::theme::Theme;
 
 fn ready() -> Screen {
@@ -275,4 +277,42 @@ fn a_change_that_could_not_be_saved_is_saved_with_the_next_one() {
     let mut expected = second;
     expected.view.icon_size = 48;
     assert_eq!(config::load(&env.config_file).unwrap().0, expected);
+}
+
+fn recent(screen: &Screen, name: &str) {
+    let path = screen.path(name);
+    places::add_recent(&screen.app.env.recent_file, &path, "text/plain").unwrap();
+}
+
+fn show(screen: &mut Screen, location: Location) {
+    let id = screen.app.pane().id;
+    screen.app.navigate(id, location);
+    screen.send(Message::Nothing);
+}
+
+#[test]
+fn recent_follows_other_programs() {
+    let mut screen = ready();
+    recent(&screen, "alpha.txt");
+    show(&mut screen, Location::Recent);
+    assert_eq!(screen.names(), ["alpha.txt"]);
+    recent(&screen, "Documents/letter.txt");
+    screen.wait("the new recent file", |app| app.pane().len() == 2);
+    screen.select(&["alpha.txt"]);
+    std::fs::remove_file(screen.path("Documents/letter.txt")).unwrap();
+    screen.wait("the file to go", |app| app.pane().len() == 1);
+    assert_eq!(screen.selected(), ["alpha.txt"]);
+    write(screen.path("alpha.txt"), "more than before");
+    screen.wait("the new size", |app| {
+        app.pane().entry(0).is_some_and(|entry| entry.size == 16)
+    });
+}
+
+#[test]
+fn an_empty_recent_list_is_filled() {
+    let mut screen = ready();
+    show(&mut screen, Location::Recent);
+    assert!(screen.names().is_empty());
+    recent(&screen, "beta.txt");
+    screen.wait("the first recent file", |app| app.pane().len() == 1);
 }

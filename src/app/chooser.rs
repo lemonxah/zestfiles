@@ -189,6 +189,8 @@ fn blocked(command: Command) -> bool {
             | Command::OpenInOtherPane
             | Command::SplitView
             | Command::OtherPane
+            | Command::MoveSplitLeft
+            | Command::MoveSplitRight
             | Command::CopyToOtherPane
             | Command::MoveToOtherPane
             | Command::Preferences

@@ -48,6 +48,8 @@ fn leaves_the_files_alone(command: Command) -> bool {
             | Command::CloseWindow
             | Command::SplitView
             | Command::OtherPane
+            | Command::MoveSplitLeft
+            | Command::MoveSplitRight
             | Command::NextArea
             | Command::PreviousArea
             | Command::Undo

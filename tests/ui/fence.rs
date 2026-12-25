@@ -210,6 +210,7 @@ fn rule(effect: &Effect) -> Rule {
         | Effect::Tags { .. }
         | Effect::Search { .. }
         | Effect::Recheck(_)
+        | Effect::Relook(_)
         | Effect::LoadSearches
         | Effect::ChangeSearches(_)
         | Effect::Complete { .. }

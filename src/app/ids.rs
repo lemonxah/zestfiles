@@ -42,6 +42,10 @@ pub fn column(pane: PaneId, column: Column) -> Id {
     Id::from(format!("column:{pane}:{column:?}"))
 }
 
+pub fn column_button(pane: PaneId, column: Column) -> Id {
+    Id::from(format!("column-button:{pane}:{column:?}"))
+}
+
 pub fn grip(pane: PaneId, column: Column) -> Id {
     Id::from(format!("grip:{pane}:{column:?}"))
 }

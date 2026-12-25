@@ -31,6 +31,7 @@ pub struct Output {
 pub struct Limits {
     pub output: usize,
     pub memory: Option<u64>,
+    pub data: Option<u64>,
 }
 
 impl Default for Limits {
@@ -38,6 +39,7 @@ impl Default for Limits {
         Self {
             output: OUTPUT_LIMIT,
             memory: None,
+            data: None,
         }
     }
 }
@@ -202,12 +204,14 @@ pub fn capture_within(
         .spawn()
         .map_err(|source| spawn_error(command, source))?;
     let group = rustix::process::Pid::from_child(&child);
-    if limits.memory.is_some() {
-        let limit = Rlimit {
-            current: limits.memory,
-            maximum: limits.memory,
-        };
-        let _ = prlimit(Some(group), Resource::As, limit);
+    for (most, resource) in [(limits.memory, Resource::As), (limits.data, Resource::Data)] {
+        if most.is_some() {
+            let limit = Rlimit {
+                current: most,
+                maximum: most,
+            };
+            let _ = prlimit(Some(group), resource, limit);
+        }
     }
     let stdin = child.stdin.take();
     let stdout = child.stdout.take();
@@ -278,7 +282,11 @@ pub fn capture_within(
 }
 
 pub fn run(command: &mut Command, control: &Control) -> Result<Output> {
-    let output = capture(command, None, control)?;
+    run_limited(command, control, Limits::default())
+}
+
+pub fn run_limited(command: &mut Command, control: &Control, limits: Limits) -> Result<Output> {
+    let output = capture_within(command, None, control, limits)?;
     if output.success {
         return Ok(output);
     }
@@ -508,7 +516,7 @@ mod tests {
     fn endless_output_is_stopped() {
         let limits = Limits {
             output: 1 << 20,
-            memory: None,
+            ..Limits::default()
         };
         let endless = |script: &str| {
             capture_within(
@@ -543,5 +551,22 @@ mod tests {
         };
         assert_eq!(read(Some(512 << 20)).trim(), "524288");
         assert_ne!(read(None).trim(), "524288");
+    }
+
+    #[test]
+    fn a_program_that_fills_the_memory_fails() {
+        let script = "sleep 0.3; head -c 200000000 /dev/zero | tail -n 1 > /dev/null";
+        let run = |data| {
+            run_limited(
+                Command::new("sh").args(["-c", script]),
+                &Control::default(),
+                Limits {
+                    data,
+                    ..Limits::default()
+                },
+            )
+        };
+        assert!(run(None).is_ok());
+        assert!(run(Some(64 << 20)).is_err());
     }
 }

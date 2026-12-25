@@ -16,6 +16,7 @@ use crate::app::message::{
 use crate::app::outside::{Outside, System};
 use crate::app::ownership::{self, GroupChange};
 use crate::app::quick_look::{self, Task};
+use crate::app::relook::{self, Relook};
 use crate::app::results::Recheck;
 use crate::app::seeker::{self, Seek};
 use crate::app::signin::{self, SecretTask};
@@ -219,6 +220,7 @@ pub enum Effect {
         delay: Duration,
     },
     Recheck(Box<Recheck>),
+    Relook(Box<Relook>),
     LoadSearches,
     ChangeSearches(SearchChange),
     Complete {
@@ -1620,6 +1622,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             );
         }
         Effect::Recheck(recheck) => seeker::recheck(&recheck, env, emit),
+        Effect::Relook(wanted) => relook::run(*wanted, emit),
         Effect::LoadSearches => seeker::load_searches(env, emit),
         Effect::ChangeSearches(change) => seeker::change_searches(&change, env, emit),
         Effect::Complete { pane, text, folder } => {

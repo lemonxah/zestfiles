@@ -274,6 +274,7 @@ impl App {
             return;
         }
         self.results_touched(paths);
+        self.lists_touched(paths);
         if self
             .sidebar
             .bookmarks

@@ -21,6 +21,8 @@ use zestfiles_core::preview::{Content, Preview};
 use zestfiles_core::properties::Totals;
 use zestfiles_core::{Control, Entry, Kind, thumbs};
 
+const SPLIT_STEP: f32 = 0.05;
+
 fn locked(entries: &[Entry]) -> Option<String> {
     let user = std::fs::metadata("/proc/self").map_or(u32::MAX, |process| process.uid());
     if entries.iter().any(Entry::is_symlink) {
@@ -307,6 +309,8 @@ impl App {
             | Command::TabNine => self.go_to_tab(command),
             Command::MoveTabLeft => self.shift_tab(-1),
             Command::MoveTabRight => self.shift_tab(1),
+            Command::MoveSplitLeft => self.move_split(-SPLIT_STEP),
+            Command::MoveSplitRight => self.move_split(SPLIT_STEP),
             Command::NextArea => self.step_area(true),
             Command::PreviousArea => self.step_area(false),
             Command::Mount => self.release_shown_drive(),

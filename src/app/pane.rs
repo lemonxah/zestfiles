@@ -5,7 +5,7 @@ use crate::app::message::{Generation, PaneId};
 use crate::app::tree::{Tree, outermost};
 use iced::keyboard::Modifiers;
 use iced::{Point, Rectangle, Size};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 use zestfiles_core::chooser::Wanted;
@@ -133,6 +133,7 @@ pub struct Pane {
     pub search: Option<SearchState>,
     pub location_edit: Option<LocationEdit>,
     pub rename: Option<InlineRename>,
+    pub missed: BTreeSet<PathBuf>,
     pub hold: Option<Hold>,
     pub trashed: HashMap<PathBuf, TrashItem>,
     pub usage: Option<Usage>,
@@ -181,6 +182,7 @@ impl Pane {
             search: None,
             location_edit: None,
             rename: None,
+            missed: BTreeSet::new(),
             hold: None,
             trashed: HashMap::new(),
             usage: None,

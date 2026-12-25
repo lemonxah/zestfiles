@@ -378,6 +378,14 @@ fn walk(
     Ok(())
 }
 
+pub fn look(path: &Path, tag: &str) -> Option<Entry> {
+    let kind = fs::symlink_metadata(path).ok()?.file_type();
+    let known = (kind.is_dir() || kind.is_file())
+        && !is_virtual(path)
+        && read(path).iter().any(|known| known == tag.trim());
+    known.then(|| entry::read(path).ok())?
+}
+
 pub fn find(root: &Path, skip: &[PathBuf], tag: &str, control: &Control) -> Result<Vec<Entry>> {
     let tag = tag.trim();
     let reach = Reach::now();

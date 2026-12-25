@@ -1,3 +1,4 @@
+use crate::keys::{enter, labels};
 use crate::support::{Screen, plain, sample, write};
 use iced::keyboard::Modifiers;
 use iced::mouse::Button;
@@ -13,7 +14,10 @@ use zestfiles::app::ids;
 use zestfiles::app::known::REST;
 use zestfiles::app::message::{DropZone, Message, PaneMessage};
 use zestfiles::ui::files::DELAY;
-use zestfiles_core::config::{COLUMN_WIDTH, Column, ColumnWidth, Config, FolderSizes, ViewMode};
+use zestfiles::ui::focus::Part;
+use zestfiles_core::config::{
+    self, COLUMN_WIDTH, Column, ColumnWidth, Config, FolderSizes, ViewMode,
+};
 use zestfiles_core::format::{self, DateStyle, Units};
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
@@ -951,4 +955,163 @@ fn details_pictures() {
             screen.picture(folder.join(format!("details-trash-{theme}-{size}.png")));
         }
     }
+}
+
+fn ring_on(screen: &mut Screen) -> Option<Column> {
+    let id = screen.app.pane().id;
+    [Column::Name, Column::Size, Column::Type, Column::Modified]
+        .into_iter()
+        .find(|column| screen.has_focus(&ids::column_button(id, *column)))
+}
+
+fn heads(screen: &Screen) -> Vec<Column> {
+    chosen(&screen.app.config.view.columns)
+}
+
+fn width_of(screen: &mut Screen, column: Column) -> f32 {
+    let id = screen.app.pane().id;
+    screen.bounds(ids::column(id, column)).width
+}
+
+#[test]
+fn the_headers_sort_and_move_by_key() {
+    let mut screen = Screen::with(
+        with_columns(&[Column::Name, Column::Size, Column::Type, Column::Modified]),
+        sample,
+    );
+    enter(&mut screen, Part::Columns);
+    assert_eq!(ring_on(&mut screen), Some(Column::Name));
+    screen.key("right");
+    assert_eq!(ring_on(&mut screen), Some(Column::Size));
+    screen.key("enter");
+    let sort = screen.app.pane().sort;
+    assert_eq!((sort.key, sort.descending), (SortKey::Size, true));
+    screen.key("space");
+    assert!(!screen.app.pane().sort.descending);
+
+    screen.key("shift+right");
+    assert_eq!(
+        heads(&screen),
+        [Column::Name, Column::Type, Column::Size, Column::Modified]
+    );
+    assert_eq!(ring_on(&mut screen), Some(Column::Size));
+    screen.key("shift+right");
+    screen.key("shift+right");
+    assert_eq!(heads(&screen)[3], Column::Size);
+    for _ in 0..5 {
+        screen.key("shift+left");
+    }
+    assert_eq!(
+        heads(&screen),
+        [Column::Size, Column::Name, Column::Type, Column::Modified]
+    );
+    assert_eq!(ring_on(&mut screen), Some(Column::Size));
+    let (saved, _) = config::load(&screen.app.env.config_file).unwrap();
+    assert_eq!(chosen(&saved.view.columns), heads(&screen));
+
+    screen.key("delete");
+    assert!(screen.app.dialogs.is_empty());
+    screen.key("escape");
+    assert_eq!(ring_on(&mut screen), None);
+    screen.key("right");
+    assert_eq!(heads(&screen)[0], Column::Size);
+}
+
+#[test]
+fn the_width_of_a_column_changes_by_key() {
+    let mut screen = Screen::with(
+        with_columns(&[Column::Name, Column::Size, Column::Type]),
+        sample,
+    );
+    enter(&mut screen, Part::Columns);
+    let name = width_of(&mut screen, Column::Name);
+    screen.key("ctrl+right");
+    assert_eq!(width_of(&mut screen, Column::Name), name);
+    screen.key("right");
+    let size = width_of(&mut screen, Column::Size);
+    screen.key("ctrl+right");
+    screen.key("ctrl+right");
+    assert_eq!(width_of(&mut screen, Column::Size), size + 20.0);
+    screen.key("ctrl+left");
+    assert_eq!(width_of(&mut screen, Column::Size), size + 10.0);
+    let (saved, _) = config::load(&screen.app.env.config_file).unwrap();
+    assert_eq!(saved.view.columns[1].width, size + 10.0);
+    for _ in 0..200 {
+        screen.key("ctrl+right");
+    }
+    assert!(width_of(&mut screen, Column::Name) >= 100.0);
+    assert_eq!(heads(&screen).len(), 3);
+    for _ in 0..200 {
+        screen.key("ctrl+left");
+    }
+    assert!(width_of(&mut screen, Column::Size) >= *COLUMN_WIDTH.start());
+}
+
+#[test]
+fn the_menu_key_shows_the_columns_to_choose() {
+    let mut screen = Screen::with(with_columns(&[Column::Name, Column::Size]), sample);
+    enter(&mut screen, Part::Columns);
+    screen.key("menu");
+    assert!(labels(&screen).contains(&"Type".to_string()));
+    screen.choose("Type");
+    assert_eq!(heads(&screen), [Column::Name, Column::Size, Column::Type]);
+}
+
+#[test]
+fn a_header_of_the_pane_without_the_keys_can_be_clicked_and_dragged() {
+    let mut screen = Screen::with(
+        with_columns(&[Column::Name, Column::Size, Column::Type]),
+        sample,
+    );
+    screen.resize(1600.0, 800.0);
+    screen.command(Command::SplitView);
+    let [left, right] = [0, 1].map(|at| screen.app.tab().panes[at].id);
+    let other = if screen.app.pane().id == left {
+        right
+    } else {
+        left
+    };
+    let size = screen.bounds(ids::column(other, Column::Size)).center();
+    screen.click_at(size, Button::Left);
+    let pane = screen.app.tab().panes.iter().find(|pane| pane.id == other);
+    assert_eq!(pane.unwrap().sort.key, SortKey::Size);
+    let other = if screen.app.pane().id == left {
+        right
+    } else {
+        left
+    };
+    let from = screen.bounds(ids::column(other, Column::Type)).center();
+    let to = screen.bounds(ids::column(other, Column::Size)).center() - Vector::new(10.0, 0.0);
+    screen.move_to(from);
+    screen.press(Button::Left);
+    screen.move_to(from - Vector::new(8.0, 0.0));
+    screen.move_to(to);
+    screen.release(Button::Left);
+    assert_eq!(heads(&screen), [Column::Name, Column::Type, Column::Size]);
+}
+
+#[test]
+fn the_split_moves_by_key() {
+    let mut screen = Screen::with(plain(), sample);
+    screen.key("ctrl+alt+right");
+    assert_eq!(screen.app.tab().ratio, 0.5);
+    screen.key("f3");
+    screen.key("ctrl+alt+right");
+    assert!((screen.app.tab().ratio - 0.55).abs() < 0.001);
+    for _ in 0..20 {
+        screen.key("ctrl+alt+left");
+    }
+    assert!((screen.app.tab().ratio - 0.15).abs() < 0.001);
+}
+
+#[test]
+#[ignore = "writes pictures to target/pictures"]
+fn picture_of_the_ring_on_a_header() {
+    let mut screen = Screen::with(
+        with_columns(&[Column::Name, Column::Size, Column::Type, Column::Modified]),
+        sample,
+    );
+    enter(&mut screen, Part::Columns);
+    screen.key("right");
+    screen.picture("target/pictures/header-ring.png");
 }

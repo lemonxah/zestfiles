@@ -618,3 +618,63 @@ fn a_file_that_cannot_be_changed_does_not_stop_the_others() {
     assert_eq!(screen.app.pane().tags.get(&beta).unwrap(), &["to do"]);
     assert_eq!(screen.app.pane().tags.get(&alpha), None);
 }
+
+#[test]
+fn a_tag_list_follows_other_programs() {
+    let Some(mut screen) = tagged(
+        own(),
+        &[("alpha.txt", b"red"), ("Documents/letter.txt", b"red")],
+    ) else {
+        return;
+    };
+    let id = screen.app.pane().id;
+    screen.app.navigate(id, Location::Tag("red".into()));
+    screen.send(Message::Nothing);
+    assert_eq!(screen.names(), ["alpha.txt", "letter.txt"]);
+    screen.select(&["letter.txt"]);
+    let lists = |screen: &Screen| {
+        let is_list = |effect: &&Effect| matches!(effect, Effect::List { .. });
+        screen.performed.iter().filter(is_list).count()
+    };
+    let before = lists(&screen);
+
+    put(&screen.path("beta.txt"), "red");
+    screen.wait("the newly tagged file", |app| app.pane().len() == 3);
+    put(&screen.path("alpha.txt"), "blue");
+    screen.wait("the file without the tag", |app| app.pane().len() == 2);
+    assert_eq!(screen.names(), ["beta.txt", "letter.txt"]);
+    fs::rename(screen.path("beta.txt"), screen.path("other.txt")).unwrap();
+    screen.wait("the new name", |app| {
+        app.pane()
+            .entries
+            .iter()
+            .any(|entry| entry.name == "other.txt")
+    });
+    assert_eq!(screen.names(), ["letter.txt", "other.txt"]);
+    assert_eq!(screen.selected(), ["letter.txt"]);
+    write(screen.path("untagged.txt"), "x");
+    fs::remove_file(screen.path("Documents/letter.txt")).unwrap();
+    screen.wait("the file to go", |app| app.pane().len() == 1);
+    assert_eq!(screen.names(), ["other.txt"]);
+    assert_eq!(lists(&screen), before);
+}
+
+#[test]
+fn a_change_during_the_search_for_a_tag_is_not_lost() {
+    let Some(mut screen) = tagged(own(), &[("alpha.txt", b"red")]) else {
+        return;
+    };
+    let id = screen.app.pane().id;
+    screen.app.navigate(id, Location::Tag("red".into()));
+    screen.send(Message::Nothing);
+    screen.hold_back(|effect| matches!(effect, Effect::List { .. }));
+    screen.key("f5");
+    assert_eq!(screen.held.len(), 1);
+    put(&screen.path("beta.txt"), "red");
+    let beta = screen.path("beta.txt");
+    screen.send(Message::Loaded(Loaded::Changed(vec![beta.clone()])));
+    assert!(screen.app.pane().missed.contains(&beta));
+    screen.let_go();
+    screen.wait("both files", |app| app.pane().len() == 2);
+    assert!(screen.app.pane().missed.is_empty());
+}
