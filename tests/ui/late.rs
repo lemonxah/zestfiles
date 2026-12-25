@@ -245,6 +245,90 @@ fn a_tab_that_waits_for_its_place_is_not_read_before() {
 }
 
 #[test]
+fn a_late_listing_does_not_replace_a_newer_selection() {
+    let mut screen = Screen::new();
+    holds(&screen, &["Documents/letter.txt"], false);
+    screen.hold_back(|effect| matches!(effect, Effect::List { .. }));
+    screen.command(Command::Paste);
+    assert!(screen.path("letter.txt").exists());
+    assert!(!screen.held.is_empty());
+    screen.click_file("beta.txt");
+    screen.let_go();
+    assert!(screen.names().contains(&"letter.txt".to_string()));
+    assert_eq!(screen.selected(), ["beta.txt"]);
+}
+
+#[test]
+fn the_end_of_a_long_task_does_not_replace_a_newer_selection() {
+    for touched in [false, true] {
+        let mut screen = Screen::new();
+        for name in ["Documents/letter.txt", "Documents/notes.md"] {
+            holds(&screen, &[name], false);
+            screen.hold_back(|effect| matches!(effect, Effect::Job { .. }));
+            screen.command(Command::Paste);
+        }
+        assert_eq!(screen.held.len(), 2);
+        if touched {
+            screen.click_file("beta.txt");
+        }
+        screen.let_go();
+        assert!(screen.path("letter.txt").exists() && screen.path("notes.md").exists());
+        let selected = screen.selected();
+        if touched {
+            assert_eq!(selected, ["beta.txt"]);
+        } else {
+            let copies = ["letter.txt", "notes.md"].map(String::from);
+            assert!(!selected.is_empty());
+            assert!(selected.iter().all(|name| copies.contains(name)));
+        }
+    }
+}
+
+#[test]
+fn a_late_answer_of_a_bulk_rename_does_not_replace_a_newer_selection() {
+    for touched in [false, true] {
+        let mut screen = Screen::new();
+        let names = ["alpha.txt", "gamma.md"];
+        screen.select(&names);
+        let changes = names.map(|name| {
+            let (from, to) = (screen.path(name), screen.path(&format!("new {name}")));
+            std::fs::rename(&from, &to).unwrap();
+            Change::Moved { from, to }
+        });
+        if touched {
+            screen.click_file("beta.txt");
+        }
+        screen.send(Message::Loaded(Loaded::BulkRenamed(Ok(changes.to_vec()))));
+        let mut selected = screen.selected();
+        selected.sort();
+        if touched {
+            assert_eq!(selected, ["beta.txt"]);
+        } else {
+            assert_eq!(selected, ["new alpha.txt", "new gamma.md"]);
+        }
+    }
+}
+
+#[test]
+fn late_results_do_not_replace_a_newer_selection() {
+    let mut screen = Screen::new();
+    search(&mut screen, "a");
+    screen.settle();
+    screen.select(&["alpha.txt"]);
+    screen.hold_back(|effect| matches!(effect, Effect::Recheck(_)));
+    let from = screen.path("alpha.txt");
+    let to = screen.path("alps a.txt");
+    std::fs::rename(&from, &to).unwrap();
+    let moved = Change::Moved { from, to };
+    screen.send(Message::Loaded(Loaded::BulkRenamed(Ok(vec![moved]))));
+    assert!(!screen.held.is_empty());
+    screen.click_file("beta.txt");
+    screen.let_go();
+    assert!(screen.names().contains(&"alps a.txt".to_string()));
+    assert_eq!(screen.selected(), ["beta.txt"]);
+}
+
+#[test]
 fn a_changed_picture_of_the_same_size_gets_a_new_thumbnail() {
     let mut screen = Screen::new();
     let [changed, same] = ["alpha.txt", "beta.txt"].map(|name| screen.path(name));

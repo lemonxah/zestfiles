@@ -161,7 +161,13 @@ impl App {
             self.follow_tag(change);
         }
         let folders: Vec<PathBuf> = folders.into_iter().collect();
-        self.reload_showing(&folders, &done.targets);
+        let pane = self.pane();
+        let chose_others = match job.choices.get(&pane.id) {
+            Some(before) => *before != pane.selection.choices(),
+            None => pane.chose_others(),
+        };
+        let shown = if chose_others { &[] } else { &done.targets[..] };
+        self.reload_showing(&folders, shown);
         self.effects.push(Effect::LoadPlaces);
 
         let failures = done.failed.len();
@@ -394,10 +400,15 @@ impl App {
                     })
                     .collect();
                 let label = format!("rename {}", count(targets.len(), "item", "items"));
+                let selection = &self.pane().selection;
+                let still = selection.is_empty()
+                    || changes.iter().any(|change| {
+                        matches!(change, Change::Moved { from, .. } if selection.contains(from))
+                    });
                 self.results_changed(&changes, &[]);
                 self.follow_changes(&changes, false);
                 self.record(label, changes);
-                self.reload_showing(&folders, &targets);
+                self.reload_showing(&folders, if still { &targets } else { &[] });
             }
             Err(failure) => self.toast(ToastKind::Error, failure.text),
         }
@@ -630,7 +641,7 @@ impl App {
             return;
         }
         if let Some(pane) = self.find_pane_mut(pane) {
-            pane.select_after = vec![path.to_path_buf()];
+            pane.select_later(vec![path.to_path_buf()]);
         }
         self.load(pane);
         if let Some(parent) = path.parent() {

@@ -123,7 +123,7 @@ impl App {
             pane.slow = false;
             pane.status = Status::Loading;
             pane.apply_view(&session, &config);
-            pane.select_after = select.into_iter().collect();
+            pane.select_later(select.into_iter().collect());
         }
         self.session = session;
         self.scroll_stale = true;
@@ -169,7 +169,7 @@ impl App {
                 if let Some(parent) = path.parent() {
                     self.navigate(id, Location::Path(parent.to_path_buf()));
                     if let Some(pane) = self.find_pane_mut(id) {
-                        pane.select_after = vec![path];
+                        pane.select_later(vec![path]);
                     }
                 }
             }
@@ -194,7 +194,7 @@ impl App {
         let id = self.pane().id;
         self.navigate(id, Location::Path(parent.to_path_buf()));
         if let Some(pane) = self.find_pane_mut(id) {
-            pane.select_after = vec![path.to_path_buf()];
+            pane.select_later(vec![path.to_path_buf()]);
         }
     }
 
@@ -224,7 +224,7 @@ impl App {
                     .cloned()
                     .collect();
                 if !here.is_empty() && id == current {
-                    pane.select_after = here;
+                    pane.select_later(here);
                 }
                 if pane.waits_for_renaming() {
                     continue;
@@ -703,7 +703,7 @@ impl App {
                         let known: HashSet<&PathBuf> = wanted.iter().collect();
                         pane.select_after.retain(|path| !known.contains(path));
                         if !wanted.is_empty() {
-                            pane.selection.set_many(wanted);
+                            pane.selection.show(wanted);
                         }
                     }
                     self.load_tags(id);
@@ -737,7 +737,8 @@ impl App {
             return;
         };
         let mut wanted = std::mem::take(&mut pane.select_after);
-        wanted.retain(|_| !keeps);
+        let replaces = first || !pane.chose_others();
+        wanted.retain(|_| replaces && !keeps);
         let present = pane.shown_of(&wanted);
         let known: HashSet<&PathBuf> = present.iter().collect();
         wanted.retain(|path| {
@@ -746,7 +747,7 @@ impl App {
         pane.selects_more = !present.is_empty();
         pane.select_after = wanted;
         if !present.is_empty() {
-            pane.selection.set_many(present);
+            pane.selection.show(present);
             self.scroll_to_cursor(id);
         } else if first
             && let Some((offset, cursor)) = pane.positions.get(pane.history.current()).cloned()
@@ -763,7 +764,7 @@ impl App {
         let Some(pane) = self.find_pane_mut(id) else {
             return;
         };
-        pane.selected_so_far = pane.every_selected();
+        pane.choices_before = pane.selection.choices();
         let folders = folders(pane.roots());
         let in_archive = matches!(pane.location(), Location::Archive { .. });
         let repository = pane

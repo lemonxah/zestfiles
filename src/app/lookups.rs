@@ -481,7 +481,7 @@ impl App {
         self.session = session;
         self.load(pane);
         if let Some(pane) = self.find_pane_mut(pane) {
-            pane.select_after = select;
+            pane.select_later(select);
         }
     }
 

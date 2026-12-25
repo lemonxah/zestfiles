@@ -153,7 +153,7 @@ pub struct Pane {
     pub press: Option<Press>,
     pub band: Option<Band>,
     pub select_after: Vec<PathBuf>,
-    pub selected_so_far: Vec<PathBuf>,
+    pub choices_before: u64,
     pub selects_more: bool,
     pub positions: HashMap<Location, (f32, Option<PathBuf>)>,
     pub wanted: Option<Wanted>,
@@ -199,7 +199,7 @@ impl Pane {
             press: None,
             band: None,
             select_after: Vec::new(),
-            selected_so_far: Vec::new(),
+            choices_before: 0,
             selects_more: false,
             positions: HashMap::new(),
             wanted: None,
@@ -383,6 +383,15 @@ impl Pane {
             .order
             .iter()
             .position(|index| self.entries[*index].path == path)
+    }
+
+    pub(super) fn select_later(&mut self, paths: Vec<PathBuf>) {
+        self.select_after = paths;
+        self.choices_before = self.selection.choices();
+    }
+
+    pub(super) fn chose_others(&self) -> bool {
+        self.selection.choices() != self.choices_before
     }
 
     pub(super) fn shown_of(&self, paths: &[PathBuf]) -> Vec<PathBuf> {

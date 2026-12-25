@@ -77,7 +77,7 @@ impl App {
         };
         let id = self.add_tab(Location::Path(parent.to_path_buf()));
         if let Some(pane) = id.and_then(|id| self.find_pane_mut(id)) {
-            pane.select_after = paths;
+            pane.select_later(paths);
         }
     }
 

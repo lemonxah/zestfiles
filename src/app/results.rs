@@ -131,7 +131,7 @@ impl App {
                 fresh.remove(path);
             }
             if !chosen.is_empty() && pane.hold.is_none() {
-                pane.select_after = chosen;
+                pane.select_later(chosen);
             }
             let look = Look {
                 shown,
@@ -355,7 +355,7 @@ impl App {
             && let ([gone], 1) = (gone.as_slice(), hits.len())
             && pane.selection.contains(gone)
         {
-            pane.select_after = hits.keys().cloned().collect();
+            pane.select_later(hits.keys().cloned().collect());
         }
         for (path, hit) in hits {
             if let Some(line) = hit.line {
@@ -369,13 +369,13 @@ impl App {
         }
         pane.arrange(config);
         let after = std::mem::take(&mut pane.select_after);
-        let wanted = if keeps {
+        let wanted = if keeps || pane.chose_others() {
             Vec::new()
         } else {
             pane.shown_of(&after)
         };
         if !wanted.is_empty() {
-            pane.selection.set_many(wanted);
+            pane.selection.show(wanted);
             self.scroll_to_cursor(id);
         }
         self.thumbs_stale = true;

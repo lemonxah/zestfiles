@@ -421,11 +421,8 @@ impl App {
         if known.is_none() || !pane.tree.listing {
             pane.arrange(&config);
         }
-        if !pane.select_after.is_empty() && !pane.tree.listing {
-            let moved_on = pane.every_selected() != pane.selected_so_far;
-            if keeps || moved_on {
-                pane.select_after.clear();
-            }
+        if !pane.tree.listing && (keeps || pane.chose_others()) {
+            pane.select_after.clear();
         }
         let mut wanted = pane.shown_of(&pane.select_after);
         wanted.retain(|path| path.starts_with(folder));
@@ -436,8 +433,7 @@ impl App {
             if pane.selects_more {
                 wanted.extend(pane.every_selected());
             }
-            pane.selection.set_many(wanted);
-            pane.selected_so_far = pane.every_selected();
+            pane.selection.show(wanted);
             pane.selects_more = true;
         }
         self.read_tags(id, paths);

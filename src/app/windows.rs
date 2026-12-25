@@ -228,7 +228,7 @@ impl App {
                 shown.group = pane.group;
                 shown.zoom = pane.zoom.clamp(16, 256);
                 shown.filter = pane.filter;
-                shown.select_after = pane.selection;
+                shown.select_later(pane.selection);
                 shown.tree.open_all(pane.open);
                 shown
                     .positions

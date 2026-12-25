@@ -273,6 +273,8 @@ A context menu is for the files, the folder and the tab it was opened for. It cl
 
 A tab whose folder is deleted, or is gone after Undo or Redo, goes to the nearest folder above it that is left. When zestfiles moves the folder or a folder above it, the tab goes with it. A folder that another program deletes stays open with an error.
 
+When a task ends, the files it made are selected in the folder that is shown. A selection that was changed since the start of the task is kept.
+
 Copy to other pane and Move to other pane need a folder there, not a search in "Home" or "Everywhere".
 
 In Recent, tag lists and search results, a command that changes files works when the folder of every selected file is writable. Create link and New folder with selection also need all of them to be in one folder. Compress puts the archive next to the first selected file. Remove from recent and Clear recent files change only the list, which other programs share. The files stay. Web addresses and entries that other programs marked as private are not removed.

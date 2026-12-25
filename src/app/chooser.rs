@@ -620,7 +620,7 @@ impl App {
         if let Some(first) = paths.first() {
             self.show_containing(first);
             if several {
-                self.pane_mut().select_after = paths.to_vec();
+                self.pane_mut().select_later(paths.to_vec());
             }
             if let Some(chooser) = &mut self.chooser
                 && chooser.saves()
