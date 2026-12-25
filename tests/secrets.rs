@@ -554,6 +554,7 @@ fn waiting_for_the_keyring_can_be_cancelled() {
     let result = thread::scope(|scope| {
         let waiting = scope.spawn(|| keyring.vault.find("smb://nas", &control));
         while lock(&keyring.state).prompts == 0 {
+            assert!(!waiting.is_finished(), "nothing was asked");
             thread::sleep(Duration::from_millis(2));
         }
         control.cancel();
