@@ -4,6 +4,7 @@ use super::dialog::{
 };
 use super::effect::{Effect, JobSpec};
 use super::message::{DropAction, OpenIn, PaneId};
+use super::opening::offered;
 use super::pane::InlineRename;
 use super::{App, Drag, Thumb, ToastKind, ids};
 use std::path::{Path, PathBuf};
@@ -11,6 +12,7 @@ use zestfiles_core::apps::App as Program;
 use zestfiles_core::archive::{self, Destination, Format};
 use zestfiles_core::clipboard::{Contents, Files};
 use zestfiles_core::config::Executables;
+use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
 use zestfiles_core::{Entry, thumbs};
 
@@ -37,7 +39,7 @@ pub fn runnable(entry: &Entry) -> bool {
 }
 
 impl App {
-    fn entries_for(&self, paths: &[PathBuf]) -> Vec<Entry> {
+    pub(super) fn entries_for(&self, paths: &[PathBuf]) -> Vec<Entry> {
         let pane = self.pane();
         paths
             .iter()
@@ -51,6 +53,12 @@ impl App {
 
     pub fn open_paths(&mut self, paths: &[PathBuf]) {
         let entries = self.entries_for(paths);
+        if let Some(entries) = self.before_opening(entries, false) {
+            self.open_entries(entries);
+        }
+    }
+
+    pub(super) fn open_entries(&mut self, entries: Vec<Entry>) {
         let (folders, files): (Vec<Entry>, Vec<Entry>) =
             entries.into_iter().partition(Entry::is_dir);
         if files.len() == 1 && folders.is_empty() && runnable(&files[0]) {
@@ -97,6 +105,14 @@ impl App {
         if open == OpenIn::Here {
             let paths: Vec<PathBuf> = selected.into_iter().map(|(path, _)| path).collect();
             self.open_paths(&paths);
+            return;
+        }
+        let folders: Vec<PathBuf> = selected
+            .iter()
+            .filter(|(_, folder)| *folder)
+            .map(|(path, _)| path.clone())
+            .collect();
+        if self.asks_places(open, &folders) {
             return;
         }
         for (path, folder) in selected {
@@ -184,7 +200,11 @@ impl App {
     }
 
     pub fn new_item(&mut self, kind: NewKind) {
-        let Some(parent) = self.writable_folder() else {
+        let parent = match kind {
+            NewKind::FolderWithSelection => self.receiving_folder(Command::NewFolderWithSelection),
+            _ => self.writable_folder(),
+        };
+        let Some(parent) = parent else {
             return;
         };
         let sources = match kind {
@@ -261,6 +281,16 @@ impl App {
         else {
             return;
         };
+        self.pasted_into(id, folder, link, contents);
+    }
+
+    pub(super) fn pasted_into(
+        &mut self,
+        id: PaneId,
+        folder: PathBuf,
+        link: bool,
+        contents: Option<Contents>,
+    ) {
         match contents {
             None => self.toast(ToastKind::Info, "The clipboard is empty"),
             Some(Contents::Files(files)) => {
@@ -371,7 +401,7 @@ impl App {
 
     pub fn open_compress(&mut self) {
         let sources = self.pane().selected_paths();
-        let Some(folder) = self.writable_folder() else {
+        let Some(folder) = self.receiving_folder(Command::Compress) else {
             return;
         };
         let name = match sources.as_slice() {
@@ -419,7 +449,7 @@ impl App {
         };
         let mime = zestfiles_core::mime::for_path(first).to_string();
         self.dialogs.push(Dialog::OpenWith(OpenWithDialog {
-            selected: self.apps.default_for(&mime).map(|app| app.id.clone()),
+            selected: self.first_choice(&mime),
             paths,
             mime,
             filter: String::new(),
@@ -444,12 +474,14 @@ impl App {
             .enumerate()
             .filter(|(index, app)| *index == 0 || !app.no_display)
             .map(|(_, app)| app)
+            .filter(|app| offered(&dialog.mime, app))
             .collect();
         let others = self
             .apps
             .visible()
             .into_iter()
             .filter(|app| known.iter().all(|other| other.id != app.id))
+            .filter(|app| offered(&dialog.mime, app))
             .filter(wanted)
             .collect();
         (known.into_iter().filter(wanted).collect(), others)

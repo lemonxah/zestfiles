@@ -111,18 +111,23 @@ fn decides(apps: &Apps, file: &PathBuf) -> bool {
     ids(&named, FOLDER).iter().any(|id| apps.get(id).is_some())
 }
 
+fn runs(app: &App, file: &OsStr) -> bool {
+    shell::split(&app.exec)
+        .and_then(|words| words.into_iter().next())
+        .and_then(|word| Some(Path::new(&word).file_name()?.eq_ignore_ascii_case(file)))
+        .unwrap_or_default()
+}
+
+pub fn is_own(app: &App) -> bool {
+    app.id == OWN || runs(app, OsStr::new(PROGRAM))
+}
+
 fn program(apps: &Apps, file: &Path) -> Option<Program> {
     let file = file.file_name()?;
-    let runs = |app: &&App| {
-        shell::split(&app.exec)
-            .and_then(|words| words.into_iter().next())
-            .and_then(|word| Some(Path::new(&word).file_name()?.eq_ignore_ascii_case(file)))
-            .unwrap_or_default()
-    };
     let known = apps
         .all
         .iter()
-        .filter(runs)
+        .filter(|app| runs(app, file))
         .min_by_key(|app| (!app.mimes.iter().any(|mime| mime == FOLDER), app.no_display));
     Some(Program {
         own: file == OsStr::new(PROGRAM),
@@ -382,6 +387,25 @@ mod tests {
             "Exec=/bin/false\nSystemdService=nemo.service",
         );
         assert_eq!(desk.started(), ["nemo"]);
+    }
+
+    #[test]
+    fn entries_that_start_zestfiles_are_known_by_id_or_program() {
+        let desk = Desk::new();
+        desk.app("usr", "zestfiles", "Own", "sh %U");
+        desk.app("usr", "folders", "Folders", "sh %U");
+        let mut apps = desk.sources.apps();
+        let own = |apps: &Apps, id: &str| is_own(apps.get(id).unwrap());
+        assert!(own(&apps, "zestfiles.desktop"));
+        assert!(!own(&apps, "folders.desktop"));
+        let mut run = |exec: &str| {
+            let app = apps.all.iter_mut().find(|app| app.id == "folders.desktop");
+            app.unwrap().exec = exec.into();
+            own(&apps, "folders.desktop")
+        };
+        assert!(run("\"/home/a b/zestfiles\" %U"));
+        assert!(!run("dolphin zestfiles"));
+        assert!(!run(""));
     }
 
     #[test]

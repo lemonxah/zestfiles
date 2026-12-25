@@ -17,7 +17,7 @@ use zestfiles_core::rename::Note;
 
 const BROWSER: &str = "defaults.browser";
 const SHOW: &str = "defaults.show";
-const ORIGINAL: u16 = 0x9003;
+pub const ORIGINAL: u16 = 0x9003;
 const DIGITISED: u16 = 0x9004;
 
 fn root(screen: &Screen) -> PathBuf {
@@ -41,7 +41,7 @@ fn service(root: &Path, data: &str, file: &str, exec: &str) {
     );
 }
 
-fn desktop(installed: bool) -> Screen {
+pub fn desktop(installed: bool) -> Screen {
     let screen = Screen::with(plain(), sample);
     let root = root(&screen);
     program(&root, "usr", "dolphin", "Dolphin", "sh");
@@ -285,7 +285,7 @@ fn the_main_menu_of_the_trash_empties_it() {
     assert!(!enabled(&screen, "Open terminal here"));
 }
 
-fn photo(date: Option<(u16, &str)>) -> Vec<u8> {
+pub fn photo(date: Option<(u16, &str)>) -> Vec<u8> {
     let mut exif = b"Exif\0\0II*\0\x08\0\0\0".to_vec();
     if let Some((tag, text)) = date {
         exif.extend(b"\x01\0\x69\x87\x04\0\x01\0\0\0\x1a\0\0\0\0\0\0\0");
@@ -304,7 +304,7 @@ fn photo(date: Option<(u16, &str)>) -> Vec<u8> {
     bytes
 }
 
-fn dated(path: PathBuf, bytes: Vec<u8>) {
+pub fn dated(path: PathBuf, bytes: Vec<u8>) {
     write(&path, bytes);
     let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
     fs::File::options()
@@ -334,7 +334,7 @@ fn rename(screen: &Screen) -> &BulkRename {
     }
 }
 
-fn new_names(screen: &Screen) -> Vec<String> {
+pub fn new_names(screen: &Screen) -> Vec<String> {
     rename(screen)
         .previews
         .iter()
@@ -342,7 +342,7 @@ fn new_names(screen: &Screen) -> Vec<String> {
         .collect()
 }
 
-fn pick(screen: &mut Screen, shown: &str, index: usize, options: usize) {
+pub fn pick(screen: &mut Screen, shown: &str, index: usize, options: usize) {
     let row = screen.app.style.size * 1.3 + 12.0;
     let bounds = screen
         .texts()

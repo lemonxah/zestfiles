@@ -61,6 +61,7 @@ pub struct Menu {
     pub first: Vec<usize>,
     pub pointer: Point,
     pub moved: bool,
+    pub check: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -141,6 +142,7 @@ impl Menu {
             first: Vec::new(),
             pointer: position,
             moved: false,
+            check: None,
         }
     }
 
@@ -413,22 +415,26 @@ pub fn shortcut_size(size: f32) -> f32 {
 }
 
 fn tidy(entries: Vec<MenuEntry>) -> Vec<MenuEntry> {
-    let mut tidy: Vec<MenuEntry> = Vec::with_capacity(entries.len());
+    let mut kept: Vec<MenuEntry> = Vec::with_capacity(entries.len());
     for entry in entries {
-        let separator = matches!(entry, MenuEntry::Separator);
-        if separator
-            && tidy
-                .last()
-                .is_none_or(|last| matches!(last, MenuEntry::Separator))
-        {
-            continue;
+        match entry {
+            MenuEntry::Separator if matches!(kept.last(), None | Some(MenuEntry::Separator)) => {}
+            MenuEntry::Submenu {
+                label,
+                icon,
+                entries,
+            } => kept.push(MenuEntry::Submenu {
+                label,
+                icon,
+                entries: tidy(entries),
+            }),
+            entry => kept.push(entry),
         }
-        tidy.push(entry);
     }
-    while matches!(tidy.last(), Some(MenuEntry::Separator)) {
-        tidy.pop();
+    while matches!(kept.last(), Some(MenuEntry::Separator)) {
+        kept.pop();
     }
-    tidy
+    kept
 }
 
 #[cfg(test)]
@@ -475,6 +481,30 @@ mod tests {
             .map(|e| e.label().to_owned())
             .collect();
         assert_eq!(labels, ["a", "", "off", "more"]);
+    }
+
+    #[test]
+    fn stray_separators_are_removed_from_submenus() {
+        let menu = Menu::new(
+            Point::ORIGIN,
+            vec![MenuEntry::Submenu {
+                label: "more".into(),
+                icon: "",
+                entries: vec![
+                    MenuEntry::Separator,
+                    item("x", true),
+                    MenuEntry::Separator,
+                    MenuEntry::Separator,
+                    item("y", true),
+                    MenuEntry::Separator,
+                ],
+            }],
+        );
+        let MenuEntry::Submenu { entries, .. } = &menu.entries[0] else {
+            panic!("no submenu");
+        };
+        let labels: Vec<_> = entries.iter().map(MenuEntry::label).collect();
+        assert_eq!(labels, ["x", "", "y"]);
     }
 
     #[test]

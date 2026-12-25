@@ -1,10 +1,11 @@
-use crate::app::message::{DropAction, Failure, JobId, PaneId};
+use crate::app::message::{DropAction, Failure, JobId, OpenIn, PaneId};
 use crate::app::tags::{TagDialog, TagMessage};
 use std::path::PathBuf;
 use std::time::Instant;
 use zestfiles_core::Entry;
 use zestfiles_core::actions::Action;
 use zestfiles_core::apps::browser::FileBrowser;
+use zestfiles_core::apps::launcher::Launcher;
 use zestfiles_core::archive::{Destination, Format};
 use zestfiles_core::devices::{Device, Usage};
 use zestfiles_core::keymap::Command;
@@ -20,7 +21,36 @@ pub enum Confirm {
     Trash(Vec<PathBuf>),
     Delete(Vec<PathBuf>),
     EmptyTrash,
+    ClearRecent,
+    Open(Opening),
     Close { jobs: usize },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OpenHow {
+    Default,
+    In(OpenIn),
+    With(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Opening {
+    pub paths: Vec<PathBuf>,
+    pub how: OpenHow,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LauncherQuestion {
+    pub path: PathBuf,
+    pub launcher: Launcher,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FolderName {
+    pub path: PathBuf,
+    pub name: String,
+    pub problem: Option<String>,
+    pub busy: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -551,6 +581,13 @@ pub enum Dialog {
     Connect(Connect),
     OpenWith(OpenWithDialog),
     Executable(PathBuf),
+    Launcher(Box<LauncherQuestion>),
+    BrokenLink {
+        path: PathBuf,
+        target: PathBuf,
+        removable: bool,
+    },
+    FolderName(FolderName),
     Choose(ChooseFolder),
     Pattern(String),
     BookmarkName {

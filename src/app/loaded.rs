@@ -42,7 +42,7 @@ fn touched(changes: &[Change]) -> HashSet<PathBuf> {
 }
 
 impl App {
-    fn record(&mut self, label: impl Into<String>, changes: Vec<Change>) {
+    pub(super) fn record(&mut self, label: impl Into<String>, changes: Vec<Change>) {
         if !changes.is_empty() {
             self.withdraw_undo();
             self.journal.push(Record {
@@ -99,6 +99,9 @@ impl App {
                 } else {
                     (done.remaining, done.reverted)
                 };
+                if let Some(record) = if undo { &reverted } else { &remaining } {
+                    self.follow_reverted(record, undo);
+                }
                 if let Some(record) = reverted {
                     self.journal.finish_undo(*record);
                 }
@@ -113,6 +116,7 @@ impl App {
                     .next()
                     .map(|first| first.to_lowercase().chain(letters).collect())
                     .unwrap_or_default();
+                self.leave_trashed(&done.changes);
                 self.record(label, done.changes);
             }
         }
@@ -377,6 +381,7 @@ impl App {
                 Err(failure) => self.toast(ToastKind::Error, failure.text),
             },
             Loaded::ClipboardChanged => self.clipboard = None,
+            Loaded::Errand(report) => self.errand_done(report),
             Loaded::Settled(path) => {
                 self.sidebar.busy.remove(&path);
             }
@@ -472,6 +477,7 @@ impl App {
                         };
                         !pane.selection.is_empty() && !old
                     });
+                    self.renamed_in_recent(std::slice::from_ref(&change));
                     self.record(format!("rename to “{}”", display_name(&path)), vec![change]);
                     match path.parent() {
                         Some(parent) if moved_on => {
@@ -493,6 +499,7 @@ impl App {
                         })
                         .collect();
                     let label = format!("rename {}", count(targets.len(), "item", "items"));
+                    self.renamed_in_recent(&changes);
                     self.record(label, changes);
                     self.reload_showing(&folders, &targets);
                 }

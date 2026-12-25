@@ -1,7 +1,7 @@
 use crate::app::layout::{Geometry, cell_size, with_details};
 use crate::app::message::{Generation, PaneId};
 use iced::{Point, Rectangle, Size};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 use zestfiles_core::config::{Config, ViewMode};
@@ -145,6 +145,7 @@ pub struct Pane {
     pub trashed: HashMap<PathBuf, TrashItem>,
     pub usage: Option<Usage>,
     pub writable: bool,
+    pub read_only: HashSet<PathBuf>,
     pub repository: Option<Repository>,
     pub counts: HashMap<PathBuf, usize>,
     pub tags: HashMap<PathBuf, Vec<String>>,
@@ -184,6 +185,7 @@ impl Pane {
             trashed: HashMap::new(),
             usage: None,
             writable: false,
+            read_only: HashSet::new(),
             repository: None,
             counts: HashMap::new(),
             tags: HashMap::new(),

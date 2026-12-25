@@ -48,8 +48,12 @@ pub fn icon<'a>(app: &App, entry: &Entry, size: f32, strength: f32) -> Element<'
             .opacity(strength)
             .into();
     }
-    let names = names(entry);
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let own = names(entry);
+    let names: Vec<&str> = app
+        .launcher_icon(entry)
+        .into_iter()
+        .chain(own.iter().map(String::as_str))
+        .collect();
     let pixels = (size * app.config.appearance.scale).ceil() as u32;
     match app.icons.find(&names, pixels) {
         Some(Icon::Svg(handle)) => svg(handle)

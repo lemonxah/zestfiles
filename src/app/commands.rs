@@ -33,19 +33,17 @@ fn locked(entries: &[Entry]) -> Option<String> {
 impl App {
     pub fn command(&mut self, command: Command) {
         let id = self.pane().id;
+        if let Some(problem) = self.refusal(command) {
+            self.toast(ToastKind::Error, problem);
+            return;
+        }
         match command {
             Command::Open => self.open_selected(OpenIn::Here),
             Command::OpenInNewTab => self.open_selected(OpenIn::NewTab),
             Command::OpenInNewWindow => self.open_selected(OpenIn::NewWindow),
             Command::OpenInOtherPane => self.open_selected(OpenIn::OtherPane),
             Command::OpenWith => {
-                let paths = self
-                    .pane()
-                    .selected()
-                    .into_iter()
-                    .filter(|entry| !entry.is_dir())
-                    .map(|entry| entry.path.clone())
-                    .collect();
+                let paths = self.paths_to_open_with();
                 self.open_with(paths);
             }
             Command::OpenTerminal => {
@@ -93,6 +91,7 @@ impl App {
             Command::Copy => self.copy_selection(false),
             Command::Paste => self.paste(false),
             Command::PasteLink => self.paste(true),
+            Command::PasteInto => self.paste_into_selected(),
             Command::CopyPath => {
                 let mut paths = self.pane().selected_paths();
                 if paths.is_empty() {
@@ -130,14 +129,14 @@ impl App {
             }
             Command::Duplicate => {
                 let paths = self.pane().selected_paths();
-                if !paths.is_empty() && self.writable_folder().is_some() {
+                if !paths.is_empty() {
                     self.start_job(JobSpec::Duplicate(paths));
                 }
             }
             Command::CreateLink => {
                 let sources = self.pane().selected_paths();
                 if !sources.is_empty()
-                    && let Some(folder) = self.writable_folder()
+                    && let Some(folder) = self.receiving_folder(command)
                 {
                     self.start_job(JobSpec::Transfer {
                         action: DropAction::Link,
@@ -168,6 +167,8 @@ impl App {
                 self.effects.push(Effect::CountTrash);
                 self.dialogs.push(Dialog::Confirm(Confirm::EmptyTrash));
             }
+            Command::RemoveRecent => self.remove_recent(),
+            Command::ClearRecent => self.ask_clear_recent(),
             Command::Undo => match self.journal.take_undo() {
                 Some(record) => {
                     self.withdraw_undo();
@@ -194,15 +195,11 @@ impl App {
             }
             Command::ExtractHere => {
                 let archives = self.selected_archives();
-                if self.writable_folder().is_some() {
-                    self.extract(archives, &Destination::Here);
-                }
+                self.extract(archives, &Destination::Here);
             }
             Command::ExtractToFolder => {
                 let archives = self.selected_archives();
-                if self.writable_folder().is_some() {
-                    self.extract(archives, &Destination::OwnFolder);
-                }
+                self.extract(archives, &Destination::OwnFolder);
             }
             Command::ExtractTo => {
                 let archives = self.selected_archives();

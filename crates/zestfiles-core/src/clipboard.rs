@@ -255,6 +255,37 @@ fn select(
     Ok(None)
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Offer {
+    pub anything: bool,
+    pub files: bool,
+}
+
+impl Offer {
+    fn of(offered: &[String]) -> Self {
+        let has = |wanted: &str| offered.iter().any(|mime| is_type(mime, wanted));
+        let files = has(GNOME_FILES) || has(URI_LIST) || text_type(offered).is_some();
+        Self {
+            anything: files || IMAGES.iter().any(|(mime, _)| has(mime)),
+            files,
+        }
+    }
+
+    pub fn from_contents(contents: Option<&Contents>) -> Self {
+        Self {
+            anything: contents.is_some(),
+            files: matches!(contents, Some(Contents::Files(_) | Contents::Text(_))),
+        }
+    }
+}
+
+pub fn offer_now() -> Result<Offer> {
+    match paste::get_mime_types_ordered(paste::ClipboardType::Regular, paste::Seat::Unspecified) {
+        Ok(offered) => Ok(Offer::of(&offered)),
+        Err(source) => empty_or_error(source).map(|()| Offer::default()),
+    }
+}
+
 fn unavailable(source: impl std::fmt::Display) -> Error {
     Error::Invalid(format!("The clipboard is not available: {source}"))
 }
@@ -390,6 +421,21 @@ mod tests {
         select(&offered, |mime| {
             Ok(bytes_of(&offers, mime).unwrap().to_vec())
         })
+    }
+
+    #[test]
+    fn an_offer_tells_what_can_be_pasted() {
+        let offer = |list: &[&str]| {
+            let list: Vec<String> = list.iter().map(ToString::to_string).collect();
+            let offer = Offer::of(&list);
+            (offer.anything, offer.files)
+        };
+        assert_eq!(offer(&[]), (false, false));
+        assert_eq!(offer(&["application/x-own"]), (false, false));
+        assert_eq!(offer(&["image/png"]), (true, false));
+        assert_eq!(offer(&["text/uri-list"]), (true, true));
+        assert_eq!(offer(&["x-special/gnome-copied-files"]), (true, true));
+        assert_eq!(offer(&["text/plain;charset=utf-8"]), (true, true));
     }
 
     #[test]

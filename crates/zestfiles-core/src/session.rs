@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 pub const FOLDER_LIMIT: usize = 500;
+pub const TARGET_LIMIT: usize = 5;
 
 const WIDTH: (f32, f32) = (360.0, 16384.0);
 const HEIGHT: (f32, f32) = (240.0, 16384.0);
@@ -45,6 +46,7 @@ pub struct Session {
     pub height: f32,
     pub active: usize,
     pub tabs: Vec<SavedTab>,
+    pub targets: Vec<PathBuf>,
     pub folders: Vec<FolderView>,
 }
 
@@ -55,12 +57,19 @@ impl Default for Session {
             height: 720.0,
             active: 0,
             tabs: Vec::new(),
+            targets: Vec::new(),
             folders: Vec::new(),
         }
     }
 }
 
 impl Session {
+    pub fn remember_target(&mut self, folder: PathBuf) {
+        self.targets.retain(|known| *known != folder);
+        self.targets.insert(0, folder);
+        self.targets.truncate(TARGET_LIMIT);
+    }
+
     pub fn folder(&self, path: &Path) -> Option<&FolderView> {
         self.folders.iter().find(|folder| folder.path == path)
     }
@@ -81,6 +90,9 @@ impl Session {
         self.width = limited(self.width, WIDTH, standard.width);
         self.height = limited(self.height, HEIGHT, standard.height);
         self.active = self.active.min(self.tabs.len().saturating_sub(1));
+        self.targets
+            .retain(|folder| folder.is_absolute() && folder.to_str().is_some());
+        self.targets.truncate(TARGET_LIMIT);
         self.folders
             .retain(|folder| folder.path.to_str().is_some_and(|path| !path.is_empty()));
         self.drop_oldest();
@@ -148,6 +160,7 @@ mod tests {
                     split: Some("/tmp/\"x\"\n".into()),
                 },
             ],
+            targets: vec!["/srv/a b".into(), "/-x\n".into()],
             folders: vec![
                 FolderView {
                     path: "/srv/-odd \"name\"\n#".into(),
@@ -165,6 +178,26 @@ mod tests {
                 view("/"),
             ],
         }
+    }
+
+    #[test]
+    fn the_newest_targets_are_kept_once() {
+        let mut session = Session::default();
+        for name in ["/a", "/b", "/c", "/d", "/a", "/e", "/f"] {
+            session.remember_target(name.into());
+        }
+        assert_eq!(
+            session.targets,
+            ["/f", "/e", "/a", "/d", "/c"].map(PathBuf::from)
+        );
+        session.remember_target(OsStr::from_bytes(b"/\xff").into());
+        let folder = tempdir().unwrap();
+        let file = folder.path().join("session.toml");
+        save(&file, &session).unwrap();
+        assert_eq!(
+            load(&file).targets,
+            ["/f", "/e", "/a", "/d"].map(PathBuf::from)
+        );
     }
 
     #[test]

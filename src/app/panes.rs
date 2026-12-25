@@ -102,6 +102,7 @@ impl App {
             pane.trashed.clear();
             pane.usage = None;
             pane.writable = false;
+            pane.read_only.clear();
             pane.band = None;
             pane.press = None;
             pane.offset = 0.0;
@@ -648,6 +649,8 @@ impl App {
                 }
             }
             PaneMessage::SearchHits(generation, hits) => {
+                let parents = super::access::parents(hits.iter().map(|hit| &hit.entry));
+                let launchers = super::opening::launchers(hits.iter().map(|hit| &hit.entry));
                 if let Some(pane) = self.current(id, generation) {
                     let first = pane.search.as_ref().is_some_and(|search| search.found == 0);
                     if first {
@@ -667,6 +670,8 @@ impl App {
                         pane.entries.push(hit.entry);
                     }
                     pane.arrange(&config);
+                    self.check_parents(id, parents);
+                    self.show_launchers(id, launchers);
                     self.thumbs_stale = true;
                 }
             }
@@ -765,6 +770,8 @@ impl App {
         }
         self.effects.extend(effects);
         self.load_tags(id);
+        self.check_listed(id);
+        self.look_at_launchers(id);
     }
 
     pub(super) fn drop_drag(&mut self) -> Option<Drag> {

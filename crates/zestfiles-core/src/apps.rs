@@ -13,6 +13,7 @@ use walkdir::WalkDir;
 mod associations;
 pub mod browser;
 mod desktop;
+pub mod launcher;
 pub(crate) mod paths;
 pub(crate) mod terminal;
 

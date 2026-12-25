@@ -1,10 +1,13 @@
+mod access;
 pub mod commands;
 pub mod defaults;
 pub mod dialog;
 mod dialogs;
 pub mod effect;
+pub mod errands;
 pub mod files;
 mod folder_menu;
+pub mod folders;
 pub mod ids;
 pub mod jobs;
 pub mod keys;
@@ -14,13 +17,16 @@ mod media;
 pub mod menu;
 pub mod menus;
 pub mod message;
+pub mod opening;
 pub mod pane;
 pub mod panels;
 pub mod panes;
 pub mod pointer;
+mod recent;
 mod sidebar;
 mod tabs;
 pub mod tags;
+mod targets;
 pub mod toolbar;
 
 use crate::ui::icons::Icons;
@@ -40,6 +46,7 @@ use std::time::{Duration, Instant, SystemTime};
 use zestfiles_core::Control;
 use zestfiles_core::apps::Apps;
 use zestfiles_core::apps::browser::FileBrowser;
+use zestfiles_core::apps::launcher::Shown;
 use zestfiles_core::clipboard::Files;
 use zestfiles_core::config::{Config, Section, StartIn};
 use zestfiles_core::devices::{Device, Usage};
@@ -161,6 +168,7 @@ pub struct App {
     pub clipboard: Option<Files>,
     pub thumbs: HashMap<PathBuf, Thumb>,
     pub file_browser: Option<FileBrowser>,
+    pub launchers: HashMap<PathBuf, Shown>,
     pub drag: Option<Drag>,
     pub native_drag: bool,
     pub preview: Option<(PathBuf, Preview)>,
@@ -221,6 +229,7 @@ impl App {
             clipboard: None,
             thumbs: HashMap::new(),
             file_browser: None,
+            launchers: HashMap::new(),
             drag: None,
             native_drag: false,
             preview: None,
@@ -528,13 +537,7 @@ impl App {
             }
             Message::OpenWith { app, paths } => {
                 self.menu = None;
-                if let Some(app) = self.apps.get(&app).cloned() {
-                    self.effects.push(Effect::OpenWith(
-                        Box::new(app),
-                        paths,
-                        self.config.behaviour.terminal.clone(),
-                    ));
-                }
+                self.open_with_message(&app, paths);
             }
             Message::RunAction(index) => {
                 self.menu = None;
@@ -565,6 +568,7 @@ impl App {
                 self.menu = None;
                 self.effects.push(Effect::CopyText(text));
             }
+            Message::Folder(message) => self.folder_message(message),
             Message::Pane(id, message) => self.pane_message(id, message),
             Message::Tab(message) => self.tab_message(message),
             Message::Sidebar(message) => self.sidebar_message(message),
@@ -583,6 +587,7 @@ impl App {
             Message::Configure(config) => self.configure(*config, true),
             Message::Loaded(loaded) => self.loaded(loaded),
         }
+        self.check_menu();
         self.refocus(dialogs);
         self.settle();
     }

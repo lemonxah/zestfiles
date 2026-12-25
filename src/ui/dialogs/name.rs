@@ -2,7 +2,7 @@ use super::frame::{frame, labelled, problem_maybe, unit};
 use super::pieces::unless;
 use super::shorten::{brief, shortened};
 use crate::app::App;
-use crate::app::dialog::{DialogMessage, NewItem, NewKind};
+use crate::app::dialog::{DialogMessage, FolderName, NewItem, NewKind};
 use crate::app::ids;
 use crate::app::message::Message;
 use crate::ui::kit::{self, Element};
@@ -44,6 +44,31 @@ pub fn new_item<'a>(app: &'a App, new: &'a NewItem) -> Element<'a> {
         .close_part_maybe(problem_maybe(style, new.problem.as_deref()))
         .cancel(app)
         .submit(app, "Create", ready)
+        .view(app)
+}
+
+pub fn folder<'a>(app: &'a App, folder: &'a FolderName) -> Element<'a> {
+    let style = app.style;
+    let ready = folder.problem.is_none() && !folder.name.is_empty() && !folder.busy;
+    frame("Rename folder", width(app))
+        .part(labelled(
+            style,
+            "Name",
+            unless(
+                folder.busy,
+                kit::input(style, ids::dialog(), "Name", &folder.name, typed),
+            ),
+        ))
+        .close_part(shortened(
+            style,
+            &folder.path.to_string_lossy(),
+            style.size * kit::SMALL,
+            style.muted,
+            Length::Fill,
+        ))
+        .close_part_maybe(problem_maybe(style, folder.problem.as_deref()))
+        .cancel(app)
+        .submit(app, "Rename", ready)
         .view(app)
 }
 

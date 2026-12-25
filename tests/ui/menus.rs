@@ -211,7 +211,7 @@ fn a_submenu_opens_when_the_pointer_is_over_it() {
     let mut screen = Screen::new();
     select_and_open_menu(&mut screen, &["alpha.txt"]);
     assert!(!screen.shows("Copy to…"));
-    let point = label_point(&mut screen, "Copy or move");
+    let point = label_point(&mut screen, "Copy to");
     screen.move_to(point);
     assert!(screen.shows("Copy to…"));
     let inner = label_point(&mut screen, "Copy to…");

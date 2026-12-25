@@ -1,8 +1,8 @@
 use super::frame::{Frame, frame, title_letters, unit};
 use super::shorten::{brief, shortened};
 use crate::app::App;
-use crate::app::dialog::{Confirm, DialogMessage, RunChoice};
-use crate::app::message::Message;
+use crate::app::dialog::{Confirm, DialogMessage, OpenHow, RunChoice};
+use crate::app::message::{Message, OpenIn};
 use crate::ui::kit::{self, Element, Look};
 use iced::Length;
 use iced::widget::Column;
@@ -12,7 +12,7 @@ use zestfiles_core::format::count;
 
 const JOBS_SHOWN: usize = 5;
 
-fn width(app: &App) -> f32 {
+pub fn width(app: &App) -> f32 {
     420.0 * unit(app.style)
 }
 
@@ -67,6 +67,27 @@ pub fn view<'a>(app: &'a App, confirm: &'a Confirm) -> Element<'a> {
         .mark("warning", style.danger)
         .cancel(app)
         .button(app, "Empty trash", Look::Danger, submit),
+        Confirm::ClearRecent => question(
+            app,
+            "Clear the list of recent files?".into(),
+            "The files stay. Other programs use the same list.".into(),
+        )
+        .cancel(app)
+        .submit(app, "Clear list", true),
+        Confirm::Open(opening) => question(
+            app,
+            format!("Open {}?", items(app, &opening.paths)),
+            match opening.how {
+                OpenHow::Default => "Programs and tabs are opened for all of them.",
+                OpenHow::In(OpenIn::NewTab) => "Each one is opened in its own tab.",
+                OpenHow::In(OpenIn::NewWindow) => "Each one is opened in its own window.",
+                OpenHow::In(_) => "They are opened one after the other.",
+                OpenHow::With(_) => "The program is started more than once.",
+            }
+            .into(),
+        )
+        .cancel(app)
+        .submit(app, "Open all", true),
         Confirm::Close { .. } => {
             let running = app.jobs.len();
             let mut titles: Vec<Element<'a>> = app
