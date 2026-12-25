@@ -1,8 +1,10 @@
 use crate::support::{Screen, plain, sample, write};
 use iced::Point;
+use zestfiles::app::dialog::{DialogMessage, PreferencesPage, PropertiesPage};
 use zestfiles::app::menu::{Menu, MenuMessage};
 use zestfiles::app::message::Message;
 use zestfiles_core::config::ViewMode;
+use zestfiles_core::keymap::Command;
 
 fn folder() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/pictures")
@@ -59,5 +61,35 @@ fn windows() {
         screen.select(&["gradient.png"]);
         screen.settle();
         screen.picture(folder().join(format!("window-{theme}-{mode:?}.png")));
+    }
+}
+
+#[test]
+#[ignore = "writes pictures to target/pictures"]
+fn dialogs() {
+    for theme in ["dark", "light"] {
+        for page in PreferencesPage::ALL {
+            let mut config = plain();
+            config.appearance.theme = theme.into();
+            let mut screen = Screen::with(config, sample);
+            screen.system_icons();
+            screen.command(Command::Preferences);
+            screen.send(Message::Dialog(DialogMessage::PreferencesPage(page)));
+            screen.picture(folder().join(format!("preferences-{theme}-{page:?}.png")));
+        }
+        for page in [
+            PropertiesPage::General,
+            PropertiesPage::Permissions,
+            PropertiesPage::Checksums,
+        ] {
+            let mut config = plain();
+            config.appearance.theme = theme.into();
+            let mut screen = Screen::with(config, sample);
+            screen.system_icons();
+            screen.select(&["alpha.txt"]);
+            screen.command(Command::Properties);
+            screen.send(Message::Dialog(DialogMessage::PropertiesPage(page)));
+            screen.picture(folder().join(format!("properties-{theme}-{page:?}.png")));
+        }
     }
 }

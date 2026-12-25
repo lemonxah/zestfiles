@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use zestfiles::app::effect::JobSpec;
 use zestfiles::app::jobs::Job;
 use zestfiles::app::message::{
-    DragMessage, DropAction, DropZone, JobMessage, Loaded, Message, PaneMessage,
+    DragMessage, DropAction, DropZone, JobMessage, Message, PaneMessage,
 };
 use zestfiles::app::pane::ZOOM_STEPS;
 use zestfiles::app::{Drag, DropTarget, STATUS_HEIGHT, ToastKind};
