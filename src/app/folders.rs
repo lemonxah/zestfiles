@@ -41,7 +41,10 @@ pub(super) fn place_of(target: &SidebarItem) -> Option<PathBuf> {
         SidebarItem::Bookmark(bookmark) => bookmark.path(),
         SidebarItem::Device(device) => device.mount.clone(),
         SidebarItem::Share(share) => share.mounted.then(|| share.path.clone()),
-        SidebarItem::Place(_) | SidebarItem::Host(_) | SidebarItem::Tag(_) => None,
+        SidebarItem::Place(_)
+        | SidebarItem::Host(_)
+        | SidebarItem::Tag(_)
+        | SidebarItem::Search(_) => None,
     }
 }
 
@@ -214,6 +217,7 @@ impl App {
                 if let Some(waiting) = waiting {
                     self.dialogs.remove(waiting);
                 }
+                self.results_changed(std::slice::from_ref(&change), &[]);
                 self.record(format!("rename to “{}”", display_name(&path)), vec![change]);
                 self.follow_moves(&[(old.to_path_buf(), path.clone())]);
                 if let Some(parent) = path.parent() {
@@ -259,10 +263,19 @@ impl App {
             })
             .collect();
         for (id, location) in panes {
+            if self
+                .find_pane(id)
+                .is_some_and(super::pane::Pane::searches_elsewhere)
+            {
+                self.search_follows(id, location);
+                continue;
+            }
             let tree = self
                 .find_pane_mut(id)
                 .map(|pane| std::mem::take(&mut pane.tree));
-            self.navigate(id, location);
+            if !self.search_follows(id, location.clone()) {
+                self.navigate(id, location);
+            }
             if let Some((pane, tree)) = self.find_pane_mut(id).zip(tree) {
                 pane.tree.reopen(tree);
             }
@@ -339,7 +352,13 @@ impl App {
                 .map(|pane| pane.id)
                 .collect();
             for id in inside {
-                self.navigate(id, Location::Path(parent.to_path_buf()));
+                let above = Location::Path(parent.to_path_buf());
+                let elsewhere = self
+                    .find_pane(id)
+                    .is_some_and(super::pane::Pane::searches_elsewhere);
+                if !(elsewhere && self.search_follows(id, above.clone())) {
+                    self.navigate(id, above);
+                }
             }
         }
         self.refresh_tree(trashed.into_iter());

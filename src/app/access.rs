@@ -41,18 +41,14 @@ fn read_only(folder: &Path) -> String {
 
 impl Pane {
     fn lists_many_folders(&self) -> bool {
-        self.folder().is_none()
-            || self
-                .search
-                .as_ref()
-                .is_some_and(super::pane::SearchState::is_asking)
+        self.folder().is_none() || self.is_asking()
     }
 
     fn parent_problem(&self, parent: Option<&Path>) -> Option<String> {
         let Some(parent) = parent else {
             return Some("This folder cannot be changed".into());
         };
-        let locked = if self.folder() == Some(parent) {
+        let locked = if self.folder() == Some(parent) && !self.searches_elsewhere() {
             !self.writable
         } else {
             self.read_only.contains(parent)
@@ -76,7 +72,7 @@ impl Pane {
     }
 
     fn receiving(&self, command: Command) -> Result<PathBuf, String> {
-        if let Some(folder) = self.folder() {
+        if let Some(folder) = self.folder().filter(|_| !self.is_asking()) {
             return if self.writable {
                 Ok(folder.to_path_buf())
             } else {

@@ -1,4 +1,5 @@
 use crate::app::archives::Purpose;
+use crate::app::finder::SaveSearch;
 use crate::app::message::{DropAction, Failure, JobId, OpenIn, PaneId};
 use crate::app::tags::{TagDialog, TagMessage};
 use std::path::PathBuf;
@@ -607,6 +608,11 @@ pub enum Dialog {
     Pattern(String),
     BookmarkName {
         uri: String,
+        name: String,
+    },
+    SaveSearch(Box<SaveSearch>),
+    SearchName {
+        from: String,
         name: String,
     },
     Properties(Box<Properties>),

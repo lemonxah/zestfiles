@@ -1210,14 +1210,17 @@ fn files_found_by_a_search_are_renamed_in_turn() {
     screen.wait("the results", |app| app.pane().len() == 3);
     screen.key("down");
     let order = screen.names();
-    let searches = |screen: &Screen| {
-        screen
-            .performed
-            .iter()
-            .filter(|effect| matches!(effect, Effect::Search { .. }))
-            .count()
+    let asked = |screen: &Screen| {
+        let count = |wanted: fn(&Effect) -> bool| {
+            let effects = screen.performed.iter();
+            effects.filter(|effect| wanted(effect)).count()
+        };
+        [
+            count(|effect| matches!(effect, Effect::Search { .. })),
+            count(|effect| matches!(effect, Effect::Recheck(_))),
+        ]
     };
-    let before = searches(&screen);
+    let [searches, checks] = asked(&screen);
     screen.key("f2");
     screen.write("new old");
     screen.key("tab");
@@ -1226,17 +1229,18 @@ fn files_found_by_a_search_are_renamed_in_turn() {
     screen.write("new old again");
     screen.key("tab");
     assert_eq!(renamed(&screen).as_ref(), Some(&order[2]));
-    assert_eq!(searches(&screen), before, "a new search ends the renaming");
+    assert_eq!(asked(&screen), [searches, checks]);
     screen.key("escape");
-    assert_eq!(searches(&screen), before + 1);
+    assert_eq!(asked(&screen), [searches, checks + 1]);
     screen.wait("the results", |app| {
         app.pane()
             .search
             .as_ref()
-            .is_some_and(|search| !search.running)
-            && app.pane().len() == 3
+            .is_some_and(|search| !search.checking)
     });
-    assert!(screen.names().contains(&"new old.txt".to_string()));
+    let mut names = screen.names();
+    names.sort();
+    assert_eq!(names, ["new old again.txt", "new old.txt", "old 3.txt"]);
 }
 
 #[test]

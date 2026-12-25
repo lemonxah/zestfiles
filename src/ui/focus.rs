@@ -1,7 +1,7 @@
 use crate::app::ids;
 use iced::Rectangle;
 use iced::Vector;
-use iced::advanced::widget::operation::focusable::Focusable;
+use iced::advanced::widget::operation::focusable::{Focusable, focus};
 use iced::advanced::widget::operation::scrollable::{AbsoluteOffset, Scrollable};
 use iced::advanced::widget::operation::text_input::TextInput;
 use iced::advanced::widget::operation::{Outcome, scope};
@@ -351,6 +351,33 @@ impl<T: Send + 'static> Operation<T> for Pick {
             None => Outcome::None,
         }
     }
+}
+
+struct Offer {
+    id: Id,
+    taken: bool,
+}
+
+impl<T: Send + 'static> Operation<T> for Offer {
+    fn focusable(&mut self, _id: Option<&Id>, _bounds: Rectangle, state: &mut dyn Focusable) {
+        self.taken |= state.is_focused();
+    }
+
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<T>)) {
+        operate(self);
+    }
+
+    fn finish(&self) -> Outcome<T> {
+        if self.taken {
+            Outcome::None
+        } else {
+            Outcome::Chain(Box::new(focus(self.id.clone())))
+        }
+    }
+}
+
+pub fn offer<T: Send + 'static>(id: Id) -> Box<dyn Operation<T>> {
+    Box::new(Offer { id, taken: false })
 }
 
 fn needed(before: f32, after: f32) -> f32 {

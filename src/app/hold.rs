@@ -285,7 +285,9 @@ impl App {
             }
             self.scroll_to_cursor(id);
             self.thumbs_stale = true;
-            if stale {
+            if self.find_pane(id).is_some_and(Pane::is_asking) {
+                self.recheck_waiting(id);
+            } else if stale {
                 self.load(id);
             }
         }

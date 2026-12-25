@@ -9,6 +9,7 @@ use zestfiles_core::devices::Device;
 use zestfiles_core::nav::Location;
 use zestfiles_core::network::{Host, Protocol};
 use zestfiles_core::places::Bookmark;
+use zestfiles_core::search::SearchChange;
 
 impl App {
     pub fn discover(&mut self) {
@@ -200,6 +201,18 @@ impl App {
                     self.save_bookmarks(bookmarks);
                 }
             }
+            SidebarMessage::RenameSearch(name) => {
+                self.dialogs.push(Dialog::SearchName {
+                    from: name.clone(),
+                    name,
+                });
+                self.effects
+                    .push(Effect::SelectText(ids::dialog(), usize::MAX));
+            }
+            SidebarMessage::RemoveSearch(name) => {
+                self.effects
+                    .push(Effect::ChangeSearches(SearchChange::Remove(name)));
+            }
             SidebarMessage::Mount(device) => {
                 self.menu = None;
                 self.open_sidebar(OpenIn::Here, SidebarItem::Device(device));
@@ -273,7 +286,12 @@ impl App {
             .map(|pane| pane.id)
             .collect();
         for id in inside {
-            self.navigate(id, home.clone());
+            let elsewhere = self
+                .find_pane(id)
+                .is_some_and(super::pane::Pane::searches_elsewhere);
+            if !(elsewhere && self.search_follows(id, home.clone())) {
+                self.navigate(id, home.clone());
+            }
         }
         self.effects.push(Effect::Watch(self.watched()));
     }
@@ -296,6 +314,7 @@ impl App {
                 }
             }
             SidebarItem::Host(host) => self.connect(host.uri, None, open),
+            SidebarItem::Search(search) => self.open_saved_search(open, &search),
             SidebarItem::Device(device) if self.sidebar.busy.contains(&device.node) => {}
             SidebarItem::Device(device) => {
                 if let Some(mount) = &device.mount {

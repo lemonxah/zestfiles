@@ -570,28 +570,33 @@ mod tests {
     #[test]
     fn supervising_reports_bytes_and_open_files() {
         let folder = tempfile::tempdir().unwrap();
-        let file = folder.path().join("out");
+        let root = folder.path().canonicalize().unwrap();
+        let (file, enough) = (root.join("out"), root.join("enough"));
         let mut command = command(Path::new("sh"));
         command
             .args([
                 "-c",
-                "exec 5>\"$1\"; head -c 50000 /dev/zero >&5; printf 12345 >&5; sleep 0.6; exit 4",
+                "exec 5>\"$1\"; head -c 50000 /dev/zero >&5; printf 12345 >&5; tries=0; \
+                 while [ ! -e \"$2\" ] && [ $tries -lt 600 ]; do \
+                 tries=$((tries + 1)); sleep 0.05; done; exit 4",
                 "sh",
             ])
-            .arg(&file);
-        let mut seen = Vec::new();
+            .args([&file, &enough]);
+        let mut seen: Vec<Usage> = Vec::new();
+        let writes = |seen: &[Usage]| {
+            seen.iter()
+                .any(|usage| usage.written >= 5 && usage.files.contains(&file))
+        };
         let output = supervise(&mut command, None, &Control::default(), &mut |usage| {
             seen.push(usage.clone());
+            if seen.len() >= 2 && writes(&seen) {
+                std::fs::write(&enough, "").unwrap();
+            }
         })
         .unwrap();
         assert_eq!(output.code, Some(4));
         assert!(seen.len() >= 2);
-        let file = file.canonicalize().unwrap();
-        assert!(
-            seen.iter()
-                .any(|usage| usage.written >= 5 && usage.files.contains(&file)),
-            "{seen:?}"
-        );
+        assert!(writes(&seen), "{seen:?}");
     }
 
     #[test]

@@ -565,6 +565,7 @@ mod tests {
     struct Follower {
         watcher: Watcher,
         batches: Receiver<Vec<PathBuf>>,
+        paths: Vec<PathBuf>,
     }
 
     impl Follower {
@@ -574,16 +575,27 @@ mod tests {
                 let _ = sender.send(batch);
             })
             .unwrap();
-            let mut follower = Self { watcher, batches };
+            let mut follower = Self {
+                watcher,
+                batches,
+                paths: Vec::new(),
+            };
             follower.set(paths);
             follower
         }
 
         fn set(&mut self, paths: &[&Path]) {
             let paths: Vec<PathBuf> = paths.iter().map(|path| path.to_path_buf()).collect();
+            let started = Instant::now();
             self.watcher.set(&paths);
             if let Some(done) = self.watcher.waiting.take() {
                 done.recv_timeout(PATIENCE).unwrap();
+            }
+            let reports_new = started.elapsed() >= SET_WAIT
+                && paths.iter().any(|path| !self.paths.contains(path));
+            self.paths = paths;
+            if reports_new {
+                self.rest();
             }
         }
 
@@ -1012,7 +1024,9 @@ mod tests {
     #[test]
     fn dropping_the_watcher_ends_its_thread() {
         let (_guard, root) = folder();
-        let Follower { watcher, batches } = Follower::new(&[&root]);
+        let Follower {
+            watcher, batches, ..
+        } = Follower::new(&[&root]);
         fs::write(root.join("file"), "").unwrap();
         drop(watcher);
         assert_eq!(

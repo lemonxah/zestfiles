@@ -25,6 +25,7 @@ use zestfiles_core::archive::Visits;
 use zestfiles_core::config::Config;
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
+use zestfiles_core::search::Tools;
 use zestfiles_core::session::Session;
 use zestfiles_core::thumbs::Thumbnailer;
 use zestfiles_core::trash::Trash;
@@ -99,6 +100,13 @@ pub fn test_env(root: &Path) -> Env {
             programs: Vec::new(),
         }),
         archives: Arc::new(Visits::new(root.join("cache/archives"))),
+        search: Tools {
+            mountinfo: root.join("mountinfo"),
+            plocate: Some(root.join("bin/plocate")),
+            database: root.join("bin/index"),
+            pdftotext: Some(root.join("bin/pdftotext")),
+            ..Tools::bare()
+        },
         system: false,
         clipboard: Arc::new(Mutex::new(None)),
         home,
@@ -197,6 +205,10 @@ impl Screen {
                 }
                 Effect::FocusArea(forward) => {
                     let mut first = ui::focus::step_part::<()>(forward);
+                    self.operate_chain(first.as_mut());
+                }
+                Effect::OfferFocus(id) => {
+                    let mut first = ui::focus::offer::<()>(id);
                     self.operate_chain(first.as_mut());
                 }
                 Effect::UnlessTyping(command) => {

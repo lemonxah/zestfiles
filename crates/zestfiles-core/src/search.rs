@@ -1,13 +1,33 @@
+mod disks;
+mod documents;
+mod form;
+mod index;
+mod office;
+#[cfg(test)]
+#[path = "search/tests.rs"]
+mod parts;
+mod saved;
+mod stream;
+
+pub use form::{Form, Period, Scope, is_bad_date, is_bad_size};
+pub use index::{NoIndex, Source};
+pub use saved::{Change as SearchChange, SavedSearch, change_searches, read_searches};
+
 use crate::{Control, Entry, Error, IoContext, Kind, Result, entry};
+use disks::Disks;
+use documents::{Reading, Text};
+use index::Index;
 use regex::bytes::{Regex, RegexBuilder};
+use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Read};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -22,6 +42,9 @@ const BATCH: usize = 200;
 const INTERVAL: Duration = Duration::from_millis(50);
 const CHUNK: usize = 32;
 const CHECK_BYTES: usize = 1024 * 1024;
+const WAITING_CHUNKS: usize = 512;
+const MOST_RESULTS: usize = 100_000;
+const FILE_LIMIT: Duration = Duration::from_secs(20);
 
 const DOCUMENT_MIMES: &[&str] = &[
     "application/epub+zip",
@@ -190,7 +213,8 @@ const CODE_NAMES: &[&str] = &[
     "vagrantfile",
 ];
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum TypeFilter {
     #[default]
     Any,
@@ -202,6 +226,7 @@ pub enum TypeFilter {
     Video,
     Archives,
     Code,
+    Endings,
 }
 
 impl TypeFilter {
@@ -216,7 +241,7 @@ impl TypeFilter {
                     || extensions.contains(&extension.as_str()))
         };
         match self {
-            Self::Any => true,
+            Self::Any | Self::Endings => true,
             Self::Folders => entry.is_dir(),
             Self::Files => !entry.is_dir(),
             Self::Documents => of_type(DOCUMENT_MIMES, DOCUMENT_EXTENSIONS),
@@ -238,12 +263,14 @@ impl TypeFilter {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Query {
     pub text: String,
+    pub name: String,
     pub regex: bool,
     pub case_sensitive: bool,
     pub contents: bool,
     pub hidden: bool,
     pub recursive: bool,
     pub kind: TypeFilter,
+    pub endings: Vec<String>,
     pub min_size: Option<u64>,
     pub max_size: Option<u64>,
     pub modified_after: Option<SystemTime>,
@@ -251,6 +278,34 @@ pub struct Query {
 }
 
 impl Query {
+    pub fn has_text(&self) -> bool {
+        !self.text.is_empty() || self.contents && !self.name.is_empty()
+    }
+
+    pub fn has_filters(&self) -> bool {
+        let kind = match self.kind {
+            TypeFilter::Any => false,
+            TypeFilter::Endings => !self.endings.is_empty(),
+            _ => true,
+        };
+        kind || self.min_size.is_some()
+            || self.max_size.is_some()
+            || self.modified_after.is_some()
+            || self.modified_before.is_some()
+    }
+
+    fn accepts_ending(&self, entry: &Entry) -> bool {
+        if self.kind != TypeFilter::Endings || self.endings.is_empty() {
+            return true;
+        }
+        let name = normalized(&entry.name).to_lowercase();
+        !entry.is_dir()
+            && self
+                .endings
+                .iter()
+                .any(|ending| name.len() > ending.len() && name.ends_with(ending))
+    }
+
     fn accepts(&self, entry: &Entry) -> bool {
         let size = || {
             !entry.is_dir()
@@ -264,6 +319,7 @@ impl Query {
             })
         };
         self.kind.accepts(entry)
+            && self.accepts_ending(entry)
             && (self.min_size.is_none() && self.max_size.is_none() || size())
             && (self.modified_after.is_none() && self.modified_before.is_none() || time())
     }
@@ -273,6 +329,57 @@ impl Query {
 pub struct Hit {
     pub entry: Entry,
     pub line: Option<(usize, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Area {
+    Folder(PathBuf),
+    Disks { index: bool },
+}
+
+#[derive(Clone, Debug)]
+pub struct Tools {
+    pub mountinfo: PathBuf,
+    pub plocate: Option<PathBuf>,
+    pub database: PathBuf,
+    pub pdftotext: Option<PathBuf>,
+    pub file_limit: Duration,
+    pub most: usize,
+}
+
+impl Tools {
+    pub fn bare() -> Self {
+        Self {
+            mountinfo: "/proc/self/mountinfo".into(),
+            plocate: None,
+            database: "/var/lib/plocate/plocate.db".into(),
+            pdftotext: None,
+            file_limit: FILE_LIMIT,
+            most: MOST_RESULTS,
+        }
+    }
+
+    pub fn system() -> Self {
+        Self {
+            plocate: crate::process::find_program("plocate"),
+            pdftotext: crate::process::find_program("pdftotext"),
+            ..Self::bare()
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum News {
+    Source(Source),
+    Hits(Vec<Hit>),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Outcome {
+    pub found: usize,
+    pub unread: usize,
+    pub skipped_pdfs: usize,
+    pub limited: bool,
 }
 
 pub(crate) fn pattern_error(source: &regex::Error) -> Error {
@@ -359,7 +466,20 @@ struct Matcher {
 
 impl Matcher {
     fn new(query: &Query) -> Result<Self> {
-        let text = normalized(&query.text);
+        Self::build(&query.text, query, !query.contents)
+    }
+
+    fn for_names(query: &Query) -> Result<Self> {
+        let text = if query.contents {
+            &query.name
+        } else {
+            &query.text
+        };
+        Self::build(text, query, true)
+    }
+
+    fn build(text: &str, query: &Query, globs: bool) -> Result<Self> {
+        let text = normalized(text);
         if query.regex {
             let patterns = if text.is_empty() {
                 Vec::new()
@@ -375,7 +495,7 @@ impl Matcher {
             .split_whitespace()
             .map(|word| compile(&regex::escape(word), query.case_sensitive))
             .collect::<Result<_>>()?;
-        let glob = (!query.contents && text.contains(['*', '?', '[']))
+        let glob = (globs && text.contains(['*', '?', '[']))
             .then(|| glob_pattern(text.trim()))
             .flatten()
             .and_then(|pattern| compile(&pattern, query.case_sensitive).ok());
@@ -497,16 +617,19 @@ fn open(path: &Path) -> std::io::Result<fs::File> {
 struct Candidate {
     path: PathBuf,
     hidden: bool,
+    listed: bool,
 }
 
 #[derive(Debug)]
 enum Job {
     Folder(PathBuf),
     Files(Vec<Candidate>),
+    Index(Index),
 }
 
 #[derive(Debug, Default)]
 struct Queue {
+    index: Option<Index>,
     files: Vec<Vec<Candidate>>,
     folders: VecDeque<PathBuf>,
     active: usize,
@@ -517,7 +640,17 @@ struct Search {
     root: PathBuf,
     query: Query,
     matcher: Matcher,
-    excluded: Vec<PathBuf>,
+    names: Matcher,
+    excluded: HashSet<PathBuf>,
+    foreign: HashSet<PathBuf>,
+    disks: Option<Disks>,
+    walked: HashSet<PathBuf>,
+    tools: Tools,
+    hidden_lists: Mutex<HashMap<PathBuf, Arc<HashSet<Vec<u8>>>>>,
+    sent: AtomicUsize,
+    unread: AtomicUsize,
+    skipped_pdfs: AtomicUsize,
+    limited: AtomicBool,
     control: Control,
     queue: Mutex<Queue>,
     changed: Condvar,
@@ -549,9 +682,13 @@ impl Search {
             if queue.closed {
                 return None;
             }
-            let job = match queue.files.pop() {
-                Some(files) => Some(Job::Files(files)),
-                None => queue.folders.pop_front().map(Job::Folder),
+            let job = if let Some(index) = queue.index.take() {
+                Some(Job::Index(index))
+            } else {
+                match queue.files.pop() {
+                    Some(files) => Some(Job::Files(files)),
+                    None => queue.folders.pop_front().map(Job::Folder),
+                }
             };
             if let Some(job) = job {
                 queue.active += 1;
@@ -572,6 +709,7 @@ impl Search {
             let result = match job {
                 Job::Folder(folder) => self.scan(&folder, found),
                 Job::Files(files) => self.examine(files, found),
+                Job::Index(index) => self.look_up(&index, found),
             };
             if result.is_err() {
                 self.update(|queue| queue.closed = true);
@@ -582,6 +720,129 @@ impl Search {
 
     fn reads_contents(&self) -> bool {
         self.query.contents && !self.matcher.matches_everything()
+    }
+
+    fn new(root: PathBuf, query: &Query, tools: &Tools, control: &Control) -> Result<Self> {
+        Ok(Self {
+            matcher: Matcher::new(query)?,
+            names: Matcher::for_names(query)?,
+            query: query.clone(),
+            excluded: HashSet::new(),
+            foreign: HashSet::new(),
+            disks: None,
+            walked: HashSet::new(),
+            tools: tools.clone(),
+            hidden_lists: Mutex::default(),
+            sent: AtomicUsize::new(0),
+            unread: AtomicUsize::new(0),
+            skipped_pdfs: AtomicUsize::new(0),
+            limited: AtomicBool::new(false),
+            control: control.clone(),
+            queue: Mutex::default(),
+            changed: Condvar::new(),
+            root,
+        })
+    }
+
+    fn within(root: PathBuf, query: &Query, tools: &Tools, control: &Control) -> Result<Self> {
+        let real_root = fs::canonicalize(&root).at(&root)?;
+        let mut search = Self::new(root, query, tools, control)?;
+        search.excluded = excluded(&search.root, &real_root, &["/proc", "/sys"])
+            .into_iter()
+            .collect();
+        Ok(search)
+    }
+
+    fn on_disks(query: &Query, tools: &Tools, control: &Control) -> Result<Self> {
+        let disks = Disks::read(&fs::read(&tools.mountinfo).at(&tools.mountinfo)?);
+        if disks.local.is_empty() {
+            return Err(Error::Invalid("No local disk was found".into()));
+        }
+        let mut search = Self::new(PathBuf::from("/"), query, tools, control)?;
+        search.query.recursive = true;
+        search.excluded = disks.mounts.clone();
+        search.foreign = disks.foreign();
+        search.disks = Some(disks);
+        Ok(search)
+    }
+
+    fn hidden_in(&self, folder: &Path) -> Arc<HashSet<Vec<u8>>> {
+        let lists = || {
+            self.hidden_lists
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        };
+        if let Some(list) = lists().get(folder) {
+            return list.clone();
+        }
+        let list = Arc::new(listed_as_hidden(folder));
+        lists().insert(folder.to_path_buf(), list.clone());
+        list
+    }
+
+    fn reaches(&self, path: &Path) -> Option<bool> {
+        let start = match &self.disks {
+            Some(disks) => {
+                let disk = disks.of(path)?;
+                if self.walked.contains(disk) {
+                    return None;
+                }
+                disk
+            }
+            None => &self.root,
+        };
+        let inside = path.strip_prefix(start).ok()?;
+        let depth = inside.components().count();
+        if depth == 0 || depth > 1 && !self.query.recursive {
+            return None;
+        }
+        let mut folder = start.to_path_buf();
+        let mut hidden = false;
+        for part in inside.iter() {
+            hidden = self.hidden_in(&folder).contains(part.as_bytes());
+            if !self.query.hidden && (hidden || part.as_bytes().starts_with(b".")) {
+                return None;
+            }
+            folder.push(part);
+        }
+        Some(hidden)
+    }
+
+    fn is_full(&self) -> bool {
+        self.lock().closed
+    }
+
+    fn look_up(&self, index: &Index, found: &SyncSender<Found>) -> Result<()> {
+        let mut chunk = Vec::new();
+        let looked = index.names(&self.control, &mut |path| {
+            if path
+                .file_name()
+                .is_some_and(|name| self.names.matches_name(name))
+            {
+                chunk.push(Candidate {
+                    path,
+                    hidden: false,
+                    listed: true,
+                });
+            }
+            if chunk.len() >= CHUNK {
+                let files = std::mem::take(&mut chunk);
+                if self.lock().files.len() < WAITING_CHUNKS {
+                    self.update(|queue| queue.files.push(files));
+                } else {
+                    self.examine(files, found)?;
+                }
+            }
+            Ok(!self.is_full())
+        });
+        match looked {
+            Ok(()) => self.examine(chunk, found),
+            Err(Error::Cancelled) => Err(Error::Cancelled),
+            Err(error) => {
+                let _ = found.send(Err(error));
+                Err(Error::Cancelled)
+            }
+        }
     }
 
     fn scan(&self, folder: &Path, found: &SyncSender<Found>) -> Result<()> {
@@ -616,17 +877,19 @@ impl Search {
                 continue;
             }
             let path = folder.join(&name);
+            if self.foreign.contains(&path) {
+                continue;
+            }
             let is_folder = kind.is_some_and(|kind| kind.is_dir());
             if is_folder && self.query.recursive && !self.excluded.contains(&path) {
                 folders.push(path.clone());
             }
-            let wanted = if self.reads_contents() {
-                !is_folder
-            } else {
-                self.matcher.matches_name(&name)
-            };
-            if wanted {
-                candidates.push(Candidate { path, hidden });
+            if !(is_folder && self.reads_contents()) && self.names.matches_name(&name) {
+                candidates.push(Candidate {
+                    path,
+                    hidden,
+                    listed: false,
+                });
             }
         }
         let rest = candidates.split_off(candidates.len().min(CHUNK));
@@ -646,8 +909,14 @@ impl Search {
     }
 
     fn examine(&self, candidates: Vec<Candidate>, found: &SyncSender<Found>) -> Result<()> {
-        for candidate in candidates {
+        for mut candidate in candidates {
             self.control.check()?;
+            if candidate.listed {
+                match self.reaches(&candidate.path) {
+                    Some(hidden) => candidate.hidden = hidden,
+                    None => continue,
+                }
+            }
             let Ok(mut entry) = entry::read(&candidate.path) else {
                 continue;
             };
@@ -660,13 +929,27 @@ impl Search {
                 if entry.kind != Kind::File {
                     continue;
                 }
-                let Ok(file) = open(&entry.path) else {
-                    continue;
+                let text = Text {
+                    matcher: &self.matcher,
+                    tools: &self.tools,
+                    control: &self.control,
                 };
-                line = search_text(file, &self.matcher, &self.control)?;
-                if line.is_none() {
-                    continue;
+                match text.search(&entry)? {
+                    Reading::Found(number, text) => line = Some((number, text)),
+                    Reading::Nothing => continue,
+                    Reading::Unread => {
+                        self.unread.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    }
+                    Reading::NoProgram => {
+                        self.skipped_pdfs.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    }
                 }
+            }
+            if self.sent.fetch_add(1, Ordering::Relaxed) >= self.tools.most {
+                self.limited.store(true, Ordering::Relaxed);
+                return Err(Error::Cancelled);
             }
             found
                 .send(Ok(Hit { entry, line }))
@@ -685,8 +968,10 @@ fn collect(
     let mut total = 0;
     let mut sent: Option<Instant> = None;
     loop {
+        let interval = INTERVAL + Duration::from_micros(10) * u32::try_from(total).unwrap_or(0);
+        let batch = BATCH.max(total / 8);
         let wait = match sent {
-            Some(sent) if !pending.is_empty() => INTERVAL.saturating_sub(sent.elapsed()),
+            Some(sent) if !pending.is_empty() => interval.saturating_sub(sent.elapsed()),
             _ => INTERVAL,
         };
         let received = incoming.recv_timeout(wait);
@@ -696,7 +981,7 @@ fn collect(
         let finished = matches!(received, Err(RecvTimeoutError::Disconnected));
         if let Ok(hit) = received {
             pending.push(hit?);
-            if pending.len() < BATCH && sent.is_some_and(|sent| sent.elapsed() < INTERVAL) {
+            if pending.len() < batch && sent.is_some_and(|sent| sent.elapsed() < interval) {
                 continue;
             }
         }
@@ -711,46 +996,147 @@ fn collect(
     }
 }
 
+impl Search {
+    fn start(self, control: &Control, found: &(dyn Fn(Vec<Hit>) + Sync)) -> Result<Outcome> {
+        let search = Arc::new(self);
+        let (sender, receiver) = sync_channel(BATCH * 4);
+        let workers = thread::available_parallelism().map_or(4, |count| count.get().clamp(2, 8));
+        let mut started = Ok(());
+        let mut running = 0;
+        for _ in 0..workers {
+            let (search, sender) = (search.clone(), sender.clone());
+            match thread::Builder::new()
+                .name("search".into())
+                .spawn(move || search.work(&sender))
+            {
+                Ok(_) => running += 1,
+                Err(source) => started = Err(source),
+            }
+        }
+        drop(sender);
+        if running == 0 {
+            started.at(&search.root)?;
+        }
+        Ok(Outcome {
+            found: collect(&receiver, control, found)?,
+            unread: search.unread.load(Ordering::Relaxed),
+            skipped_pdfs: search.skipped_pdfs.load(Ordering::Relaxed),
+            limited: search.limited.load(Ordering::Relaxed),
+        })
+    }
+}
+
+pub fn search(
+    area: &Area,
+    query: &Query,
+    tools: &Tools,
+    control: &Control,
+    news: &(dyn Fn(News) + Sync),
+) -> Result<Outcome> {
+    control.check()?;
+    let mut search = match area {
+        Area::Folder(root) => Search::within(root.clone(), query, tools, control)?,
+        Area::Disks { .. } => Search::on_disks(query, tools, control)?,
+    };
+    let mut queue = Queue::default();
+    match (&search.disks, area) {
+        (Some(disks), Area::Disks { index }) => {
+            let source = match Index::prepare(query, *index, disks, tools, control)? {
+                Ok(indexed) => {
+                    queue.folders.extend(indexed.missing.iter().cloned());
+                    queue.index = Some(indexed.index);
+                    search.walked.extend(indexed.missing);
+                    Source::Index(indexed.written)
+                }
+                Err(reason) => {
+                    queue.folders.extend(disks.local.iter().cloned());
+                    Source::Disks(reason)
+                }
+            };
+            news(News::Source(source));
+        }
+        _ => queue.folders.push_back(search.root.clone()),
+    }
+    search.queue = Mutex::new(queue);
+    search.start(control, &|hits| news(News::Hits(hits)))
+}
+
+pub fn recheck(
+    area: &Area,
+    query: &Query,
+    tools: &Tools,
+    paths: Vec<PathBuf>,
+    mut folders: Vec<PathBuf>,
+    contents: bool,
+    control: &Control,
+) -> Result<Vec<Hit>> {
+    control.check()?;
+    let mut search = match area {
+        Area::Folder(root) => Search::new(root.clone(), query, tools, control)?,
+        Area::Disks { .. } => Search::on_disks(query, tools, control)?,
+    };
+    search.tools.most = usize::MAX;
+    if !contents {
+        search.matcher = Matcher::default();
+    }
+    let mut wanted: Vec<Candidate> = paths
+        .into_iter()
+        .filter(|path| {
+            path.file_name()
+                .is_some_and(|name| search.names.matches_name(name))
+        })
+        .map(|path| Candidate {
+            path,
+            hidden: false,
+            listed: true,
+        })
+        .collect();
+    let mut files = Vec::new();
+    while !wanted.is_empty() {
+        files.push(wanted.split_off(wanted.len().saturating_sub(CHUNK)));
+    }
+    folders.retain(|folder| {
+        search.query.recursive
+            && search.reaches(folder).is_some()
+            && fs::symlink_metadata(folder).is_ok_and(|folder| folder.is_dir())
+    });
+    folders.sort();
+    folders.dedup_by(|inner, outer| inner.starts_with(outer));
+    search.queue = Mutex::new(Queue {
+        files,
+        folders: folders.into(),
+        ..Queue::default()
+    });
+    let hits = Mutex::new(Vec::new());
+    search.start(control, &|batch| {
+        hits.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend(batch);
+    })?;
+    Ok(hits.into_inner().unwrap_or_else(PoisonError::into_inner))
+}
+
 pub fn run(
     root: PathBuf,
     query: &Query,
     control: &Control,
     found: &(dyn Fn(Vec<Hit>) + Sync),
 ) -> Result<usize> {
-    control.check()?;
-    let matcher = Matcher::new(query)?;
-    let real_root = fs::canonicalize(&root).at(&root)?;
-    let search = Arc::new(Search {
-        excluded: excluded(&root, &real_root, &["/proc", "/sys"]),
-        queue: Mutex::new(Queue {
-            folders: VecDeque::from([root.clone()]),
-            ..Queue::default()
-        }),
-        changed: Condvar::new(),
-        query: query.clone(),
-        control: control.clone(),
-        matcher,
-        root,
-    });
-    let (sender, receiver) = sync_channel(BATCH * 4);
-    let workers = thread::available_parallelism().map_or(4, |count| count.get().clamp(2, 8));
-    let mut started = Ok(());
-    let mut running = 0;
-    for _ in 0..workers {
-        let (search, sender) = (search.clone(), sender.clone());
-        match thread::Builder::new()
-            .name("search".into())
-            .spawn(move || search.work(&sender))
-        {
-            Ok(_) => running += 1,
-            Err(source) => started = Err(source),
-        }
-    }
-    drop(sender);
-    if running == 0 {
-        started.at(&search.root)?;
-    }
-    collect(&receiver, control, found)
+    search(
+        &Area::Folder(root),
+        query,
+        &Tools {
+            most: usize::MAX,
+            ..Tools::bare()
+        },
+        control,
+        &|news| {
+            if let News::Hits(hits) = news {
+                found(hits);
+            }
+        },
+    )
+    .map(|outcome| outcome.found)
 }
 
 #[cfg(test)]
@@ -1425,13 +1811,14 @@ mod tests {
     fn excluded_folders_are_not_entered() {
         let root = tree(&[("skip/a", ""), ("keep/a", "")]);
         let search = Search {
-            root: root.path().into(),
-            query: query("a"),
-            matcher: Matcher::new(&query("a")).unwrap(),
-            excluded: vec![root.path().join("skip")],
-            control: Control::default(),
-            queue: Mutex::default(),
-            changed: Condvar::new(),
+            excluded: HashSet::from([root.path().join("skip")]),
+            ..Search::new(
+                root.path().into(),
+                &query("a"),
+                &Tools::bare(),
+                &Control::default(),
+            )
+            .unwrap()
         };
         let (sender, _receiver) = sync_channel(4);
         search.scan(root.path(), &sender).unwrap();

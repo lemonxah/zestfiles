@@ -8,21 +8,22 @@ use crate::ui::kit::{
     Element, GAP, Look, SMALL, button_style, check, choice, fade, filled, hint, input, input_style,
     label, muted, nothing, scroll, symbol, symbol_button, text_button, wrapped,
 };
+use crate::ui::searchnotes;
 use crate::ui::spinner::spinner;
 use crate::ui::style::Style;
 use crate::ui::toolbar::symbol_size;
 use iced::widget::{Id, button, column, container, responsive, row, space, text, tooltip};
 use iced::{Alignment, Background, Length, Padding};
 use std::fmt;
-use zestfiles_core::format::{count, parse_size};
+use zestfiles_core::format::count;
 use zestfiles_core::keymap::Command;
-use zestfiles_core::search::{Query, TypeFilter};
+use zestfiles_core::search::{Query, Scope, TypeFilter, is_bad_date, is_bad_size};
 
 const EDGE: f32 = 8.0;
 const MOST: f32 = 0.7;
 const MOST_OPEN: f32 = 0.85;
 
-const KINDS: [(TypeFilter, &str); 9] = [
+const KINDS: [(TypeFilter, &str); 10] = [
     (TypeFilter::Any, "Anything"),
     (TypeFilter::Folders, "Folders"),
     (TypeFilter::Files, "Files"),
@@ -32,7 +33,23 @@ const KINDS: [(TypeFilter, &str); 9] = [
     (TypeFilter::Video, "Video"),
     (TypeFilter::Archives, "Archives"),
     (TypeFilter::Code, "Code"),
+    (TypeFilter::Endings, "Name endings"),
 ];
+
+pub fn kind_name(kind: TypeFilter) -> &'static str {
+    KINDS
+        .iter()
+        .find(|(known, _)| *known == kind)
+        .map_or("", |(_, name)| name)
+}
+
+pub fn scope_name(scope: Scope) -> &'static str {
+    match scope {
+        Scope::Folder => "This folder",
+        Scope::Home => "Home",
+        Scope::Everywhere => "Everywhere",
+    }
+}
 
 pub fn period_name(period: Period) -> &'static str {
     match period {
@@ -44,6 +61,7 @@ pub fn period_name(period: Period) -> &'static str {
         Period::Year => "Within a year",
         Period::BeforeMonth => "Over 30 days ago",
         Period::BeforeYear => "Over a year ago",
+        Period::Between => "Between dates",
     }
 }
 
@@ -179,7 +197,7 @@ fn change_form(pane: &Pane, form: &SearchForm, edit: impl FnOnce(&mut SearchForm
 }
 
 fn has_status(search: &SearchState) -> bool {
-    let asked = !search.query.text.is_empty() || panes::filters(&search.query);
+    let asked = search.is_asking();
     search.running || (asked && search.problem.is_none())
 }
 
@@ -240,7 +258,20 @@ fn has_filters(app: &App, search: &SearchState) -> bool {
         || panes::filters(query)
 }
 
-fn toggles<'a>(app: &App, pane: &'a Pane, search: &'a SearchState, room: f32) -> [Element<'a>; 3] {
+fn places<'a>(style: Style, pane: &'a Pane, search: &SearchState) -> Element<'a> {
+    let scopes: Vec<_> = Scope::ALL
+        .iter()
+        .map(|scope| Named(*scope, scope_name(*scope)))
+        .collect();
+    let shown = Named(search.scope, scope_name(search.scope));
+    container(choice(style, scopes, Some(shown), move |named| {
+        searchnotes::switch(pane, named.0)
+    }))
+    .id(ids::scope(pane.id))
+    .into()
+}
+
+fn toggles<'a>(app: &App, pane: &'a Pane, search: &'a SearchState, room: f32) -> [Element<'a>; 4] {
     let style = app.style;
     let SearchState { query, form, .. } = search;
     let behind = has_filters(app, search);
@@ -254,15 +285,19 @@ fn toggles<'a>(app: &App, pane: &'a Pane, search: &'a SearchState, room: f32) ->
             room,
             change(pane, query, |query| query.contents = !query.contents),
         ),
-        toggle(
-            style,
-            "Subfolders",
-            "Search in subfolders",
-            query.recursive,
-            false,
-            room,
-            change(pane, query, |query| query.recursive = !query.recursive),
-        ),
+        if search.scope == Scope::Everywhere {
+            nothing()
+        } else {
+            toggle(
+                style,
+                "Subfolders",
+                "Search in subfolders",
+                query.recursive,
+                false,
+                room,
+                change(pane, query, |query| query.recursive = !query.recursive),
+            )
+        },
         toggle(
             style,
             "Filters",
@@ -276,6 +311,7 @@ fn toggles<'a>(app: &App, pane: &'a Pane, search: &'a SearchState, room: f32) ->
             room,
             change_form(pane, form, |form| form.open = !form.open),
         ),
+        places(style, pane, search),
     ]
 }
 
@@ -292,7 +328,8 @@ fn search_bar<'a>(
         problem,
         ..
     } = search;
-    let wide = size.width > style.size * 46.0;
+    let wide = size.width > style.size * 58.0;
+    let roomy = size.width > style.size * 74.0;
     let place = match (query.contents, query.regex) {
         (true, false) => "Text in files",
         (false, false) => "Name",
@@ -300,27 +337,29 @@ fn search_bar<'a>(
     };
     let line =
         |children: Vec<Element<'a>>| row(children).spacing(4).align_y(Alignment::Center).into();
-    let (beside, below): (Element<'a>, Element<'a>) = if wide {
-        let [contents, subfolders, filters] = toggles(app, pane, search, size.width);
+    let (beside, below): (Option<Element<'a>>, Element<'a>) = if wide {
+        let [contents, subfolders, filters, scope] = toggles(app, pane, search, size.width);
         (
-            line(vec![
+            Some(line(vec![
                 status(style, search),
                 space().width(4).into(),
                 contents,
                 subfolders,
                 filters,
-            ]),
+                scope,
+            ])),
             nothing(),
         )
     } else {
-        let mut parts = Vec::from(toggles(app, pane, search, size.width));
-        parts.push(if has_status(search) {
+        let [contents, subfolders, filters, scope] = toggles(app, pane, search, size.width);
+        let found = if has_status(search) {
             container(status(style, search)).padding([0.0, 4.0]).into()
         } else {
             nothing()
-        });
+        };
+        let parts = vec![contents, subfolders, filters, found, scope];
         (
-            nothing(),
+            None,
             container(
                 row(parts)
                     .spacing(4)
@@ -342,6 +381,42 @@ fn search_bar<'a>(
         &query.text,
         move |text| change(pane, query, |query| query.text = text),
     );
+    let (name_beside, name_below) = match query.contents.then(|| name_input(style, pane, query)) {
+        Some(name) if roomy => (Some(name), nothing()),
+        Some(name) => (
+            None,
+            container(name)
+                .padding(Padding {
+                    top: 6.0,
+                    left: if is_tight(style, size.width) {
+                        0.0
+                    } else {
+                        2.0 + symbol_size(style) + GAP
+                    },
+                    ..Padding::ZERO
+                })
+                .into(),
+        ),
+        None => (None, nothing()),
+    };
+    let notes = match searchnotes::view(app, pane, search) {
+        Some(notes) => container(notes)
+            .padding(Padding {
+                top: 6.0,
+                left: 4.0,
+                ..Padding::ZERO
+            })
+            .into(),
+        None => nothing(),
+    };
+    let save = (size.width >= style.size * 18.0).then(|| save_button(app, pane, search));
+    let mut bar = vec![lead(style, "edit-find", size.width), field.into()];
+    bar.extend(name_beside.into_iter().chain(beside).chain(save));
+    bar.push(close(
+        app,
+        ids::close_search(pane.id),
+        pane_message(pane.id, PaneMessage::SearchClosed),
+    ));
     let filters = if form.open {
         container(options(app, pane, search))
             .padding(Padding {
@@ -355,14 +430,9 @@ fn search_bar<'a>(
     } else {
         nothing()
     };
-    let bad_size = [&form.least, &form.most]
-        .iter()
-        .any(|text| is_bad_size(text));
-    let problem = match problem {
-        Some(problem) => Some(problem.clone()),
-        None if bad_size => Some("Sizes are written like 500 KB or 1.5 GB".into()),
-        None => None,
-    };
+    let problem = problem
+        .clone()
+        .or_else(|| form.problem(query.kind).map(str::to_string));
     let problem = match problem {
         Some(problem) => container(
             wrapped(style, problem)
@@ -380,38 +450,54 @@ fn search_bar<'a>(
     let most = if form.open { MOST_OPEN } else { MOST };
     let room = (size.height * most - line_height(style) - 14.0).max(0.0);
     column![
-        row![
-            lead(style, "edit-find", size.width),
-            field,
-            beside,
-            close(
-                app,
-                ids::close_search(pane.id),
-                pane_message(pane.id, PaneMessage::SearchClosed)
-            ),
-        ]
-        .spacing(GAP)
-        .align_y(Alignment::Center),
-        container(scroll(style, column![below, problem, filters]).spacing(0)).max_height(room),
+        row(bar).spacing(GAP).align_y(Alignment::Center),
+        container(scroll(style, column![name_below, below, problem, notes, filters]).spacing(0))
+            .max_height(room),
     ]
     .width(Length::Fill)
     .into()
 }
 
-fn is_bad_size(text: &str) -> bool {
-    !text.trim().is_empty() && parse_size(text).is_none()
+fn name_input<'a>(style: Style, pane: &'a Pane, query: &'a Query) -> Element<'a> {
+    input(
+        style,
+        ids::file_name(pane.id),
+        if query.regex {
+            "Regular expression for the name"
+        } else {
+            "Name of the file"
+        },
+        &query.name,
+        move |text| change(pane, query, |query| query.name = text),
+    )
+    .into()
 }
 
-fn size_input<'a>(
+fn save_button<'a>(app: &App, pane: &Pane, search: &SearchState) -> Element<'a> {
+    let style = app.style;
+    let message = search
+        .is_asking()
+        .then_some(Message::Command(Command::SaveSearch));
+    container(hint(
+        style,
+        symbol_button(style, "bookmark-new", symbol_size(style), false, message),
+        Command::SaveSearch.title(),
+        tooltip::Position::Bottom,
+    ))
+    .id(ids::save_search(pane.id))
+    .into()
+}
+
+fn form_input<'a>(
     style: Style,
     id: Id,
-    hint: &str,
+    (hint, width): (&str, f32),
     value: &str,
+    bad: bool,
     edited: impl Fn(String) -> Message + 'a,
 ) -> Element<'a> {
-    let bad = is_bad_size(value);
     input(style, id, hint, value, edited)
-        .width(style.size * 6.5)
+        .width(style.size * width)
         .style(move |_, status| {
             let mut look = input_style(style, status);
             if bad {
@@ -441,8 +527,51 @@ fn options<'a>(app: &'a App, pane: &'a Pane, search: &'a SearchState) -> Element
             .align_y(Alignment::Center)
             .into()
     };
-    let used = has_filters(app, search) || !form.least.is_empty() || !form.most.is_empty();
+    let used = has_filters(app, search)
+        || *form
+            != SearchForm {
+                open: form.open,
+                ..SearchForm::default()
+            };
     let id = pane.id;
+    let endings = if query.kind == TypeFilter::Endings {
+        form_input(
+            style,
+            ids::endings(id),
+            ("jpg, png, tar.gz", 11.0),
+            &form.endings,
+            false,
+            move |text| change_form(pane, form, |form| form.endings = text),
+        )
+    } else {
+        nothing()
+    };
+    let dates = if form.period == Period::Between {
+        row![
+            form_input(
+                style,
+                ids::first_date(id),
+                ("2026-01-31", 7.5),
+                &form.from,
+                is_bad_date(&form.from),
+                move |text| change_form(pane, form, |form| form.from = text),
+            ),
+            label(style, "–").color(style.muted),
+            form_input(
+                style,
+                ids::last_date(id),
+                ("2026-12-31", 7.5),
+                &form.to,
+                is_bad_date(&form.to),
+                move |text| change_form(pane, form, |form| form.to = text),
+            ),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .into()
+    } else {
+        nothing()
+    };
     let reset = text_button(
         style,
         "Reset filters",
@@ -461,36 +590,48 @@ fn options<'a>(app: &'a App, pane: &'a Pane, search: &'a SearchState) -> Element
         }),
         group(
             "Kind",
-            container(choice(style, kinds, kind, move |named| {
-                change(pane, query, |query| query.kind = named.0)
-            }))
-            .id(ids::kind(id))
+            row![
+                container(choice(style, kinds, kind, move |named| {
+                    change(pane, query, |query| query.kind = named.0)
+                }))
+                .id(ids::kind(id)),
+                endings
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center)
             .into()
         ),
         group(
             "Changed",
-            container(choice(style, periods, Some(period), move |named| {
-                change_form(pane, form, |form| form.period = named.0)
-            }))
-            .id(ids::changed(id))
+            row![
+                container(choice(style, periods, Some(period), move |named| {
+                    change_form(pane, form, |form| form.period = named.0)
+                }))
+                .id(ids::changed(id)),
+                dates
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center)
             .into()
         ),
         group(
             "Size",
             row![
-                size_input(
+                form_input(
                     style,
                     ids::least_size(id),
-                    "At least",
+                    ("At least", 6.5),
                     &form.least,
+                    is_bad_size(&form.least),
                     move |text| change_form(pane, form, |form| form.least = text)
                 ),
                 label(style, "–").color(style.muted),
-                size_input(
+                form_input(
                     style,
                     ids::most_size(id),
-                    "At most",
+                    ("At most", 6.5),
                     &form.most,
+                    is_bad_size(&form.most),
                     move |text| change_form(pane, form, |form| form.most = text)
                 ),
             ]

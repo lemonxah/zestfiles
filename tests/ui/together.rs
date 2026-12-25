@@ -7,6 +7,7 @@ use crate::keys::{
 use crate::paste::{
     EDITOR, LAUNCHER, enabled, go, holds, labels_in, lock, menu_for, path_menu, programs, unlock,
 };
+use crate::search::{choose_scope, found, machine, save_as, searched};
 use crate::support::{Screen, plain, sample, write};
 use crate::tree::{DEEP, deep, details, listed, nested as folders, rows, toggle};
 use iced::keyboard::key::Named;
@@ -22,7 +23,7 @@ use zestfiles::app::errands::Errand;
 use zestfiles::app::folders::FolderMessage;
 use zestfiles::app::ids;
 use zestfiles::app::menu::MenuEntry;
-use zestfiles::app::message::{Loaded, Message, PaneMessage, SidebarItem};
+use zestfiles::app::message::{Loaded, Message, PaneMessage, SidebarItem, SidebarMessage};
 use zestfiles::app::pane::Status;
 use zestfiles::app::tags::{TagDialog, swatch_id};
 use zestfiles::ui::focus::Part;
@@ -32,6 +33,7 @@ use zestfiles_core::config::{Archives, Column, Config, Executables, FolderSizes,
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
 use zestfiles_core::places::{self, Bookmark};
+use zestfiles_core::search::Scope;
 use zestfiles_core::tags::{self, Colour};
 use zestfiles_core::undo::Change;
 use zestfiles_core::view::GroupKey;
@@ -1489,4 +1491,400 @@ fn passwords_of_archives_are_given_by_key() {
     screen.key("enter");
     assert!(screen.app.dialogs.is_empty());
     assert_eq!(opened(&screen).len(), 1);
+}
+
+fn checked(screen: &mut Screen) {
+    screen.wait("the results", |app| {
+        app.tabs
+            .iter()
+            .flat_map(|tab| &tab.panes)
+            .filter_map(|pane| pane.search.as_ref())
+            .all(|search| !search.running && !search.checking)
+    });
+}
+
+fn saved_item(screen: &Screen) -> SidebarItem {
+    SidebarItem::Search(Box::new(screen.app.sidebar.searches[0].clone()))
+}
+
+fn is_grey(screen: &Screen, label: &str) -> bool {
+    enabled(screen, label) == Some(false)
+}
+
+#[test]
+fn menus_of_searches_have_no_doubled_entries() {
+    let mut screen = searched(machine, "report");
+    for (scope, name) in [(0, "report.md"), (1, "report.md"), (2, "annual report.txt")] {
+        choose_scope(&mut screen, scope);
+        checked(&mut screen);
+        check_menus(&mut screen, &format!("search {scope}"), &[name]);
+        screen.menu_on_background();
+        assert_eq!(enabled(&screen, "Save this search"), Some(true));
+        assert!(is_grey(&screen, "New folder"));
+        screen.key("escape");
+    }
+    save_as(&mut screen, "Reports");
+    let item = saved_item(&screen);
+    menu_for(&mut screen, item);
+    check_menu(&mut screen, "saved search");
+    screen.key("escape");
+    screen.menu_on_background();
+    assert_eq!(enabled(&screen, "Save this search"), None);
+    screen.key("escape");
+    go(&mut screen, Location::Recent);
+    let back = screen.bounds(ids::tool(Command::Back));
+    screen.click_at(back.center(), Button::Right);
+    check_menu(&mut screen, "visited places");
+}
+
+#[test]
+fn a_saved_search_goes_back_to_an_archive() {
+    let mut screen = browsing(plain());
+    write(screen.path("Documents/top.md"), "");
+    screen.go(screen.home());
+    screen.key("ctrl+f");
+    screen.write("top");
+    let id = screen.app.pane().id;
+    assert_eq!(
+        screen.app.pane().search.as_ref().unwrap().scope,
+        Scope::Folder
+    );
+    choose_scope(&mut screen, 1);
+    save_as(&mut screen, "Tops");
+    screen.click_id(ids::close_search(id));
+    screen.open_file("bundle.zip");
+    screen.open_file("docs");
+    screen.click("Tops");
+    checked(&mut screen);
+    assert_eq!(found(&screen), ["top.md"]);
+    screen.menu_on("top.md");
+    assert_eq!(enabled(&screen, "Move to trash"), Some(true));
+    screen.key("escape");
+    screen.click_id(ids::close_search(id));
+    assert!(at(&screen, "docs"));
+    assert_eq!(screen.names(), ["deep", "one.txt"]);
+
+    screen.key("ctrl+f");
+    assert!(screen.app.pane().search.is_none() && screen.app.pane().filter.is_some());
+    screen.write("one");
+    assert_eq!(screen.names(), ["one.txt"]);
+    let back = screen.bounds(ids::tool(Command::Back));
+    screen.click_at(back.center(), Button::Right);
+    let menu = screen.app.menu.as_ref().expect("the visited places");
+    let labels: Vec<&str> = menu.entries.iter().map(MenuEntry::label).collect();
+    assert_eq!(labels, ["bundle.zip", "Home", "bundle.zip", "Home"]);
+    screen.key("down");
+    screen.key("enter");
+    assert!(at(&screen, ""));
+}
+
+#[test]
+fn results_from_elsewhere_are_changed_where_they_are() {
+    let mut screen = Screen::with(plain(), |home| {
+        for name in [
+            "shut/found.txt",
+            "open/found one.txt",
+            "open/deep/found two.txt",
+        ] {
+            write(home.join(name), name);
+        }
+    });
+    let shut = screen.path("shut");
+    lock(&shut);
+    screen.go(&shut);
+    screen.key("ctrl+f");
+    screen.write("found");
+    choose_scope(&mut screen, 1);
+    checked(&mut screen);
+    screen.menu_on("found.txt");
+    let locked = ["Move to trash", "Rename…", "Compress…", "Create link"]
+        .map(|label| (label, is_grey(&screen, label)));
+    screen.key("escape");
+    screen.menu_on("found one.txt");
+    let open = ["Move to trash", "Rename…", "Compress…", "Create link"]
+        .map(|label| (label, is_grey(&screen, label)));
+    screen.key("escape");
+    unlock(&shut);
+    assert_eq!(locked.map(|(_, grey)| grey), [true; 4], "{locked:?}");
+    assert_eq!(open.map(|(_, grey)| grey), [false; 4], "{open:?}");
+
+    screen.select(&["found one.txt", "found two.txt"]);
+    screen.command(Command::Menu);
+    assert!(is_grey(&screen, "New folder with selection"));
+    screen.key("escape");
+    screen.select(&["found two.txt"]);
+    screen.command(Command::OpenTerminal);
+    let deep = screen.path("open/deep");
+    assert!(screen.did(|effect| matches!(effect, Effect::Terminal(folder, _) if *folder == deep)));
+    screen.command(Command::Compress);
+    screen.key("enter");
+    finish(&mut screen);
+    checked(&mut screen);
+    assert!(screen.path("open/deep/found two.zip").exists());
+    assert!(screen.names().contains(&"found two.zip".to_string()));
+
+    holds(&screen, &["open/found one.txt"], false);
+    screen.command(Command::SelectNone);
+    for command in [Command::Paste, Command::NewFolder] {
+        screen.app.toasts.clear();
+        screen.command(command);
+        assert_eq!(
+            screen.toasts(),
+            ["Files cannot be added here"],
+            "{command:?}"
+        );
+        assert!(screen.app.dialogs.is_empty());
+    }
+    assert!(!screen.path("shut/found one.txt").exists());
+}
+
+#[test]
+fn results_wait_for_the_end_of_renaming() {
+    let mut screen = Screen::with(plain(), |home| {
+        for name in ["old 1.txt", "old 2.desktop", "three/old 3.txt"] {
+            write(home.join(name), LAUNCHER);
+        }
+    });
+    let tagged = tag(&screen, "old 1.txt");
+    screen.key("ctrl+f");
+    screen.write("old");
+    checked(&mut screen);
+    screen.key("down");
+    let order = screen.names();
+    assert_eq!(order, ["old 1.txt", "old 2.desktop", "old 3.txt"]);
+    screen.key("f2");
+    screen.write("first old");
+    screen.key("tab");
+    screen.write("second");
+    screen.key("tab");
+    write(screen.path("old 4.txt"), "");
+    let changed = Loaded::Changed(vec![screen.path("old 4.txt")]);
+    screen.send(Message::Loaded(changed));
+    assert_eq!(
+        screen.names(),
+        ["first old.txt", "second.desktop", "old 3.txt"]
+    );
+    assert_eq!(renamed(&screen).as_deref(), Some("old 3.txt"));
+    screen.key("escape");
+    checked(&mut screen);
+    assert_eq!(found(&screen), ["first old.txt", "old 3.txt", "old 4.txt"]);
+    assert_eq!(screen.selected(), ["old 3.txt"]);
+    let first = screen.path("first old.txt");
+    assert_eq!(screen.app.pane().tags.contains_key(&first), tagged);
+    screen.command(Command::Undo);
+    checked(&mut screen);
+    assert!(screen.names().contains(&"old 2.desktop".to_string()));
+    let launcher = screen.path("old 2.desktop");
+    assert!(screen.app.launchers.contains_key(&launcher));
+}
+
+fn rename_folder(screen: &mut Screen, folder: &Path, name: &str) {
+    screen.send(Message::Folder(FolderMessage::Rename(folder.to_path_buf())));
+    screen.write(name);
+    screen.key("enter");
+    assert!(screen.app.dialogs.is_empty());
+}
+
+#[test]
+fn results_stay_when_the_folder_behind_them_changes() {
+    let mut screen = Screen::with(details(), folders);
+    write(screen.path("one/deep/more z.txt"), "");
+    screen.go(screen.path("one/deep"));
+    screen.key("ctrl+f");
+    screen.write("z");
+    choose_scope(&mut screen, 1);
+    checked(&mut screen);
+    assert_eq!(found(&screen), ["more z.txt", "z.txt"]);
+    screen.select(&["z.txt"]);
+    let one = screen.path("one");
+    rename_folder(&mut screen, &one, "uno");
+    checked(&mut screen);
+    assert_eq!(found(&screen), ["more z.txt", "z.txt"]);
+    assert_eq!(
+        screen.app.pane().selected_paths(),
+        [screen.path("uno/z.txt")]
+    );
+    assert_eq!(shown_folder(&screen), screen.path("uno/deep"));
+
+    choose_scope(&mut screen, 0);
+    checked(&mut screen);
+    assert_eq!(screen.names(), ["more z.txt"]);
+    let uno = screen.path("uno");
+    rename_folder(&mut screen, &uno, "one");
+    checked(&mut screen);
+    assert_eq!(screen.app.pane().folder(), Some(&*screen.path("one/deep")));
+    assert_eq!(screen.names(), ["more z.txt"]);
+    let shown = &screen.app.pane().entry(0).unwrap().path;
+    assert_eq!(*shown, screen.path("one/deep/more z.txt"));
+
+    choose_scope(&mut screen, 1);
+    checked(&mut screen);
+    let deep = screen.path("one/deep");
+    screen.send(Message::Folder(FolderMessage::Trash(deep)));
+    finish(&mut screen);
+    checked(&mut screen);
+    assert_eq!(screen.names(), ["z.txt"]);
+    assert_eq!(shown_folder(&screen), screen.path("one"));
+    let id = screen.app.pane().id;
+    screen.click_id(ids::close_search(id));
+    assert_eq!(found(&screen), ["a.txt", "z.txt"]);
+    assert_eq!(screen.app.pane().status, Status::Ready);
+}
+
+#[test]
+fn results_stay_when_the_drive_behind_them_is_ejected() {
+    let mut screen = Screen::with(plain(), |home| {
+        write(home.join("stick/report.txt"), "");
+        write(home.join("Documents/report.md"), "");
+    });
+    let stick = screen.path("stick");
+    screen.go(&stick);
+    screen.key("ctrl+f");
+    screen.write("report");
+    choose_scope(&mut screen, 1);
+    checked(&mut screen);
+    let device = Box::new(drive("stick", Some(stick), true));
+    screen.send(Message::Sidebar(SidebarMessage::Eject(device.clone())));
+    assert_eq!(found(&screen), ["report.md", "report.txt"]);
+    assert_eq!(shown_folder(&screen), screen.home());
+    choose_scope(&mut screen, 0);
+    screen.go(screen.path("stick"));
+    screen.send(Message::Sidebar(SidebarMessage::Eject(device)));
+    assert!(screen.app.pane().search.is_none());
+    assert_eq!(shown_folder(&screen), screen.home());
+}
+
+#[test]
+fn a_saved_search_is_used_by_key() {
+    let mut screen = searched(machine, "report");
+    save_as(&mut screen, "Reports");
+    screen.key("escape");
+    screen.key("escape");
+    let trip = screen.path("Pictures/trip");
+    write(trip.join("photo.txt"), "");
+    screen.go(&trip);
+    enter(&mut screen, Part::Sidebar);
+    walk(&mut screen, "down", "Reports");
+    screen.key("menu");
+    check_menu(&mut screen, "saved search with the ring");
+    walk(&mut screen, "down", "Reports");
+    screen.key("f2");
+    assert!(matches!(
+        screen.app.dialogs.last(),
+        Some(Dialog::SearchName { .. })
+    ));
+    screen.write("Papers");
+    assert_eq!(round(&mut screen, "tab"), ["Cancel", "Rename", "Papers"]);
+    reach(&mut screen, "Rename");
+    screen.key("space");
+    assert!(screen.app.dialogs.is_empty());
+    enter(&mut screen, Part::Sidebar);
+    walk(&mut screen, "down", "Papers");
+    screen.key("delete");
+    assert!(screen.toasts().is_empty());
+    screen.key("ctrl+enter");
+    checked(&mut screen);
+    assert_eq!(screen.app.tabs.len(), 2);
+    assert_eq!(found(&screen), ["report.md"]);
+    screen.key("alt+1");
+    assert_eq!(shown_folder(&screen), trip);
+    enter(&mut screen, Part::Sidebar);
+    walk(&mut screen, "down", "Papers");
+    screen.key("enter");
+    checked(&mut screen);
+    assert_eq!(found(&screen), ["report.md"]);
+    assert_eq!(stop(&mut screen), None);
+    screen.key("down");
+    screen.key("menu");
+    assert_eq!(enabled(&screen, "Show in folder"), Some(true));
+}
+
+#[test]
+fn a_search_is_saved_by_key() {
+    let mut screen = searched(machine, "report");
+    let button = ids::save_search(screen.app.pane().id);
+    reach_id(&mut screen, button);
+    screen.key("space");
+    assert!(matches!(
+        screen.app.dialogs.last(),
+        Some(Dialog::SaveSearch(_))
+    ));
+    assert_eq!(round(&mut screen, "tab"), ["Cancel", "Save", "report"]);
+    reach(&mut screen, "Save");
+    screen.key("enter");
+    assert!(screen.app.dialogs.is_empty());
+    assert_eq!(screen.app.sidebar.searches.len(), 1);
+    let field = ids::search(screen.app.pane().id);
+    assert!(screen.has_focus(&field));
+}
+
+#[test]
+fn the_place_of_a_search_is_changed_by_key() {
+    let mut screen = searched(machine, "report");
+    let id = screen.app.pane().id;
+    let scope = |screen: &Screen| screen.app.pane().search.as_ref().unwrap().scope;
+    reach_id(&mut screen, ids::scope(id));
+    for wanted in [Scope::Home, Scope::Everywhere] {
+        screen.key("down");
+        assert_eq!(scope(&screen), wanted);
+        let list = screen.bounds(ids::scope(id));
+        assert!(list.contains(stop(&mut screen).unwrap().center()));
+    }
+    checked(&mut screen);
+    assert_eq!(found(&screen).len(), 3);
+    reach_id(&mut screen, ids::search(id));
+    screen.key("down");
+    assert_eq!(screen.selected().len(), 1);
+    choose_scope(&mut screen, 0);
+    assert!(screen.has_focus(&ids::search(id)));
+}
+
+#[test]
+fn visited_places_are_listed_by_key() {
+    let mut screen = browsing(plain());
+    screen.open_file("docs");
+    screen.go(screen.path("Music"));
+    enter(&mut screen, Part::Toolbar);
+    let back = screen.bounds(ids::tool(Command::Back));
+    assert!(back.contains(stop(&mut screen).unwrap().center()));
+    screen.key("menu");
+    let menu = screen.app.menu.as_ref().expect("the visited places");
+    let labels: Vec<&str> = menu.entries.iter().map(MenuEntry::label).collect();
+    assert_eq!(labels, ["docs", "bundle.zip", "Home"]);
+    assert!(menu.position.y >= back.y + back.height);
+    screen.key("down");
+    screen.key("down");
+    screen.key("enter");
+    assert!(screen.app.menu.is_none());
+    assert!(at(&screen, ""));
+    assert_eq!(screen.app.pane().history.future().len(), 2);
+    screen.key("right");
+    screen.key("menu");
+    screen.key("escape");
+    assert!(screen.app.menu.is_none());
+    assert!(at(&screen, ""));
+}
+
+#[test]
+fn levels_come_back_after_a_search_of_the_home_folder() {
+    let mut screen = deep();
+    let before = rows(&screen);
+    screen.key("ctrl+f");
+    screen.write("txt");
+    choose_scope(&mut screen, 1);
+    checked(&mut screen);
+    assert!(rows(&screen).iter().all(|(depth, _)| *depth == 0));
+    screen.command(Command::SelectNone);
+    screen.select(&["x.txt"]);
+    screen.key("f2");
+    screen.write("w");
+    screen.key("enter");
+    checked(&mut screen);
+    assert_eq!(screen.selected(), ["w.txt"]);
+    let id = screen.app.pane().id;
+    screen.click_id(ids::close_search(id));
+    screen.wait("the levels", |app| app.pane().len() == before.len());
+    let mut expected = before;
+    expected[2].1 = "w.txt".into();
+    assert_eq!(rows(&screen), expected);
 }

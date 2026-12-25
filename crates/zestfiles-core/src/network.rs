@@ -89,7 +89,7 @@ struct Mount {
     source: Vec<u8>,
 }
 
-fn octal_unescape(text: &[u8]) -> Vec<u8> {
+pub(crate) fn octal_unescape(text: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(text.len());
     let mut rest = text;
     while let Some((byte, tail)) = rest.split_first() {

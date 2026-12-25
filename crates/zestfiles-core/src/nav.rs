@@ -438,6 +438,36 @@ impl History {
         self.past.push(std::mem::replace(&mut self.current, next));
         Some(&self.current)
     }
+
+    pub fn jump(&mut self, by: isize) -> bool {
+        let steps = by.unsigned_abs();
+        let known = if by < 0 { &self.past } else { &self.future };
+        if steps == 0 || steps > known.len() {
+            return false;
+        }
+        for _ in 0..steps {
+            if by < 0 {
+                self.back();
+            } else {
+                self.forward();
+            }
+        }
+        true
+    }
+
+    pub fn replace(&mut self, location: Location) {
+        self.current = location;
+    }
+
+    pub fn abandon(&mut self) -> bool {
+        match self.past.pop() {
+            Some(previous) => {
+                self.current = previous;
+                true
+            }
+            None => false,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1016,6 +1046,28 @@ mod tests {
         history.visit(numbered(2));
         assert!(history.future().is_empty());
         assert_eq!(history.past(), [numbered(0)]);
+    }
+
+    #[test]
+    fn history_jumps_over_several_places_and_keeps_them() {
+        let mut history = History::new(numbered(0));
+        for index in 1..5 {
+            history.visit(numbered(index));
+        }
+        assert!(history.jump(-3));
+        assert_eq!(history.current(), &numbered(1));
+        assert_eq!(history.past(), [numbered(0)]);
+        assert_eq!(history.future(), [numbered(4), numbered(3), numbered(2)]);
+        assert!(!history.jump(-2) && !history.jump(4) && !history.jump(0));
+        assert!(!history.jump(isize::MIN));
+        assert_eq!(history.current(), &numbered(1));
+        assert!(history.jump(2));
+        assert_eq!(history.current(), &numbered(3));
+        assert_eq!(history.future(), [numbered(4)]);
+        assert!(history.abandon());
+        assert_eq!(history.current(), &numbered(2));
+        assert_eq!(history.future(), [numbered(4)]);
+        assert!(!History::new(numbered(0)).abandon());
     }
 
     #[test]

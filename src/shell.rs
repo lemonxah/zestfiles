@@ -125,6 +125,7 @@ impl Shell {
             Effect::Focus(id) => operation::focus(id),
             Effect::FocusNext(forward) => widget::operate(ui::focus::step(forward)),
             Effect::FocusArea(forward) => widget::operate(ui::focus::step_part(forward)),
+            Effect::OfferFocus(id) => widget::operate(ui::focus::offer(id)),
             Effect::UnlessTyping(command) => {
                 selector::find_all(ui::focus::typing()).map(move |fields| {
                     if fields.is_empty() {

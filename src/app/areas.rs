@@ -34,6 +34,7 @@ fn leaves_the_files_alone(command: Command) -> bool {
             | Command::Reload
             | Command::EditLocation
             | Command::Search
+            | Command::SaveSearch
             | Command::Filter
             | Command::NewTab
             | Command::CloseTab
@@ -134,6 +135,9 @@ impl App {
             SidebarItem::Tag(tag) => Some(Message::Dialog(DialogMessage::Tag(TagMessage::Edit(
                 tag.clone(),
             )))),
+            SidebarItem::Search(search) => Some(Message::Sidebar(SidebarMessage::RenameSearch(
+                search.name.clone(),
+            ))),
             _ => None,
         }
     }

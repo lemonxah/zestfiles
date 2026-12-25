@@ -159,7 +159,7 @@ pub fn command_icon(command: Command) -> &'static str {
         | Command::ExtractTo
         | Command::Compress => "package-x-generic",
         Command::Properties => "document-properties",
-        Command::AddBookmark => "bookmark-new",
+        Command::AddBookmark | Command::SaveSearch => "bookmark-new",
         Command::Preferences => "preferences-system",
         Command::ConnectServer => "network-server",
         Command::SplitView => "view-split-left-right",
@@ -264,8 +264,11 @@ impl App {
         if *pane.location() == Location::Recent {
             entries.push(self.entry_for(Command::ClearRecent).when(!pane.is_empty()));
         }
+        entries.push(MenuEntry::Separator);
+        if pane.is_asking() {
+            entries.push(self.entry_for(Command::SaveSearch));
+        }
         entries.extend([
-            MenuEntry::Separator,
             self.entry_for(Command::AddBookmark).when(in_folder),
             self.entry_for(Command::Properties).when(in_folder),
         ]);
@@ -835,6 +838,7 @@ impl App {
                 ));
             }
             SidebarItem::Tag(tag) => entries.extend(self.sidebar_tag_menu(tag)),
+            SidebarItem::Search(search) => return self.search_menu(search, open),
             SidebarItem::Folder(folder) => {
                 let uri = places::Bookmark::for_path(folder).uri;
                 let known = self.sidebar.bookmarks.iter().any(|known| known.uri == uri);

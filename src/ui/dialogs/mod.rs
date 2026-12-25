@@ -12,6 +12,7 @@ mod pieces;
 pub mod preferences;
 pub mod properties;
 mod rename;
+mod search;
 mod sheet;
 mod shorten;
 mod tag;
@@ -49,6 +50,8 @@ pub fn view<'a>(app: &'a App, dialog: &'a Dialog) -> Element<'a> {
         Dialog::Choose(state) => choose::view(app, state),
         Dialog::Pattern(pattern) => name::pattern(app, pattern),
         Dialog::BookmarkName { uri, name } => name::bookmark(app, uri, name),
+        Dialog::SaveSearch(save) => search::save(app, save),
+        Dialog::SearchName { from, name } => search::rename(app, from, name),
         Dialog::Properties(state) => properties::view(app, state),
         Dialog::Preferences(state) => preferences::view(app, state),
         Dialog::Tag(state) => tag::view(app, state),

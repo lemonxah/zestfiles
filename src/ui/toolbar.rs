@@ -1,8 +1,9 @@
 use crate::app::menu::{Menu, MenuMessage};
-use crate::app::message::{Message, SidebarItem, SidebarMessage};
+use crate::app::message::{Message, PaneMessage, SidebarItem, SidebarMessage};
 use crate::app::toolbar::{Tool, commands};
-use crate::app::{App, TOOLBAR_HEIGHT, ids};
+use crate::app::{App, TOOLBAR_HEIGHT, ids, pane_message};
 use crate::ui::anchor::anchor;
+use crate::ui::hold::hold;
 use crate::ui::keyed::{Press, Reply, is_press, keyed, press};
 use crate::ui::kit::{
     Element, Look, button_style, fade, filled, hint, nothing, symbol, symbol_button,
@@ -149,9 +150,9 @@ fn bar<'a>(app: &'a App, items: &[ToolbarItem], width: f32) -> Element<'a> {
                     .into()
             }
             ToolbarItem::Menu => spaced(menu_button(app, plan.labels)),
-            _ => spaced(row(commands(*item).iter().map(|command| {
-                tool_button(app.style, app.tool(*command), plan.labels)
-            }))),
+            _ => spaced(row(commands(*item)
+                .iter()
+                .map(|command| tool_button(app, app.tool(*command), plan.labels)))),
         });
     }
     children.extend(more);
@@ -235,7 +236,11 @@ pub fn opener<'a>(
         .into()
 }
 
-fn tool_button<'a>(style: Style, tool: Tool, labelled: bool) -> Element<'a> {
+fn tool_button(app: &App, tool: Tool, labelled: bool) -> Element<'_> {
+    let style = app.style;
+    let pane = app.pane().id;
+    let steps = matches!(tool.command, Command::Back | Command::Forward);
+    let places = steps && tool.message.is_some();
     let Tool {
         command,
         symbol,
@@ -245,13 +250,29 @@ fn tool_button<'a>(style: Style, tool: Tool, labelled: bool) -> Element<'a> {
         message,
         behind,
     } = tool;
-    let content =
-        anchor(face(style, symbol, label, labelled, on, message)).on_press(move |pressed, _| {
-            let target = behind.clone().filter(|_| pressed == Button::Middle)?;
-            Some(Message::Sidebar(SidebarMessage::OpenBehind(
-                SidebarItem::Place(target),
-            )))
+    let visited = move |bounds| {
+        let forward = command == Command::Forward;
+        let point = below(bounds);
+        pane_message(pane, PaneMessage::HistoryMenu { forward, point })
+    };
+    let mut face = face(style, symbol, label, labelled, on, message);
+    if places {
+        face = face.on_key(move |stroke| {
+            (app.bound(stroke.key, stroke.modified, stroke.modifiers) == Some(Command::Menu))
+                .then(|| Reply::Stay(visited(stroke.bounds)))
         });
+    }
+    let content = anchor(face).on_press(move |pressed, _| {
+        let target = behind.clone().filter(|_| pressed == Button::Middle)?;
+        Some(Message::Sidebar(SidebarMessage::OpenBehind(
+            SidebarItem::Place(target),
+        )))
+    });
+    let content: Element<'_> = if steps {
+        hold(content, visited).when(places).into()
+    } else {
+        content.into()
+    };
     container(named(style, content, &title))
         .id(ids::tool(command))
         .into()

@@ -192,7 +192,11 @@ impl App {
 
     pub fn writable_folder(&mut self) -> Option<PathBuf> {
         let pane = self.pane();
-        let Some(folder) = pane.folder().map(Path::to_path_buf) else {
+        let folder = pane
+            .folder()
+            .filter(|_| !pane.searches_elsewhere())
+            .map(Path::to_path_buf);
+        let Some(folder) = folder else {
             self.toast(ToastKind::Error, "Files cannot be added here");
             return None;
         };
@@ -588,6 +592,10 @@ impl App {
         let pane = self.pane();
         match pane.selected().as_slice() {
             [entry] if entry.is_dir() => entry.path.clone(),
+            [entry] if pane.is_asking() => entry
+                .path
+                .parent()
+                .map_or_else(|| self.env.home.clone(), Path::to_path_buf),
             _ => pane
                 .folder()
                 .map_or_else(|| self.env.home.clone(), Path::to_path_buf),

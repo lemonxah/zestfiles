@@ -8,6 +8,8 @@ use crate::app::message::{
     DropAction, DropZone, Dropped, Failure, Generation, JobDone, JobId, JobMessage, Listing,
     Loaded, Message, OpenIn, PaneId, PaneMessage,
 };
+use crate::app::results::Recheck;
+use crate::app::seeker::{self, Seek};
 use crate::app::{defaults, media};
 use iced::Point;
 use iced::widget::Id;
@@ -32,7 +34,7 @@ use zestfiles_core::network::{self, Attempt, Credentials, Share};
 use zestfiles_core::ops::{self, Conflict, Decision, Observer, OnFailure, Resolution, Transfer};
 use zestfiles_core::places::{self, Bookmark};
 use zestfiles_core::rename::{self, media::Wanted};
-use zestfiles_core::search::{self, Query};
+use zestfiles_core::search::{Area, Query, SearchChange, Tools};
 use zestfiles_core::session::{self, Session};
 use zestfiles_core::thumbs::{self, Thumbnailer};
 use zestfiles_core::trash::{Trash, TrashItem};
@@ -110,6 +112,7 @@ pub enum Effect {
     SelectText(Id, usize),
     FocusNext(bool),
     FocusArea(bool),
+    OfferFocus(Id),
     UnlessTyping(zestfiles_core::keymap::Command),
     Scroll(PaneId, f32),
     ScrollTo(Id, f32),
@@ -158,11 +161,14 @@ pub enum Effect {
     Search {
         pane: PaneId,
         generation: Generation,
-        root: PathBuf,
+        area: Area,
         query: Box<Query>,
         control: Control,
         delay: Duration,
     },
+    Recheck(Box<Recheck>),
+    LoadSearches,
+    ChangeSearches(SearchChange),
     Complete {
         pane: PaneId,
         text: String,
@@ -290,6 +296,7 @@ pub struct Env {
     pub trash: Trash,
     pub thumbnailer: Arc<Thumbnailer>,
     pub archives: Arc<Visits>,
+    pub search: Tools,
     pub system: bool,
     pub clipboard: Arc<Mutex<Option<Contents>>>,
 }
@@ -314,6 +321,7 @@ impl Env {
             trash: Trash::system(),
             thumbnailer: Arc::new(Thumbnailer::system()),
             archives: Arc::new(Visits::new(places::cache_dir().join("zestfiles/archives"))),
+            search: Tools::system(),
             system: true,
             clipboard: Arc::default(),
             home,
@@ -563,9 +571,10 @@ impl Runtime {
                     work(effect, &env, &emit);
                 });
             }
-            save @ (Effect::SaveBookmarks(_) | Effect::SaveSession(_)) => {
-                self.in_turn(&self.saves, save);
-            }
+            save @ (Effect::SaveBookmarks(_)
+            | Effect::SaveSession(_)
+            | Effect::LoadSearches
+            | Effect::ChangeSearches(_)) => self.in_turn(&self.saves, save),
             rename @ Effect::Rename { .. } => self.in_turn(&self.renames, rename),
             Effect::LoadPlaces => {
                 let env = self.env.clone();
@@ -1046,6 +1055,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
         Effect::Focus(_)
         | Effect::FocusNext(_)
         | Effect::FocusArea(_)
+        | Effect::OfferFocus(_)
         | Effect::UnlessTyping(_)
         | Effect::SelectText(..)
         | Effect::Scroll(..)
@@ -1154,7 +1164,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
         Effect::Search {
             pane,
             generation,
-            root,
+            area,
             query,
             control,
             delay,
@@ -1163,22 +1173,21 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             if control.is_cancelled() {
                 return;
             }
-            let found = |hits| {
-                if !control.is_cancelled() {
-                    emit(Message::Pane(
-                        pane,
-                        PaneMessage::SearchHits(generation, hits),
-                    ));
-                }
-            };
-            let result = search::run(root, &query, &control, &found);
-            if !control.is_cancelled() {
-                emit(Message::Pane(
+            seeker::seek(
+                Seek {
                     pane,
-                    PaneMessage::SearchDone(generation, result.map_err(Failure::from)),
-                ));
-            }
+                    generation,
+                    area,
+                    query,
+                    control,
+                },
+                env,
+                emit,
+            );
         }
+        Effect::Recheck(recheck) => seeker::recheck(&recheck, env, emit),
+        Effect::LoadSearches => seeker::load_searches(env, emit),
+        Effect::ChangeSearches(change) => seeker::change_searches(&change, env, emit),
         Effect::Complete { pane, text, folder } => {
             let completions = nav::complete(&text, &folder, &env.home);
             emit(Message::Pane(
