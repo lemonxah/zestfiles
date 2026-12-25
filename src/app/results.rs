@@ -311,10 +311,7 @@ impl App {
         let known: HashMap<&Path, &Entry> = if changed {
             HashMap::new()
         } else {
-            pane.entries
-                .iter()
-                .map(|entry| (entry.path.as_path(), entry))
-                .collect()
+            pane.by_path()
         };
         let fresh: Vec<Entry> = entries
             .into_iter()

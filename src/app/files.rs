@@ -408,9 +408,12 @@ impl App {
     }
 
     pub fn selected_archives(&self) -> Vec<PathBuf> {
-        let selected = self.pane().selected();
+        self.archives_among(&self.pane().selected())
+    }
+
+    pub(super) fn archives_among(&self, selected: &[&Entry]) -> Vec<PathBuf> {
         let files: Vec<PathBuf> = selected
-            .into_iter()
+            .iter()
             .filter(|entry| !entry.is_dir())
             .map(|entry| entry.path.clone())
             .collect();
@@ -653,11 +656,13 @@ impl App {
         let Some(pane) = self.find_pane(id) else {
             return;
         };
+        let known = pane.by_path();
         let changed: Vec<PathBuf> = entries
             .iter()
             .filter(|entry| self.thumbs.contains_key(&entry.path))
             .filter(|entry| {
-                pane.find(&entry.path)
+                known
+                    .get(entry.path.as_path())
                     .is_none_or(|old| old.modified != entry.modified || old.size != entry.size)
             })
             .map(|entry| entry.path.clone())

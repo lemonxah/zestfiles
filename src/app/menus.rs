@@ -322,7 +322,10 @@ impl App {
             }
         }
         entries.push(MenuEntry::Separator);
-        let archives = self.selected_archives();
+        let archives = match self.archives_among(&selected[..1]).as_slice() {
+            [] => Vec::new(),
+            _ => self.archives_among(selected),
+        };
         if !archives.is_empty() && archives.len() == selected.len() {
             if one {
                 entries.push(item(

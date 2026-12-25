@@ -294,8 +294,11 @@ impl App {
     }
 
     pub(super) fn read_entries(&mut self, paths: &[PathBuf], purpose: Purpose) {
-        let pane = self.pane();
-        let known: Option<Vec<Entry>> = paths.iter().map(|path| pane.find(path).cloned()).collect();
+        let shown = self.pane().by_path();
+        let known: Option<Vec<Entry>> = paths
+            .iter()
+            .map(|path| shown.get(path.as_path()).copied().cloned())
+            .collect();
         match known {
             Some(entries) => self.entries_read(purpose, entries, None),
             None => self.look_up(Lookup::Read {

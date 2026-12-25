@@ -371,6 +371,13 @@ impl Pane {
         self.entries.iter().find(|entry| entry.path == path)
     }
 
+    pub(super) fn by_path(&self) -> HashMap<&Path, &Entry> {
+        self.entries
+            .iter()
+            .map(|entry| (entry.path.as_path(), entry))
+            .collect()
+    }
+
     pub fn index_of(&self, path: &Path) -> Option<usize> {
         self.arrangement
             .order

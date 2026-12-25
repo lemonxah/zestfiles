@@ -8,14 +8,17 @@ use iced::widget::Id;
 use iced_test::selector::Candidate;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use zestfiles::app::chooser::ChooserMessage;
 use zestfiles::app::dialog::{Confirm, Dialog};
 use zestfiles::app::effect::{Effect, JobSpec};
 use zestfiles::app::finder::FinderMessage;
 use zestfiles::app::message::{
-    DropAction, Loaded, Message, OpenIn, PaneMessage, SidebarItem, SidebarMessage, TabMessage,
+    DropAction, Listing, Loaded, Message, OpenIn, PaneMessage, SidebarItem, SidebarMessage,
+    TabMessage,
 };
-use zestfiles::app::{Start, ids};
+use zestfiles::app::outside::System;
+use zestfiles::app::{Start, Thumb, ids};
 use zestfiles_core::actions::Action;
 use zestfiles_core::chooser::Mode;
 use zestfiles_core::keymap::Command;
@@ -541,4 +544,61 @@ fn a_question_above_another_dialog_gives_the_focus_back_to_that_dialog() {
     ));
     screen.key("escape");
     assert_eq!(focused(&mut screen), [Some(ids::dialog())]);
+}
+
+#[test]
+#[ignore = "measures the time for 50 000 files, best in a release build"]
+fn many_files_do_not_block_the_window() {
+    let count = 50_000;
+    let mut screen = Screen::with(plain(), |home| {
+        for number in 0..count {
+            write(home.join(format!("file {number}.txt")), "");
+        }
+    });
+    Arc::make_mut(&mut screen.app.env).outside = Arc::new(System::default());
+    let pane = screen.app.pane().id;
+    let paths: Vec<PathBuf> = screen
+        .app
+        .pane()
+        .entries
+        .iter()
+        .map(|entry| entry.path.clone())
+        .collect();
+    for path in &paths[count - 4_000..] {
+        screen.app.thumbs.insert(path.clone(), Thumb::Missing);
+    }
+    let listing = Box::new(Listing {
+        entries: screen.app.pane().entries.clone(),
+        trashed: Vec::new(),
+        usage: None,
+        writable: true,
+    });
+    let generation = screen.app.pane().generation;
+    let mut slow = Vec::new();
+    let mut measure = |name: &str, screen: &mut Screen, message: Message| {
+        let started = Instant::now();
+        screen.app.handle(message);
+        let took = started.elapsed();
+        println!("{name}: {took:?}");
+        if took > Duration::from_secs(1) {
+            slow.push(format!("{name}: {took:?}"));
+        }
+        screen.app.take_effects();
+    };
+    measure(
+        "a new listing",
+        &mut screen,
+        Message::Pane(pane, PaneMessage::Listed(generation, Ok(listing))),
+    );
+    for command in [
+        Command::SelectAll,
+        Command::Copy,
+        Command::Cut,
+        Command::Trash,
+        Command::Open,
+        Command::Menu,
+    ] {
+        measure(command.name(), &mut screen, Message::Command(command));
+    }
+    assert_eq!(slow, Vec::<String>::new());
 }
