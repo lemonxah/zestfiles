@@ -299,7 +299,7 @@ pub enum Effect {
     LoadDevices,
     LoadShares,
     Discover,
-    SaveBookmarks(Vec<Bookmark>),
+    SaveBookmarks(Vec<Bookmark>, Vec<Bookmark>),
     SaveSession(Box<Session>),
     CheckChoice(u64, zestfiles_core::chooser::Ask),
     Errand(Errand),
@@ -566,7 +566,7 @@ struct Queue {
 
 impl Queue {
     fn push(&self, save: Effect) {
-        let counts = matches!(save, Effect::SaveBookmarks(_));
+        let counts = matches!(save, Effect::SaveBookmarks(..));
         let mut waiting = lock(&self.waiting);
         waiting.push_back(save);
         if counts {
@@ -736,7 +736,7 @@ impl Runtime {
                     }
                 });
             }
-            save @ (Effect::SaveBookmarks(_)
+            save @ (Effect::SaveBookmarks(..)
             | Effect::SaveSession(_)
             | Effect::LoadSearches
             | Effect::ChangeSearches(_)) => self.in_turn(&self.saves, save),
@@ -1044,7 +1044,11 @@ fn connect(
     } else {
         let attempt = outside.attempt(&uri, credentials, accept_host, control)?;
         attempt.map(|attempt| match attempt {
-            Attempt::Mounted(path) => Loaded::Arrived(open, Ok(Location::Path(path))),
+            Attempt::Mounted(path) => Loaded::Connected {
+                uri: uri.clone(),
+                open,
+                path,
+            },
             Attempt::UnknownHost(question) => Loaded::UnknownHost {
                 uri: uri.clone(),
                 question,
@@ -1815,8 +1819,13 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
                 loaded(Loaded::Hosts(Vec::new()));
             }
         }
-        Effect::SaveBookmarks(bookmarks) => {
-            saved(places::write_bookmarks(&env.bookmarks_file, &bookmarks));
+        Effect::SaveBookmarks(before, after) => {
+            let result = places::change_bookmarks(&env.bookmarks_file, &before, &after);
+            let differs = !matches!(result, Ok(false));
+            saved(result.map(drop));
+            if differs {
+                loaded(Loaded::Changed(vec![env.bookmarks_file.clone()]));
+            }
         }
         Effect::CheckChoice(number, ask) => {
             ask.places().for_each(|path| env.outside.visit(path));
@@ -1863,12 +1872,8 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
         }
         Effect::Unlock(device, passphrase) => {
             if env.system {
-                match devices::unlock(&device, &passphrase, &Control::default()) {
-                    Ok(path) => {
-                        loaded(Loaded::Arrived(OpenIn::Here, Ok(Location::Path(path))));
-                    }
-                    Err(error) => loaded(Loaded::UnlockFailed(error.into())),
-                }
+                let result = devices::unlock(&device, &passphrase, &Control::default());
+                loaded(Loaded::Unlocked(device.node, result.map_err(Failure::from)));
             }
         }
         Effect::Connect {

@@ -52,9 +52,9 @@ impl App {
             self.toast(ToastKind::Error, problem);
             return;
         }
-        self.sidebar.bookmarks.clone_from(&bookmarks);
+        let before = std::mem::replace(&mut self.sidebar.bookmarks, bookmarks.clone());
         self.sidebar.bookmark_saves += 1;
-        self.effects.push(Effect::SaveBookmarks(bookmarks));
+        self.effects.push(Effect::SaveBookmarks(before, bookmarks));
     }
 
     pub fn can_eject(&self, device: &Device) -> bool {

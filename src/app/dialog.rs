@@ -362,6 +362,13 @@ pub const PROTOCOLS: [(Protocol, &str, &str); 8] = [
 ];
 
 impl Connect {
+    pub fn leads_to(&self, uri: &str) -> bool {
+        let normal = |uri: &str| {
+            zestfiles_core::network::normalise_uri(uri).unwrap_or_else(|_| uri.to_string())
+        };
+        normal(&self.uri) == normal(uri)
+    }
+
     pub fn protocol(&self) -> Option<Protocol> {
         let normal = zestfiles_core::network::normalise_uri(&self.uri).ok();
         let address = normal.as_deref().unwrap_or(&self.uri);

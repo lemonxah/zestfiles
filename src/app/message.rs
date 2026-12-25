@@ -415,6 +415,11 @@ pub enum Loaded {
     Errand(Report),
     TrashCounted(usize),
     Arrived(OpenIn, Result<Location, Failure>),
+    Connected {
+        uri: String,
+        open: OpenIn,
+        path: PathBuf,
+    },
     ConnectFailed {
         uri: String,
         failure: Failure,
@@ -428,7 +433,7 @@ pub enum Loaded {
         question: String,
     },
     Support(Vec<Support>),
-    UnlockFailed(Failure),
+    Unlocked(PathBuf, Result<PathBuf, Failure>),
     Created {
         pane: PaneId,
         rename: bool,

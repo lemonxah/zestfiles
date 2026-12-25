@@ -1849,7 +1849,7 @@ fn a_bookmarks_file_that_cannot_be_read_is_not_overwritten() {
         folder.clone(),
     )));
     assert!(screen.app.sidebar.bookmarks.is_empty());
-    assert!(!screen.did(|effect| matches!(effect, Effect::SaveBookmarks(_))));
+    assert!(!screen.did(|effect| matches!(effect, Effect::SaveBookmarks(..))));
     std::fs::remove_dir(&file).unwrap();
     screen.send(Message::Sidebar(SidebarMessage::Refresh));
     screen.send(Message::Sidebar(SidebarMessage::AddBookmark(folder)));
@@ -1905,12 +1905,27 @@ fn an_old_reading_of_the_bookmarks_does_not_undo_a_change() {
 }
 
 #[test]
+fn a_new_bookmark_keeps_those_of_other_programs() {
+    let mut screen = bare(Section::Bookmarks);
+    let other = Bookmark::for_path(&screen.path("Pictures"));
+    write_bookmarks(&screen.app.env.bookmarks_file, std::slice::from_ref(&other)).unwrap();
+    let folder = screen.path("Music");
+    let added = Bookmark::for_path(&folder);
+    screen.send(Message::Sidebar(SidebarMessage::AddBookmark(folder)));
+    assert_eq!(screen.app.sidebar.bookmarks, [other.clone(), added.clone()]);
+    assert_eq!(bookmark_files(&screen), [other.uri, added.uri]);
+}
+
+#[test]
 fn reading_the_bookmarks_waits_for_changes_that_are_being_saved() {
     let screen = bare(Section::Bookmarks);
     let folder = |number: usize| PathBuf::from(format!("/{number}"));
+    let mut before = Vec::new();
     for number in 1..=40 {
-        let bookmark = Bookmark::for_path(&folder(number));
-        screen.runtime.run(Effect::SaveBookmarks(vec![bookmark]));
+        let after = vec![Bookmark::for_path(&folder(number))];
+        let save = Effect::SaveBookmarks(before, after.clone());
+        screen.runtime.run(save);
+        before = after;
         screen.runtime.run(Effect::LoadPlaces);
     }
     let mut readings = 0;

@@ -287,6 +287,42 @@ pub fn write_bookmarks(file: &Path, bookmarks: &[Bookmark]) -> Result<()> {
     write_atomic(file, format_bookmarks(bookmarks).as_bytes(), None)
 }
 
+pub fn change_bookmarks(file: &Path, before: &[Bookmark], after: &[Bookmark]) -> Result<bool> {
+    let found = read_bookmarks(file)?;
+    let merged = merged_bookmarks(before, after, &found);
+    if merged != found {
+        write_bookmarks(file, &merged)?;
+    }
+    Ok(merged != after)
+}
+
+fn merged_bookmarks(before: &[Bookmark], after: &[Bookmark], found: &[Bookmark]) -> Vec<Bookmark> {
+    let mut merged = after.to_vec();
+    if found == before {
+        return merged;
+    }
+    let at = |list: &[Bookmark], uri: &str| list.iter().position(|known| known.uri == uri);
+    merged.retain(|known| at(before, &known.uri).is_none() || at(found, &known.uri).is_some());
+    let mut previous = None;
+    for bookmark in found {
+        let known = at(before, &bookmark.uri).map(|place| &before[place]);
+        match at(&merged, &bookmark.uri) {
+            Some(place) => {
+                if known == Some(&merged[place]) {
+                    merged[place] = bookmark.clone();
+                }
+            }
+            None if known.is_none() => {
+                let place = previous.and_then(|uri| at(&merged, uri));
+                merged.insert(place.map_or(0, |place| place + 1), bookmark.clone());
+            }
+            None => continue,
+        }
+        previous = Some(bookmark.uri.as_str());
+    }
+    merged
+}
+
 fn follow_links(file: &Path) -> Result<PathBuf> {
     let mut target = file.to_path_buf();
     for _ in 0..40 {
@@ -1177,6 +1213,31 @@ XDG_DESKTOP_DIR="$HOME/Later"
         assert_eq!(names(file.parent().unwrap()), ["bookmarks"]);
         write_bookmarks(&file, &[]).unwrap();
         assert_eq!(fs::read(&file).unwrap(), b"");
+    }
+
+    #[test]
+    fn bookmarks_changed_by_another_program_survive_a_change() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("bookmarks");
+        let list = |text: &str| parse_bookmarks(&text.replace(';', "\n"));
+        for (before, after, found, expected) in [
+            ("/a;/b", "/a;/b;/c", "/a;/b", "/a;/b;/c"),
+            ("/a;/b", "/a;/b;/c", "/a;/x;/b;/y", "/a;/x;/b;/y;/c"),
+            ("/a;/b", "/b", "/x;/a;/b", "/x;/b"),
+            ("/a;/b", "/b;/a", "/b", "/b"),
+            ("/a;/b", "/a;/b;/c", "/a A;/b", "/a A;/b;/c"),
+            ("/a;/b", "/a Mine;/b", "/a Other;/b", "/a Mine;/b"),
+            ("/a;/b", "/b", "/a Other;/b", "/b"),
+            ("/a;/a A", "/a;/a A;/b", "/a;/a A", "/a;/a A;/b"),
+            ("", "/c", "/c C;/d", "/c;/d"),
+        ] {
+            write_bookmarks(&file, &list(found)).unwrap();
+            let more = change_bookmarks(&file, &list(before), &list(after)).unwrap();
+            let read = read_bookmarks(&file).unwrap();
+            assert_eq!(read, list(expected), "{before} {after} {found}");
+            assert_eq!(more, list(expected) != list(after));
+        }
+        assert!(change_bookmarks(dir.path(), &[], &list("/a")).is_err());
     }
 
     #[test]
