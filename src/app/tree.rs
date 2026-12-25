@@ -217,8 +217,11 @@ impl Pane {
         (0..index).rev().find(|above| self.depth(*above) == depth)
     }
 
-    pub(super) fn set_entries(&mut self, entries: Vec<Entry>) {
+    pub(super) fn set_entries(&mut self, mut entries: Vec<Entry>) {
         self.tree.forget_added();
+        if let Some(hold) = &mut self.hold {
+            hold.before_the_answer(&mut entries);
+        }
         self.entries = entries;
     }
 
@@ -343,8 +346,15 @@ impl App {
             return;
         };
         pane.tree.waiting.remove(folder);
+        let mut hold = pane.hold.as_mut();
         let entries = match result {
-            Ok(entries) => entries,
+            Ok(mut entries) => {
+                if let Some(hold) = &mut hold {
+                    hold.before_the_answer(&mut entries);
+                }
+                entries
+            }
+            Err(_) if hold.is_some_and(|hold| hold.is_moving(folder)) => return,
             Err(failure) => {
                 pane.close_folder(folder, &config);
                 self.thumbs_stale = true;

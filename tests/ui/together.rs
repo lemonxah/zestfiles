@@ -29,14 +29,19 @@ use zestfiles::app::errands::Errand;
 use zestfiles::app::folders::FolderMessage;
 use zestfiles::app::ids;
 use zestfiles::app::menu::MenuEntry;
-use zestfiles::app::message::{Loaded, Message, OpenIn, PaneMessage, SidebarItem, SidebarMessage};
+use zestfiles::app::message::{
+    Failure, FailureKind, Listing, Loaded, Message, OpenIn, PaneMessage, SidebarItem,
+    SidebarMessage,
+};
 use zestfiles::app::pane::Status;
 use zestfiles::app::tags::{TagDialog, swatch_id};
 use zestfiles::ui::focus::Part;
+use zestfiles_core::Control;
 use zestfiles_core::archive::Format;
 use zestfiles_core::chooser::{Mode, Request};
 use zestfiles_core::clipboard::Contents;
 use zestfiles_core::config::{Archives, Column, Config, Executables, FolderSizes, Section};
+use zestfiles_core::entry;
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
 use zestfiles_core::places::{self, Bookmark};
@@ -1398,6 +1403,60 @@ fn the_choices_of_a_search_are_reached_by_key() {
     assert_eq!(stop_text(&mut screen).as_deref(), Some("Subfolders"));
     screen.key("enter");
     assert_eq!(query(&screen).recursive, !subfolders);
+}
+
+#[test]
+fn a_new_name_that_is_listed_before_the_answer_keeps_the_field_and_the_levels() {
+    let mut screen = deep();
+    screen.select(&["one"]);
+    screen.key("f2");
+    for new in ["uno", "low"] {
+        screen.app.tabs[0].panes[0].rename.as_mut().unwrap().text = new.into();
+        screen.app.handle(Message::Key {
+            key: Key::Named(Named::Tab),
+            modified: Key::Named(Named::Tab),
+            modifiers: Modifiers::empty(),
+            text: None,
+        });
+    }
+    assert_eq!(renamed(&screen).as_deref(), Some("x.txt"));
+    let before = rows(&screen);
+    let (id, generation) = (screen.app.pane().id, screen.app.pane().generation);
+    let mut entries = entry::list(&screen.home(), &Control::default()).unwrap();
+    let early = entries.iter_mut().find(|entry| entry.name == "one");
+    let early = early.unwrap();
+    (early.name, early.path) = ("uno".into(), screen.path("uno"));
+    let listing = Listing {
+        entries,
+        trashed: Vec::new(),
+        usage: None,
+        writable: true,
+    };
+    let gone = Failure {
+        text: "deep is gone".into(),
+        kind: FailureKind::Other,
+    };
+    for message in [
+        PaneMessage::Listed(generation, Ok(Box::new(listing))),
+        PaneMessage::Branched {
+            generation,
+            folder: screen.path("one/deep"),
+            result: Err(Some(gone)),
+        },
+    ] {
+        screen.app.handle(Message::Pane(id, message));
+        assert_eq!(renamed(&screen).as_deref(), Some("x.txt"));
+        assert_eq!(rows(&screen), before);
+    }
+    screen.send(Message::Nothing);
+    assert_eq!(renamed(&screen).as_deref(), Some("x.txt"));
+    assert!(screen.path("uno/low/x.txt").is_file() && screen.toasts().is_empty());
+    screen.key("escape");
+    let mut expected = listed(&DEEP);
+    for (row, name) in [(0, "uno"), (1, "low")] {
+        expected[row].1 = name.into();
+    }
+    assert_eq!(levels(&screen), expected);
 }
 
 #[test]
