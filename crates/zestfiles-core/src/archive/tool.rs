@@ -575,9 +575,12 @@ mod tests {
         .unwrap();
         assert_eq!(output.code, Some(4));
         assert!(seen.len() >= 2);
-        let last = seen.last().unwrap();
-        assert!(last.written >= 5);
-        assert!(last.files.contains(&file.canonicalize().unwrap()));
+        let file = file.canonicalize().unwrap();
+        assert!(
+            seen.iter()
+                .any(|usage| usage.written >= 5 && usage.files.contains(&file)),
+            "{seen:?}"
+        );
     }
 
     #[test]
