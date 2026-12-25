@@ -11,9 +11,11 @@ use std::path::{Path, PathBuf};
 pub const FOLDER: &str = "inode/directory";
 pub const OWN: &str = "zestfiles.desktop";
 pub const SERVICE: &str = "org.freedesktop.FileManager1";
-pub const INSTALL: &str = "just install-service";
-pub const UNINSTALL: &str = "just uninstall-service";
 
+const INSTALL: &str = "just install-service";
+const UNINSTALL: &str = "just uninstall-service";
+const SERVICES: &str = "dbus-1/services";
+const PACKAGED: &str = "zestfiles/zestfiles.FileManager1.service";
 const PROGRAM: &str = "zestfiles";
 const LARGEST: u64 = 64 * 1024;
 
@@ -49,6 +51,21 @@ pub struct Program {
     pub own: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Packaged {
+    file: PathBuf,
+    services: PathBuf,
+}
+
+impl Packaged {
+    fn find(sources: &Sources) -> Option<Self> {
+        let services = sources.data.first()?.join(SERVICES);
+        let mut files = sources.data.iter().map(|folder| folder.join(PACKAGED));
+        let file = files.find(|file| file.is_file())?;
+        Some(Self { file, services })
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FileBrowser {
     pub opens: Option<Program>,
@@ -57,6 +74,7 @@ pub struct FileBrowser {
     pub overruled: Option<PathBuf>,
     pub running: Option<Program>,
     pub starts: Vec<Program>,
+    pub packaged: Option<Packaged>,
 }
 
 impl FileBrowser {
@@ -85,6 +103,7 @@ impl FileBrowser {
                     }
                     known
                 }),
+            packaged: Packaged::find(sources),
         }
     }
 
@@ -94,6 +113,22 @@ impl FileBrowser {
 
     pub fn answers(&self) -> bool {
         self.starts.iter().any(|program| program.own)
+    }
+
+    pub fn command(&self) -> String {
+        let word = |path: &Path| shell::word(&path.to_string_lossy());
+        match (&self.packaged, self.answers()) {
+            (None, false) => INSTALL.into(),
+            (None, true) => UNINSTALL.into(),
+            (Some(Packaged { file, services }), false) => {
+                let folder = word(services);
+                format!("mkdir -p {folder} && ln -sf {} {folder}", word(file))
+            }
+            (Some(Packaged { file, services }), true) => {
+                let link = services.join(file.file_name().unwrap_or_default());
+                format!("rm {}", word(&link))
+            }
+        }
     }
 }
 
@@ -139,7 +174,7 @@ fn program(apps: &Apps, file: &Path) -> Option<Program> {
 }
 
 fn starts(sources: &Sources) -> Vec<PathBuf> {
-    let place = |folder: &PathBuf| folder.join("dbus-1/services");
+    let place = |folder: &PathBuf| folder.join(SERVICES);
     let transient = sources
         .runtime
         .as_ref()
@@ -203,6 +238,7 @@ fn starter(file: &Path) -> Option<PathBuf> {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+    use std::process::Command;
     use tempfile::TempDir;
 
     struct Desk {
@@ -212,7 +248,7 @@ mod tests {
 
     impl Desk {
         fn new() -> Self {
-            let root = tempfile::tempdir().unwrap();
+            let root = tempfile::Builder::new().prefix("a b'").tempdir().unwrap();
             let at = |name: &str| root.path().join(name);
             let sources = Sources {
                 data: vec![at("home"), at("local"), at("usr")],
@@ -355,6 +391,40 @@ mod tests {
         );
         assert_eq!(desk.started(), ["zestfiles"]);
         assert!(desk.read().answers());
+    }
+
+    #[test]
+    fn the_command_fits_how_it_was_installed() {
+        let desk = Desk::new();
+        assert_eq!(desk.read().command(), "just install-service");
+        desk.service("home", "zestfiles.service", "Exec=/opt/zestfiles --service");
+        assert_eq!(desk.read().command(), "just uninstall-service");
+        fs::remove_file(
+            desk.root
+                .path()
+                .join("home/dbus-1/services/zestfiles.service"),
+        )
+        .unwrap();
+        desk.write(
+            &format!("usr/{PACKAGED}"),
+            &format!("[D-BUS Service]\nName={SERVICE}\nExec=/usr/bin/zestfiles --service\n"),
+        );
+        desk.service("usr", "dolphin.service", "Exec=/usr/bin/sh");
+        assert_eq!(desk.started(), ["Dolphin"]);
+        let run = |command: String| {
+            let done = Command::new("sh").args(["-c", &command]).status().unwrap();
+            assert!(done.success(), "{command}");
+        };
+        for _ in 0..2 {
+            fs::remove_dir_all(desk.root.path().join("home/dbus-1")).unwrap_or_default();
+            run(desk.read().command());
+            assert_eq!(desk.started(), ["zestfiles"]);
+            run(desk.read().command());
+            assert_eq!(desk.started(), ["Dolphin"]);
+        }
+        run(desk.read().command());
+        fs::remove_file(desk.root.path().join("usr").join(PACKAGED)).unwrap();
+        assert_eq!(desk.started(), ["Dolphin"]);
     }
 
     #[test]

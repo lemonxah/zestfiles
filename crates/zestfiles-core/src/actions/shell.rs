@@ -93,6 +93,15 @@ pub(crate) fn quote(value: &[u8]) -> String {
     format!("'{}'", inside(value, Quoting::Single))
 }
 
+pub(crate) fn word(text: &str) -> String {
+    let safe = |letter: char| letter.is_alphanumeric() || "-_./:=@%+,".contains(letter);
+    if !text.is_empty() && text.chars().all(safe) {
+        text.to_string()
+    } else {
+        quote(text.as_bytes())
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Quoting {
     None,

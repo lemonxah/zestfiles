@@ -4,6 +4,7 @@ use rustix::process::{Resource, Rlimit, Signal, kill_process_group, prlimit};
 use std::ffi::OsStr;
 use std::io::{self, Read, Write};
 use std::os::fd::AsFd;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -146,6 +147,24 @@ fn collect(
     bytes
 }
 
+pub fn own_program() -> Result<PathBuf> {
+    std::env::current_exe()
+        .map(present)
+        .map_err(|error| Error::Invalid(format!("The program cannot be found: {error}")))
+}
+
+fn present(program: PathBuf) -> PathBuf {
+    let replaced = program
+        .as_os_str()
+        .as_bytes()
+        .strip_suffix(b" (deleted)")
+        .map(|path| PathBuf::from(OsStr::from_bytes(path)));
+    match replaced {
+        Some(path) if !program.exists() => path,
+        _ => program,
+    }
+}
+
 pub fn capture(command: &mut Command, input: Option<&[u8]>, control: &Control) -> Result<Output> {
     capture_within(command, input, control, Limits::default())
 }
@@ -281,6 +300,31 @@ pub fn spawn_detached(command: &mut Command) -> Result<()> {
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    #[test]
+    fn an_updated_program_is_found_again() {
+        assert_eq!(own_program().unwrap(), std::env::current_exe().unwrap());
+        let folder = tempfile::tempdir().unwrap();
+        let program = folder.path().join("zestfiles");
+        std::fs::copy(find_program("sleep").unwrap(), &program).unwrap();
+        let mut running = Command::new(&program).arg("30").spawn().unwrap();
+        let link = PathBuf::from(format!("/proc/{}/exe", running.id()));
+        let since = Instant::now();
+        while std::fs::read_link(&link).unwrap() != program {
+            assert!(since.elapsed() < Duration::from_secs(10));
+            thread::sleep(Duration::from_millis(5));
+        }
+        std::fs::remove_file(&program).unwrap();
+        std::fs::write(&program, "new").unwrap();
+        let shown = std::fs::read_link(&link).unwrap();
+        running.kill().unwrap();
+        running.wait().unwrap();
+        assert_ne!(shown, program);
+        assert_eq!(present(shown), program);
+        let odd = folder.path().join("a (deleted)");
+        std::fs::write(&odd, "").unwrap();
+        assert_eq!(present(odd.clone()), odd);
+    }
 
     #[test]
     fn captures_output_and_feeds_input() {

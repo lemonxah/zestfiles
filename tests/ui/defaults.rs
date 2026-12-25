@@ -167,6 +167,35 @@ fn the_program_for_show_in_folder_is_named() {
     assert!(screen.shows_part("run \"just uninstall-service\""));
 }
 
+#[test]
+fn an_installed_package_needs_no_justfile() {
+    let mut screen = desktop(true);
+    let root = root(&screen);
+    let packaged = root.join("usr/zestfiles/zestfiles.FileManager1.service");
+    write(&packaged, "[D-BUS Service]\n");
+    let services = root.join("data/dbus-1/services");
+    let expected = format!(
+        "mkdir -p {0} && ln -sf {1} {0}",
+        services.display(),
+        packaged.display()
+    );
+    let button = open_row(&mut screen, SHOW);
+    assert!(!screen.shows_part("just install-service"));
+    screen.click_at(button.center(), Button::Left);
+    assert!(screen.did(|effect| matches!(effect, Effect::CopyText(text) if *text == expected)));
+    service(
+        &root,
+        "data",
+        "zestfiles.FileManager1",
+        "/usr/bin/zestfiles --service",
+    );
+    screen.send(Message::Focused(true));
+    let expected = format!("rm {}/zestfiles.FileManager1.service", services.display());
+    let button = scroll_to(&mut screen, SHOW);
+    screen.click_at(button.center(), Button::Left);
+    assert!(screen.did(|effect| matches!(effect, Effect::CopyText(text) if *text == expected)));
+}
+
 fn labels(entries: &[MenuEntry]) -> Vec<&str> {
     entries
         .iter()

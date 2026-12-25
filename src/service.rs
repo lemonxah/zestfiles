@@ -7,7 +7,7 @@ use zbus::blocking::connection::Builder;
 use zbus::fdo;
 use zestfiles_core::nav::{self, Input};
 use zestfiles_core::places::{path_to_uri, uri_to_path};
-use zestfiles_core::process::spawn_detached;
+use zestfiles_core::process::{own_program, spawn_detached};
 use zestfiles_core::{Error, Result};
 
 pub const NAME: &str = "org.freedesktop.FileManager1";
@@ -153,8 +153,7 @@ pub fn serve(
 }
 
 pub fn run() -> Result<()> {
-    let program = std::env::current_exe()
-        .map_err(|error| Error::Invalid(format!("The program cannot be found: {error}")))?;
+    let program = own_program()?;
     serve(IDLE, move |launch| {
         spawn_detached(&mut command(&program, &launch))
     })

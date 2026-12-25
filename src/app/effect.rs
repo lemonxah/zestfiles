@@ -1780,22 +1780,16 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
         }
         Effect::NewWindow(location) => {
             if env.system {
-                launched(
-                    std::env::current_exe()
-                        .map_err(|error| Error::Invalid(error.to_string()))
-                        .and_then(|program| {
-                            process::spawn_detached(
-                                Process::new(program).arg("--new-window").args(location),
-                            )
-                        }),
-                );
+                launched(process::own_program().and_then(|program| {
+                    process::spawn_detached(
+                        Process::new(program).arg("--new-window").args(location),
+                    )
+                }));
             }
         }
         Effect::MoveTab(id, tab) => {
             let result = if env.system {
-                std::env::current_exe()
-                    .map_err(|error| Error::Invalid(error.to_string()))
-                    .and_then(|program| moved::send(&program, &tab, WINDOW_LIMIT))
+                process::own_program().and_then(|program| moved::send(&program, &tab, WINDOW_LIMIT))
             } else {
                 Ok(())
             };

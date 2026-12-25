@@ -12,6 +12,7 @@ use zbus::ObjectServer;
 use zbus::blocking::connection::Builder;
 use zbus::zvariant::{OwnedObjectPath, Value};
 use zestfiles_core::chooser::{Answer, Choice, Filter, Mode, Request, Rule};
+use zestfiles_core::process::own_program;
 use zestfiles_core::{Error, Result};
 
 pub const NAME: &str = "org.freedesktop.impl.portal.desktop.zestfiles";
@@ -380,8 +381,7 @@ pub fn serve(idle: Duration, patience: Duration, program: PathBuf) -> Result<()>
 }
 
 pub fn run() -> Result<()> {
-    let program = std::env::current_exe()
-        .map_err(|error| Error::Invalid(format!("The program cannot be found: {error}")))?;
+    let program = own_program()?;
     serve(IDLE, PATIENCE, program)
 }
 

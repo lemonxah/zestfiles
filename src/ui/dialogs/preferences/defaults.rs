@@ -8,7 +8,7 @@ use crate::ui::kit::{self, Element, nothing};
 use iced::Length;
 use iced::widget::text::Wrapping;
 use iced::widget::{column, container, row};
-use zestfiles_core::apps::browser::{FileBrowser, INSTALL, OWN, Program, UNINSTALL};
+use zestfiles_core::apps::browser::{FileBrowser, OWN, Program};
 
 const NAME: usize = 40;
 const FILE: usize = 60;
@@ -87,16 +87,17 @@ pub fn rows(page: Page<'_>) -> Vec<Element<'_>> {
         usable.then_some(Message::Dialog(DialogMessage::UseAsDefault)),
     ))
     .id(ids::setting("defaults.browser"));
-    let (does, command) = if browser.answers() {
-        ("give it to another program", UNINSTALL)
+    let command = browser.command();
+    let does = if browser.answers() {
+        "give it to another program"
     } else {
-        ("give it to zestfiles", INSTALL)
+        "give it to zestfiles"
     };
     let copy = container(small_button(
         page.app,
         "edit-copy",
         "Copy command",
-        Some(Message::CopyText(command.into())),
+        Some(Message::CopyText(command.clone())),
     ))
     .id(ids::setting("defaults.show"));
     vec![

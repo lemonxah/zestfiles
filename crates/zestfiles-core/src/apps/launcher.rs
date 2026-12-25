@@ -198,7 +198,7 @@ impl Program {
             |words| {
                 words
                     .iter()
-                    .map(|word| quoted(word))
+                    .map(|word| shell::word(word))
                     .collect::<Vec<_>>()
                     .join(" ")
             },
@@ -219,15 +219,6 @@ impl Program {
             command.current_dir(folder);
         }
         spawn_detached(&mut command)
-    }
-}
-
-fn quoted(word: &str) -> String {
-    let safe = |letter: char| letter.is_alphanumeric() || "-_./:=@%+,".contains(letter);
-    if !word.is_empty() && word.chars().all(safe) {
-        word.to_string()
-    } else {
-        shell::quote(word.as_bytes())
     }
 }
 
