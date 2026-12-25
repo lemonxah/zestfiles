@@ -188,6 +188,7 @@ impl App {
             Some(hold) => hold.before_renaming(&rename.path),
             None => rename.path,
         };
+        self.renaming += 1;
         self.effects.push(Effect::Rename {
             pane: id,
             path,

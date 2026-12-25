@@ -30,8 +30,7 @@ use zestfiles::app::folders::FolderMessage;
 use zestfiles::app::ids;
 use zestfiles::app::menu::MenuEntry;
 use zestfiles::app::message::{
-    Failure, FailureKind, Listing, Loaded, Message, OpenIn, PaneMessage, SidebarItem,
-    SidebarMessage,
+    Listing, Loaded, Message, OpenIn, PaneMessage, SidebarItem, SidebarMessage,
 };
 use zestfiles::app::pane::Status;
 use zestfiles::app::tags::{TagDialog, swatch_id};
@@ -1422,7 +1421,8 @@ fn a_new_name_that_is_listed_before_the_answer_keeps_the_field_and_the_levels() 
     assert_eq!(renamed(&screen).as_deref(), Some("x.txt"));
     let before = rows(&screen);
     let (id, generation) = (screen.app.pane().id, screen.app.pane().generation);
-    let mut entries = entry::list(&screen.home(), &Control::default()).unwrap();
+    let home = screen.home();
+    let mut entries = entry::list(&home, &Control::default()).unwrap();
     let early = entries.iter_mut().find(|entry| entry.name == "one");
     let early = early.unwrap();
     (early.name, early.path) = ("uno".into(), screen.path("uno"));
@@ -1432,18 +1432,12 @@ fn a_new_name_that_is_listed_before_the_answer_keeps_the_field_and_the_levels() 
         usage: None,
         writable: true,
     };
-    let gone = Failure {
-        text: "deep is gone".into(),
-        kind: FailureKind::Other,
+    let gone = PaneMessage::Branched {
+        generation,
+        folder: home.join("one/deep"),
+        result: Err(None),
     };
-    for message in [
-        PaneMessage::Listed(generation, Ok(Box::new(listing))),
-        PaneMessage::Branched {
-            generation,
-            folder: screen.path("one/deep"),
-            result: Err(Some(gone)),
-        },
-    ] {
+    for message in [PaneMessage::Listed(generation, Ok(Box::new(listing))), gone] {
         screen.app.handle(Message::Pane(id, message));
         assert_eq!(renamed(&screen).as_deref(), Some("x.txt"));
         assert_eq!(rows(&screen), before);
@@ -1451,12 +1445,62 @@ fn a_new_name_that_is_listed_before_the_answer_keeps_the_field_and_the_levels() 
     screen.send(Message::Nothing);
     assert_eq!(renamed(&screen).as_deref(), Some("x.txt"));
     assert!(screen.path("uno/low/x.txt").is_file() && screen.toasts().is_empty());
-    screen.key("escape");
     let mut expected = listed(&DEEP);
     for (row, name) in [(0, "uno"), (1, "low")] {
         expected[row].1 = name.into();
     }
     assert_eq!(levels(&screen), expected);
+}
+
+fn say_gone(screen: &mut Screen, folder: &str) {
+    let gone = PaneMessage::Branched {
+        generation: screen.app.pane().generation,
+        folder: screen.path(folder),
+        result: Err(None),
+    };
+    let id = screen.app.pane().id;
+    screen.app.handle(Message::Pane(id, gone));
+}
+
+#[test]
+fn levels_stay_when_undo_moves_a_folder_before_its_answer_comes() {
+    let mut screen = deep();
+    let before = levels(&screen);
+    screen.select(&["one"]);
+    screen.key("f2");
+    screen.write("uno");
+    screen.key("enter");
+    let renamed = levels(&screen);
+    assert_ne!(renamed, before);
+    screen.app.handle(Message::Command(Command::Undo));
+    say_gone(&mut screen, "uno");
+    assert_eq!(levels(&screen), renamed);
+    screen.send(Message::Nothing);
+    assert_eq!(levels(&screen), before);
+    screen.app.handle(Message::Command(Command::Redo));
+    say_gone(&mut screen, "one");
+    screen.send(Message::Nothing);
+    assert_eq!(levels(&screen), renamed);
+    say_gone(&mut screen, "uno");
+    assert_eq!(rows(&screen).len(), 4);
+}
+
+#[test]
+fn a_folder_that_is_gone_is_closed_after_the_answer_to_a_rename() {
+    let mut screen = deep();
+    screen.select(&["file.txt"]);
+    screen.key("f2");
+    screen.app.tabs[0].panes[0].rename.as_mut().unwrap().text = "one".into();
+    screen.app.finish_rename(screen.app.pane().id);
+    fs::remove_dir_all(screen.path("one/deep")).unwrap();
+    say_gone(&mut screen, "one/deep");
+    assert!(rows(&screen).contains(&(2, "x.txt".into())));
+    screen.send(Message::Nothing);
+    screen.wait("the folder to go", |app| {
+        !app.pane().order().iter().any(|path| path.ends_with("deep"))
+    });
+    assert!(screen.toasts()[0].ends_with("one already exists"));
+    assert!(!screen.app.pane().is_open(&screen.path("one/deep")));
 }
 
 #[test]

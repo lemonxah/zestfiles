@@ -1325,13 +1325,15 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             watch: _,
         } => {
             env.outside.visit(&folder);
-            let result = entry::list(&folder, &control).map_err(|error| {
-                let gone = std::fs::metadata(&folder).map_or_else(
-                    |error| error.kind() == std::io::ErrorKind::NotFound,
-                    |found| !found.is_dir(),
-                );
-                (!gone).then(|| Failure::from(error))
-            });
+            let result = entry::list(&folder, &control);
+            let gone = std::fs::metadata(&folder).map_or_else(
+                |error| error.kind() == std::io::ErrorKind::NotFound,
+                |found| !found.is_dir(),
+            );
+            let result = match result {
+                _ if gone => Err(None),
+                result => result.map_err(|error| Some(Failure::from(error))),
+            };
             let named = result
                 .as_ref()
                 .ok()

@@ -319,6 +319,62 @@ impl App {
         }
     }
 
+    fn renamed(&mut self, pane: PaneId, old: &Path, result: Result<(PathBuf, Change), Failure>) {
+        self.renaming = self.renaming.saturating_sub(1);
+        match result {
+            Ok((path, change)) => {
+                if let Change::Moved { from, to } = &change {
+                    self.settle_rename(pane, from, to);
+                }
+                self.results_changed(std::slice::from_ref(&change), &[]);
+                let moved_on = self.find_pane(pane).is_some_and(|pane| {
+                    let old = match &change {
+                        Change::Moved { from, .. } => pane.selection.contains(from),
+                        _ => true,
+                    };
+                    !pane.selection.is_empty() && !old
+                });
+                self.follow_changes(std::slice::from_ref(&change), false);
+                self.record(format!("rename to “{}”", display_name(&path)), vec![change]);
+                match path.parent() {
+                    Some(parent) if moved_on => {
+                        self.reload_showing(&[parent.to_path_buf()], &[]);
+                    }
+                    _ => self.show_new(pane, &path),
+                }
+            }
+            Err(failure) => {
+                let hold = self.find_pane_mut(pane).and_then(|pane| pane.hold.as_mut());
+                if let Some(hold) = hold {
+                    hold.not_renamed(old);
+                }
+                self.toast(ToastKind::Error, failure.text);
+            }
+        }
+    }
+
+    fn renamed_several(&mut self, result: Result<Vec<Change>, Failure>) {
+        self.renaming = self.renaming.saturating_sub(1);
+        match result {
+            Ok(changes) => {
+                let folders: Vec<PathBuf> = touched(&changes).into_iter().collect();
+                let targets: Vec<PathBuf> = changes
+                    .iter()
+                    .filter_map(|change| match change {
+                        Change::Moved { to, .. } => Some(to.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                let label = format!("rename {}", count(targets.len(), "item", "items"));
+                self.results_changed(&changes, &[]);
+                self.follow_changes(&changes, false);
+                self.record(label, changes);
+                self.reload_showing(&folders, &targets);
+            }
+            Err(failure) => self.toast(ToastKind::Error, failure.text),
+        }
+    }
+
     pub(super) fn loaded(&mut self, loaded: Loaded) {
         match loaded {
             Loaded::Changed(paths) => self.changed(&paths),
@@ -512,54 +568,8 @@ impl App {
                     }
                 }
             },
-            Loaded::Renamed(pane, old, result) => match result {
-                Ok((path, change)) => {
-                    if let Change::Moved { from, to } = &change {
-                        self.settle_rename(pane, from, to);
-                    }
-                    self.results_changed(std::slice::from_ref(&change), &[]);
-                    let moved_on = self.find_pane(pane).is_some_and(|pane| {
-                        let old = match &change {
-                            Change::Moved { from, .. } => pane.selection.contains(from),
-                            _ => true,
-                        };
-                        !pane.selection.is_empty() && !old
-                    });
-                    self.follow_changes(std::slice::from_ref(&change), false);
-                    self.record(format!("rename to “{}”", display_name(&path)), vec![change]);
-                    match path.parent() {
-                        Some(parent) if moved_on => {
-                            self.reload_showing(&[parent.to_path_buf()], &[]);
-                        }
-                        _ => self.show_new(pane, &path),
-                    }
-                }
-                Err(failure) => {
-                    let hold = self.find_pane_mut(pane).and_then(|pane| pane.hold.as_mut());
-                    if let Some(hold) = hold {
-                        hold.not_renamed(&old);
-                    }
-                    self.toast(ToastKind::Error, failure.text);
-                }
-            },
-            Loaded::BulkRenamed(result) => match result {
-                Ok(changes) => {
-                    let folders: Vec<PathBuf> = touched(&changes).into_iter().collect();
-                    let targets: Vec<PathBuf> = changes
-                        .iter()
-                        .filter_map(|change| match change {
-                            Change::Moved { to, .. } => Some(to.clone()),
-                            _ => None,
-                        })
-                        .collect();
-                    let label = format!("rename {}", count(targets.len(), "item", "items"));
-                    self.results_changed(&changes, &[]);
-                    self.follow_changes(&changes, false);
-                    self.record(label, changes);
-                    self.reload_showing(&folders, &targets);
-                }
-                Err(failure) => self.toast(ToastKind::Error, failure.text),
-            },
+            Loaded::Renamed(pane, old, result) => self.renamed(pane, &old, result),
+            Loaded::BulkRenamed(result) => self.renamed_several(result),
             Loaded::NoApplication(paths) => self.open_with(paths),
             Loaded::Launched(result) => {
                 self.report(result);

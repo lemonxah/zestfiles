@@ -756,6 +756,7 @@ impl App {
                 if rename.ready() {
                     self.dialogs.pop();
                     self.dialog_control.cancel();
+                    self.renaming += 1;
                     self.effects.push(Effect::BulkRename(rename.previews));
                 }
             }

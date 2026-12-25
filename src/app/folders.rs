@@ -205,6 +205,7 @@ impl App {
         }
         open.busy = true;
         let errand = Errand::RenameFolder(open.path.clone(), open.name.clone());
+        self.renaming += 1;
         self.effects.push(Effect::Errand(errand));
     }
 
@@ -213,6 +214,7 @@ impl App {
         old: &Path,
         result: Result<(PathBuf, Change), Failure>,
     ) {
+        self.renaming = self.renaming.saturating_sub(1);
         let waiting = self.dialogs.iter().rposition(
             |dialog| matches!(dialog, Dialog::FolderName(name) if name.busy && name.path == old),
         );

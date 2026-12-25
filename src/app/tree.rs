@@ -1,7 +1,8 @@
 use super::App;
 use super::ToastKind;
-use super::effect::Effect;
+use super::effect::{Effect, JobSpec};
 use super::folders::moved_path;
+use super::jobs::Job;
 use super::message::{Failure, Generation, PaneId};
 use super::pane::Pane;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -24,6 +25,7 @@ pub struct Tree {
     depths: Vec<usize>,
     added: usize,
     listing: bool,
+    unsure: bool,
 }
 
 impl Tree {
@@ -331,6 +333,26 @@ impl App {
         }
     }
 
+    fn moves_folders(&self) -> bool {
+        let reverts = |job: &Job| matches!(job.spec, JobSpec::Undo(_) | JobSpec::Redo(_));
+        self.renaming > 0 || self.jobs.iter().any(reverts)
+    }
+
+    pub(super) fn look_for_moved_folders(&mut self) {
+        if self.moves_folders() {
+            return;
+        }
+        let unsure: Vec<PaneId> = self
+            .tabs
+            .iter_mut()
+            .flat_map(|tab| &mut tab.panes)
+            .filter_map(|pane| std::mem::take(&mut pane.tree.unsure).then_some(pane.id))
+            .collect();
+        for id in unsure {
+            self.load(id);
+        }
+    }
+
     pub(super) fn branched(
         &mut self,
         id: PaneId,
@@ -339,6 +361,7 @@ impl App {
         result: Result<Vec<Entry>, Option<Failure>>,
     ) {
         let config = self.config.clone();
+        let moving = self.moves_folders();
         let Some(pane) = self
             .find_pane_mut(id)
             .filter(|pane| pane.generation == generation && pane.tree.open.contains(folder))
@@ -346,15 +369,17 @@ impl App {
             return;
         };
         pane.tree.waiting.remove(folder);
-        let mut hold = pane.hold.as_mut();
         let entries = match result {
             Ok(mut entries) => {
-                if let Some(hold) = &mut hold {
+                if let Some(hold) = &mut pane.hold {
                     hold.before_the_answer(&mut entries);
                 }
                 entries
             }
-            Err(_) if hold.is_some_and(|hold| hold.is_moving(folder)) => return,
+            Err(None) if moving => {
+                pane.tree.unsure = true;
+                return;
+            }
             Err(failure) => {
                 pane.close_folder(folder, &config);
                 self.thumbs_stale = true;

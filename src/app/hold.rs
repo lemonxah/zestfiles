@@ -61,14 +61,6 @@ impl Hold {
         }
     }
 
-    pub(super) fn is_moving(&mut self, folder: &Path) -> bool {
-        let moving = folder
-            .ancestors()
-            .any(|above| self.expected.get(above).is_some_and(|to| to != above));
-        self.stale |= moving;
-        moving
-    }
-
     pub(super) fn before_the_answer(&mut self, entries: &mut [Entry]) {
         for (from, to) in &self.expected {
             let place = |path: &Path| entries.iter().position(|entry| entry.path == path);
@@ -444,10 +436,6 @@ mod tests {
         assert_eq!(names(&["a", "b", "same"]), ("a b same".into(), false));
         assert_eq!(names(&["b", "z", "same"]), ("b a same".into(), true));
         assert_eq!(names(&["a", "b", "z"]), ("a b z".into(), false));
-        assert!(hold.is_moving(Path::new("/data/a/deep")) && hold.stale);
-        hold.stale = false;
-        assert!(!hold.is_moving(Path::new("/data/same/deep")));
-        assert!(!hold.is_moving(Path::new("/data/b")) && !hold.stale);
     }
 
     #[test]

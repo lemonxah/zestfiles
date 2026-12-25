@@ -227,6 +227,7 @@ pub struct App {
     pub closing: bool,
     pub leaving: closing::Closing,
     leftovers: HashSet<PathBuf>,
+    renaming: usize,
     awake: KeepAwake,
     pub chooser: Option<Box<chooser::Chooser>>,
     effects: Vec<Effect>,
@@ -296,6 +297,7 @@ impl App {
             closing: false,
             leaving: closing::Closing::default(),
             leftovers: HashSet::new(),
+            renaming: 0,
             awake: KeepAwake::No,
             chooser: None,
             effects: Vec::new(),
@@ -687,6 +689,7 @@ impl App {
         self.leave_other_addresses();
         self.close_visits();
         self.release_holds();
+        self.look_for_moved_folders();
         self.settle_chooser();
         self.refresh_preview();
         let index = self.active.min(self.tabs.len() - 1);
