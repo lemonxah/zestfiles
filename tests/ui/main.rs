@@ -21,6 +21,7 @@ mod pressed;
 mod reload;
 mod search;
 mod settings;
+mod shown;
 mod sidebar;
 mod start;
 mod support;

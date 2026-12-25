@@ -5,6 +5,7 @@ use crate::app::ids;
 use crate::app::menus::section_title;
 use crate::app::message::Message;
 use crate::ui::dialogs::sheet::{small_button, tool};
+use crate::ui::dialogs::shorten::shortened;
 use crate::ui::kit::{self, Element, GAP, Look, nothing};
 use iced::widget::text::Wrapping;
 use iced::widget::{column, container, row, space};
@@ -149,9 +150,12 @@ fn switches<'a>(
             row![
                 kit::switch(style, shown, move |on| page
                     .change(|config| change(config, &entry, on))),
-                kit::clipped(
-                    kit::label(style, page.fit(&title, style.size * 2.8 + 12.0, 1.0))
-                        .color(if shown { style.text } else { style.muted })
+                shortened(
+                    style,
+                    &title,
+                    style.size,
+                    if shown { style.text } else { style.muted },
+                    Length::Fill
                 ),
             ]
             .spacing(12)
@@ -167,7 +171,6 @@ fn switches<'a>(
 fn servers(page: Page<'_>) -> Element<'_> {
     let style = page.style();
     let app = page.app;
-    let taken = style.size * 3.0 + 48.0;
     let rows = page
         .config()
         .servers
@@ -179,42 +182,49 @@ fn servers(page: Page<'_>) -> Element<'_> {
             } else {
                 &server.name
             };
-            row![
+            let names = row![
                 kit::symbol("network-server", style.size, style.text),
                 column![
-                    kit::clipped(kit::label(style, page.fit(title, taken, 1.0))),
-                    kit::clipped(kit::small(style, page.fit(&server.uri, taken, kit::SMALL))),
+                    shortened(style, title, style.size, style.text, Length::Fill),
+                    shortened(
+                        style,
+                        &server.uri,
+                        style.size * kit::SMALL,
+                        style.muted,
+                        Length::Fill
+                    ),
                 ]
                 .width(Length::Fill),
-                row![
-                    part(
-                        index,
-                        "edit",
-                        tool(
-                            app,
-                            "document-edit",
-                            "Edit",
-                            Some(Message::Dialog(DialogMessage::EditServer(Some(index)))),
-                        )
-                    ),
-                    part(
-                        index,
-                        "remove",
-                        tool(
-                            app,
-                            "edit-delete",
-                            "Remove",
-                            Some(page.change(|config| {
-                                config.servers.remove(index);
-                            })),
-                        )
-                    ),
-                ],
             ]
             .spacing(12)
-            .padding([4, 0])
-            .align_y(Alignment::Center)
-            .into()
+            .align_y(Alignment::Center);
+            let tools = row![
+                part(
+                    index,
+                    "edit",
+                    tool(
+                        app,
+                        "document-edit",
+                        "Edit",
+                        Some(Message::Dialog(DialogMessage::EditServer(Some(index)))),
+                    )
+                ),
+                part(
+                    index,
+                    "remove",
+                    tool(
+                        app,
+                        "edit-delete",
+                        "Remove",
+                        Some(page.change(|config| {
+                            config.servers.remove(index);
+                        })),
+                    )
+                ),
+            ];
+            container(page.tooled(names.into(), tools.into()))
+                .padding([4, 0])
+                .into()
         });
     container(
         column![

@@ -127,7 +127,7 @@ fn entry<'a>(
         container(content).id(ids::setting(&format!("keys.{name}:{part}")))
     };
     let chip = |text: String, look: Look, message: DialogMessage| {
-        kit::text_button(style, text, look, Some(say(message))).padding([3, 8])
+        kit::push(style, kit::wrapped(style, text), look, Some(say(message))).padding([3, 8])
     };
     let chips: Vec<Element<'a>> = if recording {
         vec![

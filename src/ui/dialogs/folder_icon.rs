@@ -223,7 +223,8 @@ pub fn view<'a>(app: &'a App, state: &'a ChangeIcon) -> Element<'a> {
             tab(Page::Icons, "Colours and icons"),
             tab(Page::Picture, "Own picture"),
         ]
-        .spacing(4),
+        .spacing(4)
+        .wrap(),
     )
     .part(match state.page {
         Page::Icons => icons(app, state),

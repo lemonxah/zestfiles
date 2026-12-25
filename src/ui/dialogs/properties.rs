@@ -1,5 +1,6 @@
 use super::ownership;
 use super::sheet::{EDGE, one_line, room, sheet, shorten, slots, small_button, tool};
+use super::shorten::shortened;
 use crate::app::dialog::{DialogMessage, Facts, Properties, PropertiesPage};
 use crate::app::message::Message;
 use crate::app::{App, Thumb, ids};
@@ -118,6 +119,7 @@ fn tabs<'a>(app: &'a App, state: &'a Properties) -> Element<'a> {
         },
     ]
     .spacing(4)
+    .wrap()
     .into()
 }
 
@@ -504,13 +506,15 @@ fn permissions<'a>(app: &'a App, state: &'a Properties) -> Element<'a> {
         row![
             column![
                 kit::label(style, title),
-                name.map_or_else(nothing, |name| kit::clipped(kit::small(
+                name.map_or_else(nothing, |name| shortened(
                     style,
-                    shorten(&name, 24)
-                ))
-                .into()),
+                    &name,
+                    style.size * kit::SMALL,
+                    style.muted,
+                    Length::Fill
+                )),
             ]
-            .width(Length::FillPortion(3)),
+            .width(Length::FillPortion(2)),
             cell(tick(style, state, 0o4 << shift)),
             cell(tick(style, state, 0o2 << shift)),
             cell(tick(style, state, 0o1 << shift)),
@@ -550,7 +554,7 @@ fn permissions<'a>(app: &'a App, state: &'a Properties) -> Element<'a> {
             .as_deref()
             .map_or_else(nothing, |text| notice(style, text)),
         row![
-            space().width(Length::FillPortion(3)),
+            space().width(Length::FillPortion(2)),
             title("Read"),
             title("Write"),
             title(run),

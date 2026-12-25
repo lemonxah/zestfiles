@@ -3,6 +3,7 @@ use crate::app::dialog::DialogMessage;
 use crate::app::ids;
 use crate::app::message::Message;
 use crate::ui::dialogs::sheet::{small_button, tool};
+use crate::ui::dialogs::shorten::shortened;
 use crate::ui::kit::{self, Element, GAP, Look, nothing};
 use iced::widget::text::Wrapping;
 use iced::widget::{column, container, row, space};
@@ -39,7 +40,6 @@ fn list<'a>(page: Page<'a>) -> Element<'a> {
     let app = page.app;
     let actions = &page.config().actions;
     let size = style.size * 1.4;
-    let taken = size + style.size * 4.0 + 72.0;
     let rows = actions.iter().enumerate().map(|(index, action)| {
         let part = |part: &str, content: Element<'a>| {
             container(content).id(ids::setting(&format!("actions:{index}:{part}")))
@@ -48,7 +48,7 @@ fn list<'a>(page: Page<'a>) -> Element<'a> {
             to.filter(|to| *to < actions.len())
                 .map(|to| page.change(|config| config.actions.swap(index, to)))
         };
-        row![
+        let names = row![
             container(if action.icon.is_empty() {
                 kit::symbol("system-run", style.size, style.muted)
             } else {
@@ -56,46 +56,50 @@ fn list<'a>(page: Page<'a>) -> Element<'a> {
             })
             .center_x(size),
             column![
-                kit::clipped(kit::label(style, page.fit(&action.name, taken, 1.0))),
-                kit::clipped(kit::small(
+                shortened(style, &action.name, style.size, style.text, Length::Fill),
+                shortened(
                     style,
-                    page.fit(&action.command, taken, kit::SMALL)
-                )),
+                    &action.command,
+                    style.size * kit::SMALL,
+                    style.muted,
+                    Length::Fill
+                ),
             ]
             .width(Length::Fill),
-            row![
-                part(
-                    "up",
-                    tool(app, "go-up", "Move up", swap(index.checked_sub(1)))
-                ),
-                part(
-                    "down",
-                    tool(app, "go-down", "Move down", swap(Some(index + 1)))
-                ),
-                part(
-                    "edit",
-                    tool(
-                        app,
-                        "document-edit",
-                        "Edit",
-                        Some(say(DialogMessage::EditAction(Some(index)))),
-                    )
-                ),
-                part(
-                    "remove",
-                    tool(
-                        app,
-                        "edit-delete",
-                        "Remove",
-                        Some(say(DialogMessage::ActionRemoved(index))),
-                    )
-                ),
-            ],
         ]
         .spacing(12)
-        .padding([4, 0])
-        .align_y(Alignment::Center)
-        .into()
+        .align_y(Alignment::Center);
+        let tools = row![
+            part(
+                "up",
+                tool(app, "go-up", "Move up", swap(index.checked_sub(1)))
+            ),
+            part(
+                "down",
+                tool(app, "go-down", "Move down", swap(Some(index + 1)))
+            ),
+            part(
+                "edit",
+                tool(
+                    app,
+                    "document-edit",
+                    "Edit",
+                    Some(say(DialogMessage::EditAction(Some(index)))),
+                )
+            ),
+            part(
+                "remove",
+                tool(
+                    app,
+                    "edit-delete",
+                    "Remove",
+                    Some(say(DialogMessage::ActionRemoved(index))),
+                )
+            ),
+        ];
+        container(page.tooled(names.into(), tools.into()))
+            .padding([4, 0])
+            .into()
     });
     column![
         kit::small(
@@ -380,7 +384,7 @@ fn form<'a>(page: Page<'a>, known: bool, action: &'a Action) -> Element<'a> {
             ),
             kit::text_button(
                 style,
-                if known { "Save action" } else { "Add action" },
+                if known { "Save" } else { "Add action" },
                 Look::Primary,
                 ready.then(|| say(DialogMessage::ActionSaved)),
             ),

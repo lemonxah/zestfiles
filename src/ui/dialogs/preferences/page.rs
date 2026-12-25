@@ -12,7 +12,7 @@ use zestfiles_core::config::Config;
 
 const CONTROL: f32 = 16.0;
 const NARROW: f32 = 26.0;
-const LETTER: f32 = 0.56;
+const TIGHT: f32 = 18.0;
 
 #[derive(Clone, Debug)]
 pub struct Named<T> {
@@ -76,9 +76,15 @@ impl<'a> Page<'a> {
         &self.app.config
     }
 
-    pub fn fit(self, text: &str, taken: f32, scale: f32) -> String {
-        let letters = (self.width - taken) / (self.app.style.size * scale * LETTER);
-        shorten(text, (letters.max(8.0) as usize).min(120))
+    pub fn tooled(self, content: Element<'a>, tools: Element<'a>) -> Element<'a> {
+        if self.width < self.app.style.size * TIGHT {
+            column![content, container(tools).align_right(Length::Fill)].into()
+        } else {
+            row![container(content).width(Length::Fill), tools]
+                .spacing(12)
+                .align_y(Alignment::Center)
+                .into()
+        }
     }
 
     pub fn change(self, set: impl FnOnce(&mut Config)) -> Message {
@@ -256,56 +262,66 @@ impl<'a> Page<'a> {
                 self.change(|config| set(config, list))
             };
             let key = format!("{name}:{}", item.key);
-            let title = kit::clipped(kit::label(style, item.title).color(if at.is_some() {
-                style.text
-            } else {
-                style.muted
-            }));
+            let title = kit::wrapped(style, item.title)
+                .color(if at.is_some() {
+                    style.text
+                } else {
+                    style.muted
+                })
+                .width(Length::Fill);
             let part = |part: &str, content: Element<'a>| {
                 container(content).id(ids::setting(&format!("{key}:{part}")))
             };
-            container(
-                row![
-                    part(
-                        "on",
-                        if item.fixed {
-                            fixed(style)
+            let tools = row![
+                part("up", tool(self.app, "go-up", "Move up", moved(-1))),
+                part("down", tool(self.app, "go-down", "Move down", moved(1))),
+            ];
+            let tight = self.width < style.size * TIGHT;
+            let (beside, tools): (Element<'a>, Element<'a>) = if tight {
+                let line = row![item.extra, tools].align_y(Alignment::Center);
+                (nothing(), container(line).align_right(Length::Fill).into())
+            } else {
+                (item.extra, tools.into())
+            };
+            let line = row![
+                part(
+                    "on",
+                    if item.fixed {
+                        fixed(style)
+                    } else {
+                        kit::switch(style, at.is_some(), toggle)
+                    }
+                ),
+                if item.symbol.is_empty() {
+                    nothing()
+                } else {
+                    kit::symbol(
+                        item.symbol,
+                        style.size,
+                        if at.is_some() {
+                            style.text
                         } else {
-                            kit::switch(style, at.is_some(), toggle)
-                        }
-                    ),
-                    if item.symbol.is_empty() {
-                        nothing()
-                    } else {
-                        kit::symbol(
-                            item.symbol,
-                            style.size,
-                            if at.is_some() {
-                                style.text
-                            } else {
-                                style.muted
-                            },
-                        )
-                    },
-                    if narrow {
-                        column![title, item.extra].width(Length::Fill).into()
-                    } else {
-                        Element::from(
-                            row![title, item.extra]
-                                .spacing(12)
-                                .align_y(Alignment::Center),
-                        )
-                    },
-                    row![
-                        part("up", tool(self.app, "go-up", "Move up", moved(-1))),
-                        part("down", tool(self.app, "go-down", "Move down", moved(1))),
-                    ],
-                ]
-                .spacing(12)
-                .align_y(Alignment::Center),
-            )
-            .id(ids::setting(&key))
-            .into()
+                            style.muted
+                        },
+                    )
+                },
+                if narrow {
+                    column![title, beside].width(Length::Fill).into()
+                } else {
+                    Element::from(row![title, beside].spacing(12).align_y(Alignment::Center))
+                },
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center);
+            let line: Element<'a> = if tight {
+                column![line, tools].into()
+            } else {
+                row![line, tools]
+                    .spacing(12)
+                    .align_y(Alignment::Center)
+                    .into()
+            };
+            container(line).id(ids::setting(&key)).into()
         });
         container(column(rows).spacing(2))
             .id(ids::setting(name))

@@ -985,7 +985,7 @@ fn many_jobs(screen: &mut Screen) {
     }
 }
 
-const QUESTIONS: [Opening; 9] = [
+pub const QUESTIONS: [Opening; 9] = [
     ("partial", |screen| {
         show(
             screen,

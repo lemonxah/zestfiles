@@ -91,7 +91,7 @@ pub fn small_button<'a>(
         style,
         row![
             kit::symbol(symbol, style.size, colour),
-            kit::label(style, text).color(colour),
+            kit::wrapped(style, text).color(colour),
         ]
         .spacing(GAP)
         .align_y(Alignment::Center),

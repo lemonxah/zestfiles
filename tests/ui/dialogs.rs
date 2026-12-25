@@ -29,7 +29,7 @@ use zestfiles_core::network::{Host, Protocol, Support};
 use zestfiles_core::places::Bookmark;
 use zestfiles_core::rename::{Case, Part, Place};
 
-const LONG: &str = "Quarterly report with a name that is far too long to fit into any dialog of a sensible width and then goes on for a while.txt";
+pub const LONG: &str = "Quarterly report with a name that is far too long to fit into any dialog of a sensible width and then goes on for a while.txt";
 
 fn top(screen: &Screen) -> &Dialog {
     screen.app.dialogs.last().expect("an open dialog")
@@ -1664,7 +1664,7 @@ pub fn awkward() -> String {
     format!("line\nbreak \"quoted\" 🎉🎉 {}", "W".repeat(140))
 }
 
-const OPENINGS: [Opening; 17] = [
+pub const OPENINGS: [Opening; 17] = [
     ("conflict", |screen| {
         paste(screen, &[LONG], "ctrl+v");
         assert!(matches!(top(screen), Dialog::Conflict { .. }));
@@ -1786,7 +1786,7 @@ const OPENINGS: [Opening; 17] = [
     }),
 ];
 
-fn crowded(config: Config) -> Screen {
+pub fn crowded(config: Config) -> Screen {
     Screen::with(config, |home| {
         sample(home);
         write(home.join(LONG), "x");
