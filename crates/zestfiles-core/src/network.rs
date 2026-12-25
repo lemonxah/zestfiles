@@ -1701,7 +1701,7 @@ mod tests {
     const MOUNTINFO: &str = r"42 1 259:2 / / rw,noatime shared:1 - ext4 /dev/nvme0n1p2 rw
 56 42 0:52 / /tmp rw,noatime shared:191 - tmpfs tmpfs rw
 68 62 0:55 / /home/me/shared rw,relatime shared:203 - autofs systemd-1 rw,fd=117,direct
-142 68 0:121 / /home/me/shared rw,relatime shared:485 - nfs4 10.0.0.1:/D2TB/backup rw,vers=4.2,addr=10.0.0.1
+142 68 0:121 / /home/me/shared rw,relatime shared:485 - nfs4 10.0.0.1:/export/backup rw,vers=4.2,addr=10.0.0.1
 143 42 0:122 / /mnt/My\040Media\134x\011y rw,relatime - cifs //nas/My\040Media rw,username=me
 144 42 0:123 / /mnt/box rw master:4 propagate_from:2 - fuse.sshfs me@box:/srv/data rw
 145 42 0:124 / /mnt/home rw - fuse.sshfs me@box: rw
@@ -1718,7 +1718,7 @@ broken line
     const FSTAB: &str = "# comment\n\
         UUID=1 / ext4 noatime 0 1\n\
         /swapfile none swap defaults 0 0\n\
-        10.0.0.1:/D2TB/backup  /home/me/shared  nfs4  _netdev,hard,x-systemd.automount,x-systemd.idle-timeout=600  0 0\n\
+        10.0.0.1:/export/backup  /home/me/shared  nfs4  _netdev,hard,x-systemd.automount,x-systemd.idle-timeout=600  0 0\n\
         \t//nas/films /mnt/films/ cifs credentials=/root/x,x-gvfs-name=Film%20library 0 0\n\
         #//nas/old /mnt/old cifs defaults 0 0\n\
         me@box:/srv /mnt/My\\040box fuse.sshfs noauto,user\n\
@@ -1748,7 +1748,7 @@ broken line
             [
                 mounted(
                     "backup on 10.0.0.1",
-                    "10.0.0.1:/D2TB/backup",
+                    "10.0.0.1:/export/backup",
                     "/home/me/shared",
                     Protocol::Nfs
                 ),
@@ -1843,7 +1843,7 @@ broken line
             [
                 share(
                     "backup on 10.0.0.1",
-                    "10.0.0.1:/D2TB/backup",
+                    "10.0.0.1:/export/backup",
                     "/home/me/shared",
                     Protocol::Nfs,
                     Origin::Fstab
@@ -1891,7 +1891,7 @@ broken line
             parse_fstab(FSTAB),
             parse_mounts(
                 "1 1 0:1 / /home/me/shared rw - autofs systemd-1 rw\n\
-                 2 1 0:2 / /home/me/shared rw - nfs4 10.0.0.1:/D2TB/backup rw\n\
+                 2 1 0:2 / /home/me/shared rw - nfs4 10.0.0.1:/export/backup rw\n\
                  3 1 0:3 / /mnt/extra rw - nfs nas:/extra rw\n",
             ),
             gvfs_shares(root, &names),

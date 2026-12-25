@@ -148,7 +148,7 @@ mod tests {
 56 42 0:52 / /tmp rw,noatime shared:191 - tmpfs tmpfs rw
 62 42 0:53 / /home rw,relatime shared:197 - btrfs /dev/nvme3n1p1 rw,subvol=/
 68 62 0:55 / /home/shared rw,relatime shared:203 - autofs systemd-1 rw,fd=117
-142 68 0:121 / /home/shared rw,relatime shared:485 - nfs4 10.1.7.1:/backup rw,vers=4.2
+142 68 0:121 / /home/shared rw,relatime shared:485 - nfs4 10.0.0.1:/backup rw,vers=4.2
 248 42 259:1 / /boot rw,relatime shared:215 - vfat /dev/nvme0n1p1 rw
 362 42 0:75 / /run/user/1000/gvfs rw,nosuid shared:464 - fuse.gvfsd-fuse gvfsd-fuse rw
 409 42 0:76 / /run/user/1000/doc rw,nosuid shared:482 - fuse.portal /dev/fuse rw

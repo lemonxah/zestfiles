@@ -492,7 +492,7 @@ mod tests {
             ("user@[fe80::1]:22/x", "sftp://user@[fe80::1]:22/x"),
             ("host:/export/home", "nfs://host/export/home"),
             ("host:/", "nfs://host/"),
-            ("10.0.0.1:/D2TB/backup", "nfs://10.0.0.1/D2TB/backup"),
+            ("10.0.0.1:/export/backup", "nfs://10.0.0.1/export/backup"),
             ("ftp.example.com/x", "ftp://ftp.example.com/x"),
             ("FTP.example.com", "ftp://FTP.example.com/"),
             ("sftp.example.com", "sftp://sftp.example.com/"),
