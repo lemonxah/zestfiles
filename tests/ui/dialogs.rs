@@ -503,6 +503,23 @@ fn closing_with_a_running_task_asks_first() {
 }
 
 #[test]
+fn the_window_closes_with_its_key_while_a_dialog_is_open() {
+    for command in [Command::Preferences, Command::NewFolder] {
+        let mut screen = Screen::new();
+        screen.command(command);
+        screen.key("ctrl+t");
+        assert_eq!(screen.app.tabs.len(), 1);
+        assert!(!closed(&screen));
+        screen.key("ctrl+q");
+        assert!(screen.exited, "{command:?}");
+    }
+    let mut screen = single_clash();
+    screen.key("ctrl+q");
+    assert!(!screen.exited);
+    assert!(screen.shows("Close the window?"));
+}
+
+#[test]
 fn a_new_folder_gets_the_typed_name() {
     let mut screen = Screen::new();
     screen.key("ctrl+shift+n");

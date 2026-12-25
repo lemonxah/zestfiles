@@ -471,6 +471,16 @@ impl App {
                 }
                 Key::Named(Named::ArrowUp) => self.dialog_message(DialogMessage::Step(-1)),
                 Key::Named(Named::ArrowDown) => self.dialog_message(DialogMessage::Step(1)),
+                _ if modifiers.control() || modifiers.alt() || modifiers.logo() => {
+                    let closes = keys::shortcuts(key, modified, modifiers)
+                        .iter()
+                        .any(|shortcut| {
+                            self.keymap.command(shortcut) == Some(Command::CloseWindow)
+                        });
+                    if closes {
+                        self.command(Command::CloseWindow);
+                    }
+                }
                 _ => {}
             }
             return;
