@@ -302,8 +302,13 @@ pub fn view<'a>(app: &'a App, connect: &'a Connect) -> Element<'a> {
                 (false, false) => "Connect",
             },
             Look::Primary,
-            (!connect.busy && !connect.uri.trim().is_empty())
-                .then_some(Message::Dialog(DialogMessage::Submit)),
+            (!connect.busy && !connect.uri.trim().is_empty()).then_some(Message::Dialog(
+                if asked {
+                    DialogMessage::TrustServer
+                } else {
+                    DialogMessage::Submit
+                },
+            )),
         )
         .view(app)
 }

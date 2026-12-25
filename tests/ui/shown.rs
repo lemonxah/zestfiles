@@ -303,7 +303,7 @@ fn place(screen: &mut Screen, location: Location) {
 }
 
 fn failed(screen: &mut Screen, text: &str) {
-    screen.app.pane_mut().entries = Vec::new().into();
+    screen.app.pane_mut().entries = Vec::new();
     screen.app.pane_mut().status = pane::Status::Failed(text.into());
     screen.send(Message::Nothing);
 }
@@ -624,7 +624,7 @@ fn pictures() {
             screen.resize(width, height);
             open(&mut screen);
             let file = format!("shown-{name}-{theme}-{size}.png");
-            screen.picture(&folder.join(file));
+            screen.picture(folder.join(file));
         }
     }
 }

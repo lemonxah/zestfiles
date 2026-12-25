@@ -9,7 +9,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 use zestfiles::app::dialog::{
     ChooseFor, Confirm, Connect, Dialog, DialogMessage, Folders, NewItem, Password, PasswordFor,
     RenameForm, RenameMode, list_row,
@@ -1194,6 +1194,14 @@ fn an_unknown_server_is_trusted_only_on_request() {
         question: "The fingerprint is SHA256:abc".into(),
     }));
     assert!(screen.shows("The fingerprint is SHA256:abc"));
+    screen.key("enter");
+    assert_eq!(connections(&screen).len(), 1);
+    assert!(screen.shows("The fingerprint is SHA256:abc"));
+    screen.hasty = true;
+    screen.app.asked_since = Some(Instant::now() + Duration::from_secs(3600));
+    screen.click("Trust and connect");
+    assert_eq!(connections(&screen).len(), 1);
+    screen.hasty = false;
     screen.click("Trust and connect");
     assert!(matches!(
         connections(&screen)[..],

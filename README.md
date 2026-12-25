@@ -798,6 +798,8 @@ Type an address into the location bar, or use "Connect to server" (`Ctrl+K`). Ad
 
 On Ubuntu they are all in gvfs-backends and gvfs-fuse, and SFTP needs openssh-client.
 
+An SSH server that is not known yet is shown with its fingerprint. Only the button "Trust and connect" accepts it. `Enter` in one of the fields does not.
+
 A server that does not answer does not stop the window. A folder on it shows "Loading" and can be left, and other commands show "Waiting for" with a button to cancel them. When a folder contains a link to such a server or the place where it is mounted, the folder is listed after a second with an entry without size and date. A drive or server that does not answer shows no free space. Limits:
 
 - A search in a folder on such a server keeps running until it is stopped. A search that comes to one from a local folder leaves it out and says so.

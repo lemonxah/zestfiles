@@ -122,7 +122,7 @@ impl App {
         late && self.has_just_changed()
     }
 
-    fn has_just_changed(&self) -> bool {
+    pub(super) fn has_just_changed(&self) -> bool {
         self.asked_since
             .is_some_and(|since| self.now.duration_since(since) < READ_AFTER)
     }
