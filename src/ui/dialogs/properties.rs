@@ -1,3 +1,4 @@
+use super::ownership;
 use super::sheet::{EDGE, one_line, room, sheet, shorten, slots, small_button, tool};
 use crate::app::dialog::{DialogMessage, Facts, Properties, PropertiesPage};
 use crate::app::message::Message;
@@ -44,7 +45,7 @@ pub fn view<'a>(app: &'a App, state: &'a Properties) -> Element<'a> {
         PropertiesPage::Permissions => permissions(app, state),
         PropertiesPage::Checksums => checksums(app, state),
     };
-    let pending = !state.mode_changes().is_empty();
+    let pending = !state.mode_changes().is_empty() || state.group_change().is_some();
     let foot = if state.locked.is_none() && (pending || state.page == PropertiesPage::Permissions) {
         column![
             kit::line(style),
@@ -593,6 +594,7 @@ fn permissions<'a>(app: &'a App, state: &'a Properties) -> Element<'a> {
         } else {
             nothing()
         },
+        ownership::group(style, state),
     ]
     .into()
 }

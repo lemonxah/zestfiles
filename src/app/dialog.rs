@@ -9,6 +9,7 @@ use zestfiles_core::devices::{Device, Usage};
 use zestfiles_core::keymap::Command;
 use zestfiles_core::network::{Credentials, Host, Protocol, Server};
 use zestfiles_core::ops::{Conflict, OnFailure, Resolution};
+use zestfiles_core::ownership::Group;
 use zestfiles_core::properties::{Checksums, Totals};
 use zestfiles_core::rename::{Case, DateSource, Part, Place, Preview, Rule};
 use zestfiles_core::theme::Theme;
@@ -366,6 +367,7 @@ pub enum PropertiesPage {
 pub struct Facts {
     pub owner: Option<String>,
     pub group: Option<String>,
+    pub groups: Vec<Group>,
     pub usage: Option<Usage>,
     pub mime: Option<String>,
 }
@@ -388,6 +390,8 @@ pub struct Properties {
     pub octal: String,
     pub locked: Option<String>,
     pub recursive: bool,
+    pub new_group: Option<u32>,
+    pub group_inside: bool,
     pub checksums: Option<Checksums>,
     pub checksum_progress: Option<f32>,
     pub expected: String,
@@ -605,6 +609,8 @@ pub enum DialogMessage {
     Permission(u32, bool),
     Octal(String),
     Recursive(bool),
+    Group(Option<u32>),
+    GroupInside(bool),
     Facts(PathBuf, Box<Facts>),
     OpensWith(String),
     ComputeChecksums,

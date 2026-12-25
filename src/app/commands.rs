@@ -372,6 +372,8 @@ impl App {
             totals: Totals::default(),
             counting: true,
             recursive: false,
+            new_group: None,
+            group_inside: false,
             checksums: None,
             checksum_progress: None,
             expected: String::new(),

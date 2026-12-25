@@ -1,4 +1,5 @@
 use crate::ops::{Engine, Transfer, exists, explain, found, label, rename_entry, transfer_exact};
+use crate::ownership::put_back;
 use crate::trash::{Trash, TrashItem};
 use crate::{Control, Error, IoContext, Result};
 use std::fs::{self, DirBuilder, OpenOptions, Permissions};
@@ -30,6 +31,11 @@ pub enum Change {
         old: u32,
         new: u32,
     },
+    Group {
+        path: PathBuf,
+        old: u32,
+        new: u32,
+    },
     Made {
         path: PathBuf,
         folder: bool,
@@ -45,7 +51,7 @@ impl Change {
     fn is_nothing(&self) -> bool {
         match self {
             Self::Moved { from, to } => from == to,
-            Self::Mode { old, new, .. } => old == new,
+            Self::Mode { old, new, .. } | Self::Group { old, new, .. } => old == new,
             _ => false,
         }
     }
@@ -203,6 +209,7 @@ fn place_of(change: &Change, way: Way) -> PathBuf {
         (
             Change::Created(path)
             | Change::Mode { path, .. }
+            | Change::Group { path, .. }
             | Change::Made { path, .. }
             | Change::Removed { path, .. },
             _,
@@ -356,6 +363,10 @@ fn undo_change(
             set_mode(path, *new, *old)?;
             vec![path.clone()]
         }
+        Change::Group { path, old, new } => {
+            put_back(path, *new, *old)?;
+            vec![path.clone()]
+        }
         Change::Removed { path, mode } => {
             make_folder(path, *mode)?;
             vec![path.clone()]
@@ -437,6 +448,10 @@ fn redo_change(trash: &Trash, change: &Change, control: &Control) -> Result<Step
         Change::Restored(item) => vec![bring_back(trash, item)?],
         Change::Mode { path, old, new } => {
             set_mode(path, *old, *new)?;
+            vec![path.clone()]
+        }
+        Change::Group { path, old, new } => {
+            put_back(path, *old, *new)?;
             vec![path.clone()]
         }
         Change::Removed { path, .. } => {

@@ -138,6 +138,7 @@ impl JobSpec {
                     "items"
                 )
             ),
+            Self::Group(group, modes) => super::access::title(group, modes),
             Self::Undo(record) => format!("Undo {}", record.label),
             Self::Redo(record) => format!("Redo {}", record.label),
         }

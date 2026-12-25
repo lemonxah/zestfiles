@@ -24,6 +24,7 @@ fn touched(changes: &[Change]) -> HashSet<PathBuf> {
         match change {
             Change::Created(path)
             | Change::Mode { path, .. }
+            | Change::Group { path, .. }
             | Change::Made { path, .. }
             | Change::Removed { path, .. } => add(path),
             Change::Copied { to, .. } => add(to),

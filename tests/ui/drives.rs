@@ -1,4 +1,5 @@
 mod far;
+mod groups;
 mod hidden;
 pub mod server;
 

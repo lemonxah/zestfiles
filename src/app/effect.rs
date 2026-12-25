@@ -1,3 +1,4 @@
+use crate::app::access::{self, GroupChange};
 use crate::app::dialog::{DialogMessage, Facts, Folders, ModeChange};
 use crate::app::drives::{self, DriveTask};
 use crate::app::errands::{self, Errand};
@@ -37,8 +38,8 @@ use zestfiles_core::trash::{Trash, TrashItem};
 use zestfiles_core::undo::{self, Record};
 use zestfiles_core::watch::Watcher;
 use zestfiles_core::{
-    Control, Entry, Error, Kind, Progress, actions, apps, entry, icons, preview, process,
-    properties, tags, theme, vcs,
+    Control, Entry, Error, Kind, Progress, actions, apps, entry, icons, ownership, preview,
+    process, properties, tags, theme, vcs,
 };
 
 #[derive(Clone, Debug)]
@@ -70,6 +71,7 @@ pub enum JobSpec {
         sources: Vec<PathBuf>,
     },
     Mode(Vec<ModeChange>),
+    Group(GroupChange, Vec<ModeChange>),
     Undo(Box<Record>),
     Redo(Box<Record>),
 }
@@ -657,7 +659,7 @@ impl Observer for JobObserver<'_> {
     }
 }
 
-fn empty_done() -> JobDone {
+pub(super) fn empty_done() -> JobDone {
     JobDone {
         targets: Vec::new(),
         changes: Vec::new(),
@@ -689,7 +691,7 @@ fn finish(result: Result<ops::Outcome, Error>) -> JobDone {
     }
 }
 
-fn failed(error: Error) -> JobDone {
+pub(super) fn failed(error: Error) -> JobDone {
     let failure = Failure::from(error);
     JobDone {
         cancelled: failure.kind == crate::app::message::FailureKind::Cancelled,
@@ -837,28 +839,8 @@ fn job(id: JobId, spec: JobSpec, control: &Control, answers: &Answers, env: &Env
         } => finish(ops::folder_from_selection(
             &parent, &name, &sources, control, &observer,
         )),
-        JobSpec::Mode(wanted) => {
-            let mut done = empty_done();
-            for ModeChange {
-                paths,
-                mode,
-                inside,
-            } in wanted
-            {
-                let files = if inside { mode & 0o666 } else { mode };
-                match properties::set_mode(&paths, Some(files), Some(mode), inside, control) {
-                    Ok(changes) => done.changes.extend(changes),
-                    Err(error) => {
-                        done = JobDone {
-                            changes: done.changes,
-                            ..failed(error)
-                        };
-                        break;
-                    }
-                }
-            }
-            done
-        }
+        JobSpec::Mode(modes) => access::work(None, modes, control),
+        JobSpec::Group(group, modes) => access::work(Some(group), modes, control),
         JobSpec::Undo(record) => revert(undo::undo_with(&env.trash, *record, control)),
         JobSpec::Redo(record) => revert(undo::redo_with(&env.trash, *record, control)),
     };
@@ -1541,6 +1523,7 @@ fn facts(entries: &[Entry], first: &Entry, remote: bool) -> Facts {
     Facts {
         owner: same(|entry| entry.uid).then(|| properties::user_name(first.uid)),
         group: same(|entry| entry.gid).then(|| properties::group_name(first.gid)),
+        groups: ownership::own_groups(),
         usage: place.and_then(network::usage),
         mime: (entries.len() == 1 && first.kind == Kind::File && !remote)
             .then(|| zestfiles_core::mime::for_path(&first.path).to_string()),

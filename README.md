@@ -15,7 +15,7 @@ A file browser for Wayland, written in Rust with iced. The interface is small, s
 - Drag and drop, and a clipboard shared with other programs
 - Drives: mount, unmount, eject and unlock encrypted disks
 - Network: SMB, SFTP, NFS, FTP, FTPS and WebDAV servers, and phones with MTP
-- Properties with permissions, owner and checksums (MD5, SHA-1, SHA-256, BLAKE3)
+- Properties with permissions, owner, group and checksums (MD5, SHA-1, SHA-256, BLAKE3)
 - Own commands in the context menu, with import from Thunar
 - Colour tags, new files from templates, and git status in lists
 - Shortcuts for every command can be changed
@@ -437,6 +437,10 @@ A drive that is connected while a window is open is announced with a message tha
 - drives with the udev property `UDISKS_AUTO=0`
 
 Volumes with the udev property `UDISKS_IGNORE=1`, internal disks, disk images and drives that were connected before the window opened are not announced. Phones are noticed when the window gets the focus.
+
+## Permissions and group
+
+The page "Permissions" of the properties changes the permissions and the group of one or several files that belong to you. The groups in the list are the groups that you are in. For a folder, "Apply to everything inside" sets the permissions of its contents, and "Change the group of everything inside" sets the group of its contents without changing their permissions. Links are left alone. "Undo" puts everything back, but a group that you are not in cannot be set again. The owner is shown and cannot be changed.
 
 ## Sidebar
 

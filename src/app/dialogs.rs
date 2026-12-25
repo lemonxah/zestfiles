@@ -489,6 +489,10 @@ impl App {
                     properties.recursive = recursive;
                     properties.show_octal();
                 }
+                DialogMessage::Group(group) => {
+                    properties.new_group = group.filter(|_| group != properties.group());
+                }
+                DialogMessage::GroupInside(inside) => properties.group_inside = inside,
                 DialogMessage::ChecksumProgress(progress) => {
                     properties.checksum_progress = Some(progress);
                 }
@@ -839,7 +843,9 @@ impl App {
             Dialog::Properties(properties) => {
                 self.dismiss();
                 let changes = properties.mode_changes();
-                if !changes.is_empty() {
+                if let Some(group) = properties.group_change() {
+                    self.start_job(JobSpec::Group(group, changes));
+                } else if !changes.is_empty() {
                     self.start_job(JobSpec::Mode(changes));
                 }
             }
