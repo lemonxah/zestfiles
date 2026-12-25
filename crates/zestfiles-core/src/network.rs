@@ -2388,6 +2388,7 @@ Host *
             accept: bool,
         ) -> Result<Attempt> {
             let (address, credentials) = split_login(uri, credentials)?;
+            assert_eq!(address.password, None);
             self.opener()
                 .attempt(&address, credentials.as_ref(), accept)
         }
@@ -2644,6 +2645,7 @@ read -r choice || { echo; echo "gio: $3: Login dialog cancelled" >&2; exit 2; }
     fn a_silent_server_times_out() {
         let fake = Fake::new("sleep 30");
         let mut opener = fake.opener();
+        assert!(Opener::new(&Control::default()).limit <= Duration::from_secs(60));
         opener.limit = Duration::from_millis(200);
         let error = opener
             .attempt(&Address::parse("ftp://h").unwrap(), None, false)
