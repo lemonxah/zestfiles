@@ -66,6 +66,13 @@ impl Outside for Network {
         inside(path, &self.state().remote) || network::is_remote(path)
     }
 
+    fn server(&self, path: &Path) -> Option<PathBuf> {
+        let state = self.state();
+        let far = |part: &OsStr| state.remote.iter().any(|name| OsStr::new(name) == part);
+        let depth = path.iter().position(far)?;
+        Some(path.iter().take(depth + 1).collect())
+    }
+
     fn visit(&self, path: &Path) {
         let mut state = self.state();
         state.visits.push(path.to_path_buf());

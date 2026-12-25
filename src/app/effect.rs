@@ -26,7 +26,7 @@ use crate::bus::{self, Awake, Buses};
 use iced::Point;
 use iced::widget::Id;
 use std::cell::RefCell;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Command as Process;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -594,7 +594,7 @@ pub struct Runtime {
     reads: Arc<reads::Reads>,
     saver: Arc<Saver>,
     saves: Arc<Queue>,
-    renames: Arc<Queue>,
+    renames: Mutex<HashMap<Option<PathBuf>, Arc<Queue>>>,
     watches: Arc<Watches>,
     turns: Arc<Turns>,
     awake: Arc<Awake>,
@@ -648,7 +648,7 @@ impl Runtime {
             reads: Arc::default(),
             saver: Arc::default(),
             saves: Arc::default(),
-            renames: Arc::default(),
+            renames: Mutex::default(),
             watches: Arc::new(Watches {
                 wanted: Mutex::default(),
                 watcher: Mutex::new(watcher),
@@ -740,7 +740,11 @@ impl Runtime {
             | Effect::SaveSession(_)
             | Effect::LoadSearches
             | Effect::ChangeSearches(_)) => self.in_turn(&self.saves, save),
-            rename @ Effect::Rename { .. } => self.in_turn(&self.renames, rename),
+            Effect::Rename { pane, path, name } => {
+                let place = self.env.outside.server(&path);
+                let queue = lock(&self.renames).entry(place).or_default().clone();
+                self.in_turn(&queue, Effect::Rename { pane, path, name });
+            }
             Effect::LoadPlaces => {
                 let env = self.env.clone();
                 let emit = self.emit.clone();

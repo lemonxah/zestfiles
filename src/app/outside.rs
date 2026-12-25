@@ -9,6 +9,10 @@ pub trait Outside: Send + Sync + fmt::Debug {
         network::is_remote(path)
     }
 
+    fn server(&self, path: &Path) -> Option<PathBuf> {
+        Reach::now().root(path)
+    }
+
     fn near(&self, paths: Vec<PathBuf>) -> Vec<PathBuf> {
         let mut paths = paths;
         paths.retain(|path| !self.is_remote(path));
