@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use zestfiles::app::dialog::Dialog;
-use zestfiles::app::drives::{DriveMessage, DriveTask};
+use zestfiles::app::drives::{Arrival, DriveMessage, DriveTask};
 use zestfiles::app::effect::Effect;
 use zestfiles::app::message::{Failure, FailureKind, Loaded, Message};
 use zestfiles::app::outside::Outside;
@@ -263,6 +263,49 @@ fn a_locked_or_manual_drive_is_only_offered() {
     devices(&mut screen, &[internal(), vault, stick("sdr", 1, "Camera")]);
     assert_eq!(screen.toasts(), ["Camera is connected"]);
     assert!(mounts(&screen).is_empty());
+}
+
+#[test]
+fn only_volumes_that_can_be_mounted_are_mounted() {
+    let mut screen = screen(OnConnect::Mount);
+    let locked = Device {
+        locked: true,
+        kind: DeviceKind::Encrypted,
+        ..stick("sdq", 1, "Vault")
+    };
+    let mounted = Device {
+        mount: Some(screen.path("Pictures")),
+        ..stick("sdq", 2, "Pictures")
+    };
+    let system = Device {
+        system: true,
+        ..stick("sdq", 3, "Recovery")
+    };
+    let photos = stick("sdq", 4, "Photos");
+    devices(&mut screen, &[internal(), locked, mounted, system, photos]);
+    assert_eq!(mounts(&screen), [(vec!["Photos".to_string()], false)]);
+
+    let system = Device {
+        system: true,
+        ..stick("sdr", 1, "Recovery")
+    };
+    devices(&mut screen, &[internal(), system]);
+    assert_eq!(mounts(&screen).len(), 1);
+}
+
+#[test]
+fn a_drive_that_is_gone_when_its_turn_comes_is_left_alone() {
+    for on_connect in [OnConnect::Show, OnConnect::Mount, OnConnect::Open] {
+        let mut screen = screen(on_connect);
+        screen.send(Message::Drives(DriveMessage::Connected(vec![Arrival {
+            disk: "/dev/sdq".into(),
+            volumes: vec![stick("sdq", 1, "Photos")],
+            late: false,
+            manual: false,
+        }])));
+        assert!(screen.toasts().is_empty());
+        assert!(mounts(&screen).is_empty());
+    }
 }
 
 #[test]
