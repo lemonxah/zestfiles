@@ -115,19 +115,12 @@ impl World {
         self.run(drives, Transfer::Copy, sources, observer)
     }
 
-    fn run(
-        &self,
-        drives: &Drives,
-        kind: Transfer,
-        sources: &[&Path],
-        observer: &Asked,
-    ) -> Outcome {
+    fn run(&self, drives: &Drives, kind: Transfer, sources: &[&Path], observer: &Asked) -> Outcome {
         let sources: Vec<PathBuf> = sources.iter().map(|path| path.to_path_buf()).collect();
         let control = Control::new();
-        let mut engine = Engine::new(kind, &control, observer)
+        let engine = Engine::new(kind, &control, observer)
             .on(drives)
             .without_renames();
-        engine.pretend_other_device();
         transfer_with(engine, kind, &sources, &self.to).unwrap()
     }
 }
@@ -357,11 +350,7 @@ fn a_name_that_only_windows_refuses_can_stay() {
 fn other_file_systems_take_every_name() {
     let world = world();
     let source = world.file(OsString::from_vec(b"a:\xff.".to_vec()), "x");
-    let outcome = world.copy(
-        &world.drives(target("ext4")),
-        &[&source],
-        &Asked::default(),
-    );
+    let outcome = world.copy(&world.drives(target("ext4")), &[&source], &Asked::default());
     assert_eq!(outcome.targets.len(), 1);
 }
 
@@ -397,9 +386,7 @@ fn the_drive_is_written_out_before_a_copy_ends() {
     let world = world();
     let source = world.file("a", "a");
     let calls = Arc::new(AtomicUsize::new(0));
-    for (removable, remote, expected) in
-        [(false, false, 0), (true, false, 1), (false, true, 1)]
-    {
+    for (removable, remote, expected) in [(false, false, 0), (true, false, 1), (false, true, 1)] {
         calls.store(0, Ordering::SeqCst);
         let place = Place {
             removable,
@@ -416,7 +403,12 @@ fn the_drive_is_written_out_before_a_copy_ends() {
         let outcome = world.copy(&drives, &[&source], &asked);
         assert_eq!(calls.load(Ordering::SeqCst), expected);
         assert!(!outcome.unwritten);
-        let writing = asked.progress.borrow().iter().filter(|step| step.writing).count();
+        let writing = asked
+            .progress
+            .borrow()
+            .iter()
+            .filter(|step| step.writing)
+            .count();
         assert_eq!(writing, expected);
         assert!(!asked.progress.borrow().last().unwrap().writing);
         fs::remove_file(world.to.join("a")).unwrap();

@@ -1,0 +1,457 @@
+use crate::dialogs::{Opening, awkward, dialogs_fit, show};
+use crate::support::{PATIENCE, Screen, plain, sample, write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+use zestfiles::app::dialog::{Confirm, Dialog};
+use zestfiles::app::effect::{Env, JobSpec};
+use zestfiles::app::jobs::Job;
+use zestfiles::app::message::{DropAction, JobMessage, Message};
+use zestfiles::app::questions::Asking;
+use zestfiles::app::{Start, ids};
+use zestfiles::ui::jobs;
+use zestfiles_core::config::Config;
+use zestfiles_core::devices::Usage;
+use zestfiles_core::drives::{Drives, Place};
+use zestfiles_core::ops::Question;
+use zestfiles_core::session::Session;
+use zestfiles_core::trash::Trash;
+
+fn drive(kind: &str) -> Place {
+    Place {
+        id: "stick".into(),
+        file_system: kind.into(),
+        disks: vec!["sdx".into()],
+        ..Place::default()
+    }
+}
+
+fn small(kind: &str, free: u64) -> Place {
+    Place {
+        usage: Some(Usage {
+            total: 1 << 40,
+            free,
+            available: free,
+        }),
+        ..drive(kind)
+    }
+}
+
+fn usb(kind: &str) -> Place {
+    Place {
+        removable: true,
+        ..drive(kind)
+    }
+}
+
+fn mounted(folders: Vec<(PathBuf, Place)>) -> Drives {
+    Drives::with(move |path| {
+        folders
+            .iter()
+            .find(|(folder, _)| path.starts_with(folder))
+            .map(|(_, place)| place.clone())
+            .or_else(|| {
+                Some(Place {
+                    id: "home".into(),
+                    file_system: "ext4".into(),
+                    disks: vec!["nvme0n1".into()],
+                    ..Place::default()
+                })
+            })
+    })
+}
+
+fn on(config: Config, files: impl FnOnce(&Path), change: impl FnOnce(&mut Env)) -> Screen {
+    Screen::start_on(
+        config,
+        Session::default(),
+        files,
+        |_| Start::default(),
+        change,
+    )
+}
+
+fn with_drive(place: Place, files: impl FnOnce(&Path)) -> Screen {
+    on(
+        plain(),
+        |home| {
+            sample(home);
+            files(home);
+        },
+        |env| env.drives = mounted(vec![(env.home.join("Music"), place)]),
+    )
+}
+
+fn paste(screen: &mut Screen, names: &[&str], key: &str) {
+    screen.select(names);
+    screen.key(key);
+    screen.go(screen.path("Music"));
+    screen.key("ctrl+v");
+}
+
+fn text(path: impl AsRef<Path>) -> String {
+    std::fs::read_to_string(path).unwrap()
+}
+
+fn asks(screen: &Screen) -> bool {
+    matches!(screen.app.dialogs.last(), Some(Dialog::Question(_)))
+}
+
+fn listing(folder: impl AsRef<Path>) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|item| item.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_copy_without_enough_space_asks_first() {
+    let mut screen = with_drive(small("ext4", 1000), |home| {
+        write(home.join("film.mkv"), vec![7; 9000]);
+    });
+    paste(&mut screen, &["film.mkv"], "ctrl+c");
+    assert!(screen.shows("Not enough space in “Music”"));
+    assert!(screen.shows("8.79 KiB are needed and 1000 B are free, 7.81 KiB are missing."));
+    screen.key("enter");
+    assert!(asks(&screen), "enter must not start the copy");
+    screen.key("escape");
+    screen.wait("the copy to stop", |app| app.jobs.is_empty());
+    assert!(!screen.path("Music/film.mkv").exists());
+    assert!(
+        screen
+            .toasts()
+            .iter()
+            .any(|text| text.ends_with("was cancelled"))
+    );
+
+    screen.key("ctrl+v");
+    screen.click("Copy anyway");
+    assert_eq!(
+        std::fs::read(screen.path("Music/film.mkv")).unwrap().len(),
+        9000
+    );
+    screen.key("ctrl+z");
+    assert!(screen.app.jobs.is_empty() && !asks(&screen));
+}
+
+#[test]
+fn files_that_fat_cannot_hold_are_named_and_skipped() {
+    let mut screen = with_drive(drive("vfat"), |home| {
+        write(home.join("disc/readme"), "r");
+        let file = std::fs::File::create(home.join("disc/film.iso")).unwrap();
+        file.set_len(5_000_000_000).unwrap();
+    });
+    paste(&mut screen, &["disc"], "ctrl+c");
+    assert!(screen.shows("“film.iso” is too large for FAT32"));
+    assert!(screen.shows("film.iso"));
+    assert!(screen.shows("4.66 GiB"));
+    assert!(!screen.path("Music/disc").exists());
+    screen.click("Skip this file");
+    screen.wait("the copy", |app| app.jobs.is_empty());
+    assert_eq!(listing(screen.path("Music/disc")), ["readme"]);
+}
+
+#[test]
+fn names_that_a_drive_refuses_can_be_changed_for_all() {
+    let mut screen = with_drive(drive("exfat"), |home| {
+        for name in ["trip/12:30.txt", "trip/what?.txt", "trip/plain.txt"] {
+            write(home.join(name), name);
+        }
+    });
+    paste(&mut screen, &["trip"], "ctrl+c");
+    assert!(screen.shows("“12:30.txt” is not allowed on exFAT"));
+    assert!(screen.shows("The name cannot be used because it contains :."));
+    assert!(!screen.shows("Keep the name"));
+    screen.click_id(ids::dialog_part("name"));
+    screen.key("ctrl+a");
+    screen.write("a?");
+    assert!(screen.shows("This name is not allowed either, it contains ?"));
+    screen.key("enter");
+    assert!(asks(&screen));
+    screen.key("ctrl+a");
+    screen.write("noon.txt");
+    screen.click("Do this for all");
+    screen.key("enter");
+    screen.wait("the copy", |app| app.jobs.is_empty());
+    let copy = screen.path("Music/trip");
+    assert_eq!(listing(&copy), ["noon.txt", "plain.txt", "what_.txt"]);
+    assert_eq!(text(copy.join("noon.txt")), "trip/12:30.txt");
+}
+
+#[test]
+fn a_refused_name_can_be_skipped_or_kept() {
+    let mut screen = with_drive(drive("ntfs3"), |home| {
+        write(home.join("a:1"), "1");
+        write(home.join("b:2"), "2");
+    });
+    paste(&mut screen, &["a:1", "b:2"], "ctrl+c");
+    assert!(screen.shows("“a:1” is not allowed on NTFS"));
+    screen.click("Skip");
+    assert!(screen.shows("“b:2” is not allowed on NTFS"));
+    screen.click("Keep the name");
+    screen.wait("the copy", |app| app.jobs.is_empty());
+    assert_eq!(listing(screen.path("Music")), ["b:2"]);
+}
+
+fn without_trash() -> Screen {
+    on(plain(), sample, |env| {
+        env.trash = Trash::with(PathBuf::from("/proc/zestfiles/Trash"), Vec::new());
+    })
+}
+
+#[test]
+fn a_drive_without_a_trash_offers_to_delete() {
+    let mut screen = without_trash();
+    screen.select(&["alpha.txt"]);
+    screen.key("delete");
+    assert!(screen.shows("“alpha.txt” cannot be moved to the trash"));
+    assert!(!screen.shows("Skip"));
+    for key in ["enter", "space", "enter"] {
+        screen.key(key);
+        assert!(asks(&screen), "{key} must not delete");
+    }
+    assert!(screen.path("alpha.txt").exists());
+    screen.key("escape");
+    screen.wait("the job to stop", |app| app.jobs.is_empty());
+    assert!(screen.path("alpha.txt").exists());
+
+    screen.select(&["alpha.txt", "beta.txt"]);
+    screen.key("delete");
+    assert!(screen.shows("2 items cannot be moved to the trash"));
+    assert!(screen.shows("beta.txt"));
+    screen.click("Delete permanently");
+    screen.wait("the files to go", |app| app.jobs.is_empty());
+    assert_eq!(screen.app.dialogs.len(), 0);
+    assert!(!screen.path("alpha.txt").exists() && !screen.path("beta.txt").exists());
+    assert!(screen.path("gamma.md").exists());
+}
+
+#[test]
+fn a_question_goes_away_with_its_job() {
+    let mut screen = without_trash();
+    screen.select(&["alpha.txt"]);
+    screen.key("delete");
+    assert!(asks(&screen));
+    let id = screen.app.jobs[0].id;
+    screen.send(Message::Job(id, JobMessage::Cancel));
+    screen.wait("the job to stop", |app| app.jobs.is_empty());
+    assert!(screen.app.dialogs.is_empty());
+    assert!(screen.path("alpha.txt").exists());
+}
+
+struct Gate {
+    open: Arc<AtomicBool>,
+    calls: Arc<AtomicUsize>,
+}
+
+impl Gate {
+    fn new() -> Self {
+        Self {
+            open: Arc::default(),
+            calls: Arc::default(),
+        }
+    }
+
+    fn drives(&self, drives: Drives) -> Drives {
+        let (open, calls) = (self.open.clone(), self.calls.clone());
+        drives.syncing(move |_| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            let started = Instant::now();
+            while !open.load(Ordering::SeqCst) && started.elapsed() < PATIENCE {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Ok(())
+        })
+    }
+
+    fn release(&self) {
+        self.open.store(true, Ordering::SeqCst);
+    }
+}
+
+fn pump(screen: &mut Screen, what: &str, check: impl Fn(&mut Screen) -> bool) {
+    let started = Instant::now();
+    while !check(screen) {
+        assert!(started.elapsed() < PATIENCE, "waited for {what}");
+        screen.pump();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn slow_stick(gate: &Gate) -> Screen {
+    let mut screen = on(plain(), sample, |env| {
+        env.drives = gate.drives(mounted(vec![(env.home.join("Music"), usb("vfat"))]));
+    });
+    screen.impatient = true;
+    screen
+}
+
+fn start_copy(screen: &mut Screen, name: &str, folder: &str) -> u64 {
+    let spec = JobSpec::Transfer {
+        action: DropAction::Copy,
+        sources: vec![screen.path(name)],
+        folder: screen.path(folder),
+    };
+    let id = screen.app.start_job(spec);
+    screen.app.jobs.last_mut().unwrap().started -= Duration::from_secs(1);
+    screen.pump();
+    id
+}
+
+#[test]
+fn a_copy_to_a_stick_ends_when_the_drive_has_written_it() {
+    let gate = Gate::new();
+    let mut screen = slow_stick(&gate);
+    let id = start_copy(&mut screen, "alpha.txt", "Music");
+    pump(&mut screen, "the drive", |screen| {
+        screen.shows("Writing to the drive")
+    });
+    assert!(screen.path("Music/alpha.txt").exists());
+    assert_eq!(screen.app.jobs[0].id, id);
+    let other = start_copy(&mut screen, "beta.txt", "Documents");
+    pump(&mut screen, "the other job", |screen| {
+        !screen.app.jobs.iter().any(|job| job.id == other)
+    });
+    assert_eq!(gate.calls.load(Ordering::SeqCst), 1);
+    assert!(screen.shows("Writing to the drive"));
+    gate.release();
+    pump(&mut screen, "the end", |screen| screen.app.jobs.is_empty());
+    assert!(screen.toasts().is_empty());
+}
+
+#[test]
+fn waiting_for_the_drive_can_be_cancelled() {
+    let gate = Gate::new();
+    let mut screen = slow_stick(&gate);
+    let id = start_copy(&mut screen, "alpha.txt", "Music");
+    pump(&mut screen, "the drive", |screen| {
+        screen.shows("Writing to the drive")
+    });
+    screen.click_id(jobs::cancel_id(id));
+    pump(&mut screen, "the job to stop", |screen| {
+        screen.app.jobs.is_empty()
+    });
+    assert_eq!(text(screen.path("Music/alpha.txt")), "alpha\n");
+    assert_eq!(
+        screen.toasts(),
+        ["The drive may still be writing. Eject it before you remove it"]
+    );
+    gate.release();
+}
+
+fn asked(question: Question) -> Dialog {
+    Dialog::Question(Box::new(Asking::new(1, question)))
+}
+
+fn show_all(screen: &mut Screen, question: Question) {
+    let Dialog::Question(mut asking) = asked(question) else {
+        return;
+    };
+    asking.for_all = true;
+    asking.name = "a/b".into();
+    show(screen, Dialog::Question(asking));
+}
+
+const QUESTIONS: [Opening; 6] = [
+    ("room", |screen| {
+        show(
+            screen,
+            asked(Question::Room {
+                folder: PathBuf::from("/x").join(awkward()),
+                needed: 40 << 30,
+                free: 31 << 30,
+            }),
+        );
+    }),
+    ("too large", |screen| {
+        let files = (0..9)
+            .map(|number| (PathBuf::from(format!("{number}{}", awkward())), 5 << 30))
+            .collect();
+        show(
+            screen,
+            asked(Question::TooLarge {
+                folder: "/run/media/me/STICK".into(),
+                files,
+                limit: u64::from(u32::MAX),
+                file_system: Some("FAT32"),
+            }),
+        );
+    }),
+    ("name", |screen| {
+        show_all(
+            screen,
+            Question::Name {
+                path: PathBuf::from("/x").join(awkward()),
+                name: awkward(),
+                reason: "it has letters that are not valid UTF-8".into(),
+                suggested: awkward().replace('\n', "_"),
+                file_system: None,
+                can_stay: true,
+            },
+        );
+    }),
+    ("no trash", |screen| {
+        let paths = (0..9)
+            .map(|number| PathBuf::from(format!("/x/{number}{}", awkward())))
+            .collect();
+        show(
+            screen,
+            asked(Question::NoTrash {
+                paths,
+                total: 12,
+                again: false,
+            }),
+        );
+    }),
+    ("no trash again", |screen| {
+        show_all(
+            screen,
+            Question::NoTrash {
+                paths: vec![PathBuf::from("/x").join(awkward())],
+                total: 12,
+                again: true,
+            },
+        );
+    }),
+    ("closing", |screen| {
+        for _ in 0..7 {
+            let spec = JobSpec::Delete(vec![awkward().into()]);
+            let job = Job::new(1, spec.title(Path::new("/")), spec, Instant::now()).0;
+            screen.app.jobs.push(job);
+        }
+        show(screen, Dialog::Confirm(Confirm::Close { jobs: 7 }));
+    }),
+];
+
+#[test]
+fn every_question_fits_into_every_window() {
+    dialogs_fit(&QUESTIONS);
+}
+
+#[test]
+#[ignore = "writes pictures to target/pictures"]
+fn pictures() {
+    for (theme, size, width, height) in [
+        ("dark", 14.0, 1000.0, 700.0),
+        ("light", 14.0, 1000.0, 700.0),
+        ("light", 24.0, 900.0, 700.0),
+        ("dark", 11.0, 420.0, 300.0),
+    ] {
+        for (name, open) in &QUESTIONS {
+            let mut config = plain();
+            config.appearance.theme = theme.into();
+            config.appearance.font_size = size;
+            let mut screen = Screen::with(config, sample);
+            screen.system_icons();
+            open(&mut screen);
+            screen.resize(width, height);
+            screen.picture(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join(format!("target/pictures/jobs-{name}-{theme}-{size}.png")),
+            );
+        }
+    }
+}

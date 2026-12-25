@@ -19,10 +19,13 @@ use zestfiles_core::archive::{self, Compression, Destination};
 use zestfiles_core::clipboard::{self, Contents, Files};
 use zestfiles_core::config::{self, Config};
 use zestfiles_core::devices::{self, Device};
+use zestfiles_core::drives::Drives;
 use zestfiles_core::icons::IconTheme;
 use zestfiles_core::nav::{self, Location};
 use zestfiles_core::network::{self, Attempt, Credentials, Share};
-use zestfiles_core::ops::{self, Conflict, Decision, Observer, OnFailure, Resolution, Transfer};
+use zestfiles_core::ops::{
+    self, Answered, Conflict, Decision, Observer, OnFailure, Question, Reply, Resolution, Transfer,
+};
 use zestfiles_core::places::{self, Bookmark};
 use zestfiles_core::rename;
 use zestfiles_core::search::{self, Query};
@@ -73,6 +76,7 @@ pub enum JobSpec {
 pub enum Answer {
     Decision(Decision),
     Recovery(OnFailure),
+    Reply(Answered),
 }
 
 #[derive(Clone, Debug)]
@@ -248,6 +252,7 @@ pub struct Env {
     pub thunar_file: PathBuf,
     pub templates: PathBuf,
     pub trash: Trash,
+    pub drives: Drives,
     pub thumbnailer: Arc<Thumbnailer>,
     pub system: bool,
     pub clipboard: Arc<Mutex<Option<Contents>>>,
@@ -270,6 +275,7 @@ impl Env {
             thunar_file: places::config_dir().join("Thunar/uca.xml"),
             templates,
             trash: Trash::system(),
+            drives: Drives::system(),
             thumbnailer: Arc::new(Thumbnailer::system()),
             system: true,
             clipboard: Arc::default(),
@@ -604,7 +610,7 @@ impl Observer for JobObserver<'_> {
                         for_all: true,
                     };
                 }
-                Some(Answer::Recovery(_)) => {}
+                Some(_) => {}
             }
         }
     }
@@ -625,7 +631,25 @@ impl Observer for JobObserver<'_> {
                     ..
                 }))
                 | None => return OnFailure::Cancel,
-                Some(Answer::Decision(_)) => {}
+                Some(_) => {}
+            }
+        }
+    }
+
+    fn question(&self, question: &Question) -> Answered {
+        (self.emit)(Message::Job(
+            self.id,
+            JobMessage::Question(Box::new(question.clone())),
+        ));
+        let cancelled = Answered {
+            reply: Reply::Cancel,
+            for_all: true,
+        };
+        loop {
+            match self.answers.wait() {
+                Some(Answer::Reply(answered)) => return answered,
+                Some(Answer::Recovery(OnFailure::Cancel)) | None => return cancelled,
+                Some(_) => {}
             }
         }
     }
@@ -642,6 +666,7 @@ fn empty_done() -> JobDone {
         reverted: None,
         remaining: None,
         touched: Vec::new(),
+        unwritten: false,
     }
 }
 
@@ -657,6 +682,7 @@ fn finish(result: Result<ops::Outcome, Error>) -> JobDone {
                 .map(|(path, error)| (path, error.to_string()))
                 .collect(),
             cancelled: outcome.cancelled,
+            unwritten: outcome.unwritten,
             ..empty_done()
         },
         Err(error) => failed(error),
@@ -735,9 +761,18 @@ fn job(id: JobId, spec: JobSpec, control: &Control, answers: &Answers, env: &Env
                 DropAction::Move => Transfer::Move,
                 DropAction::Link => Transfer::Link,
             };
-            finish(ops::transfer(kind, &sources, &folder, control, &observer))
+            finish(ops::transfer_on(
+                &env.drives,
+                kind,
+                &sources,
+                &folder,
+                control,
+                &observer,
+            ))
         }
-        JobSpec::Duplicate(sources) => finish(ops::duplicate(&sources, control, &observer)),
+        JobSpec::Duplicate(sources) => {
+            finish(ops::duplicate_on(&env.drives, &sources, control, &observer))
+        }
         JobSpec::Trash(paths) => finish(ops::trash_with(&env.trash, &paths, control, &observer)),
         JobSpec::Delete(paths) => finish(ops::delete(&paths, control, &observer)),
         JobSpec::EmptyTrash => match env.trash.empty(control) {

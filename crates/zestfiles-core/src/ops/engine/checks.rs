@@ -14,9 +14,8 @@ pub(super) struct Checks {
     folder: PathBuf,
     place: Option<Place>,
     device: Option<u64>,
-    elsewhere: bool,
     needed: u64,
-    cloned: HashMap<u64, bool>,
+    origins: HashMap<u64, Origin>,
     beside: Option<(PathBuf, PathBuf)>,
     large: Vec<(PathBuf, u64)>,
     left_out: Option<u64>,
@@ -25,6 +24,12 @@ pub(super) struct Checks {
     kept: HashSet<PathBuf>,
     all_names: Option<Reply>,
     pub(super) wanted: OsString,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Origin {
+    same: bool,
+    cloned: bool,
 }
 
 pub(super) enum Naming {
@@ -72,17 +77,27 @@ impl Engine<'_> {
         self.checks = Checks {
             folder: folder.to_path_buf(),
             place: self.drives.place(folder),
-            device: fs::metadata(folder)
-                .ok()
-                .filter(|_| !self.checks.elsewhere)
-                .map(|found| found.dev()),
+            device: fs::metadata(folder).ok().map(|found| found.dev()),
             ..Checks::default()
         };
     }
 
-    #[cfg(test)]
-    pub(crate) fn pretend_other_device(&mut self) {
-        self.checks.elsewhere = true;
+    fn origin(&mut self, path: &Path, metadata: &Metadata) -> Origin {
+        if let Some(known) = self.checks.origins.get(&metadata.dev()) {
+            return *known;
+        }
+        let origin = match (&self.checks.place, self.drives.place(path)) {
+            (Some(target), Some(source)) => Origin {
+                same: target.is_same(&source),
+                cloned: target.clones_from(&source),
+            },
+            _ => Origin {
+                same: self.checks.device == Some(metadata.dev()),
+                cloned: false,
+            },
+        };
+        self.checks.origins.insert(metadata.dev(), origin);
+        origin
     }
 
     pub(super) fn count_room(&mut self, path: &Path, metadata: &Metadata) {
@@ -93,17 +108,12 @@ impl Engine<'_> {
         if place.largest_file().is_some_and(|limit| size > limit) {
             self.checks.large.push((path.to_path_buf(), size));
         }
-        let drives = &self.drives;
-        let cloned = *self.checks.cloned.entry(metadata.dev()).or_insert_with(|| {
-            drives
-                .place(path)
-                .is_some_and(|source| place.clones_from(&source))
-        });
-        if cloned {
+        let keeps_holes = place.keeps_holes();
+        if self.origin(path, metadata).cloned {
             return;
         }
         let stored = metadata.blocks().saturating_mul(512);
-        let mut room = if place.keeps_holes() && stored > 0 {
+        let mut room = if keeps_holes && stored > 0 {
             size.min(stored)
         } else {
             size
@@ -166,15 +176,15 @@ impl Engine<'_> {
     }
 
     pub(super) fn check_target_name(
-        &self,
+        &mut self,
         source: &Path,
         metadata: &Metadata,
         name: &OsStr,
     ) -> Result<()> {
         let rules = self.checks.place.as_ref().map(Place::names);
         if matches!(rules, None | Some(Names::Free))
-            || self.checks.device == Some(metadata.dev())
             || self.checks.kept.contains(source)
+            || self.origin(source, metadata).same
         {
             return Ok(());
         }

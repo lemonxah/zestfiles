@@ -15,6 +15,7 @@ pub mod pane;
 pub mod panels;
 pub mod panes;
 pub mod pointer;
+pub mod questions;
 mod sidebar;
 mod tabs;
 pub mod toolbar;

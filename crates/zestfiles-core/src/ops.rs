@@ -1,6 +1,6 @@
-mod engine;
 #[cfg(test)]
 mod drive_tests;
+mod engine;
 mod files;
 mod names;
 mod question;
@@ -361,6 +361,10 @@ pub fn folder_from_selection(
 
 pub fn check_name(name: &str) -> Result<()> {
     names::check(name)
+}
+
+pub fn name_problem(name: &str) -> Option<String> {
+    windows::problem(std::ffi::OsStr::new(name))
 }
 
 pub fn free_name(folder: &Path, name: &str) -> String {

@@ -1638,14 +1638,14 @@ fn the_field_of_a_dialog_is_ready_again_when_the_one_above_closes() {
     assert_eq!(focused(&mut screen), Some(ids::dialog()));
 }
 
-type Opening = (&'static str, fn(&mut Screen));
+pub type Opening = (&'static str, fn(&mut Screen));
 
-fn show(screen: &mut Screen, dialog: Dialog) {
+pub fn show(screen: &mut Screen, dialog: Dialog) {
     screen.app.dialogs.push(dialog);
     screen.send(Message::Nothing);
 }
 
-fn awkward() -> String {
+pub fn awkward() -> String {
     format!("line\nbreak \"quoted\" 🎉🎉 {}", "W".repeat(140))
 }
 
@@ -1799,6 +1799,10 @@ fn main_buttons(screen: &mut Screen) -> Vec<(String, Rectangle)> {
 
 #[test]
 fn every_dialog_fits_into_every_window() {
+    dialogs_fit(&OPENINGS);
+}
+
+pub fn dialogs_fit(openings: &[Opening]) {
     for (theme, size, width, height) in [
         ("dark", 14.0, 1200.0, 800.0),
         ("light", 11.0, 420.0, 300.0),
@@ -1806,7 +1810,7 @@ fn every_dialog_fits_into_every_window() {
         ("light", 20.0, 420.0, 300.0),
         ("dark", 20.0, 700.0, 500.0),
     ] {
-        for (name, open) in OPENINGS {
+        for (name, open) in openings {
             let case = format!("{name}, {theme}, size {size}, {width}x{height}");
             let mut config = plain();
             config.appearance.theme = theme.into();

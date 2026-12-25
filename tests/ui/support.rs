@@ -21,6 +21,7 @@ use zestfiles::app::{App, Start, ids};
 use zestfiles::shell;
 use zestfiles::ui;
 use zestfiles_core::config::Config;
+use zestfiles_core::drives::Drives;
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
 use zestfiles_core::session::Session;
@@ -35,6 +36,7 @@ pub struct Screen {
     pub performed: Vec<Effect>,
     pub cursor: Point,
     pub exited: bool,
+    pub impatient: bool,
     runtime: Runtime,
     receiver: Receiver<Message>,
     renderer: iced::Renderer,
@@ -83,6 +85,7 @@ pub fn test_env(root: &Path) -> Env {
         thunar_file: root.join("config/uca.xml"),
         templates: home.join("Templates"),
         trash: Trash::with(root.join("trash"), Vec::new()),
+        drives: Drives::none(),
         thumbnailer: Arc::new(Thumbnailer {
             cache: root.join("cache/thumbnails"),
             programs: Vec::new(),
@@ -108,9 +111,21 @@ impl Screen {
         files: impl FnOnce(&Path),
         start: impl FnOnce(&Path) -> Start,
     ) -> Self {
+        Self::start_on(config, session, files, start, |_| {})
+    }
+
+    pub fn start_on(
+        config: Config,
+        session: Session,
+        files: impl FnOnce(&Path),
+        start: impl FnOnce(&Path) -> Start,
+        change: impl FnOnce(&mut Env),
+    ) -> Self {
         let folder = TempDir::with_prefix("zestfiles-ui-").unwrap();
         let root = std::fs::canonicalize(folder.path()).unwrap();
-        let env = Arc::new(test_env(&root));
+        let mut env = test_env(&root);
+        change(&mut env);
+        let env = Arc::new(env);
         files(&env.home);
         let start = start(&env.home);
         let (sender, receiver) = channel();
@@ -134,6 +149,7 @@ impl Screen {
             performed: Vec::new(),
             cursor: Point::new(-1.0, -1.0),
             exited: false,
+            impatient: false,
             runtime,
             receiver,
             renderer,
@@ -279,6 +295,10 @@ impl Screen {
     }
 
     pub fn settle(&mut self) {
+        if self.impatient {
+            self.pump();
+            return;
+        }
         let started = Instant::now();
         loop {
             let waiting = self
@@ -304,6 +324,14 @@ impl Screen {
             if quiet {
                 std::thread::sleep(Duration::from_millis(1));
             }
+        }
+    }
+
+    pub fn pump(&mut self) {
+        self.app.now = Instant::now();
+        self.perform();
+        while let Ok(message) = self.receiver.try_recv() {
+            self.dispatch(message);
         }
     }
 

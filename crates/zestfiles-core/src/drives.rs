@@ -109,9 +109,7 @@ impl Drives {
         Self::with(|_| None)
     }
 
-    pub fn with(
-        find: impl Fn(&Path) -> Option<Place> + Send + Sync + 'static,
-    ) -> Self {
+    pub fn with(find: impl Fn(&Path) -> Option<Place> + Send + Sync + 'static) -> Self {
         Self {
             find: Arc::new(find),
             sync: Arc::new(|file| Ok(rustix::fs::syncfs(file)?)),
@@ -145,9 +143,8 @@ struct Mount {
 fn mount(line: &[u8]) -> Option<Mount> {
     let fields: Vec<&[u8]> = line.split(|byte| *byte == b' ').collect();
     let split = fields.iter().position(|field| *field == b"-")?;
-    let path = |field: &[u8]| {
-        PathBuf::from(std::ffi::OsString::from_vec(network::octal_unescape(field)))
-    };
+    let path =
+        |field: &[u8]| PathBuf::from(std::ffi::OsString::from_vec(network::octal_unescape(field)));
     Some(Mount {
         device: String::from_utf8_lossy(fields.get(2)?).into_owned(),
         point: path(fields.get(4)?),
@@ -235,7 +232,8 @@ fn add_disks(block: &Path, place: &mut Place, depth: usize) {
     let by_usb = disk
         .components()
         .any(|part| part.as_os_str().to_string_lossy().starts_with("usb"));
-    let is_card = fs::read_to_string(disk.join("device/type")).is_ok_and(|kind| kind.trim() == "SD");
+    let is_card =
+        fs::read_to_string(disk.join("device/type")).is_ok_and(|kind| kind.trim() == "SD");
     place.removable |= by_usb || is_card || is_on(disk, "removable");
 }
 

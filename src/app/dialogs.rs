@@ -5,6 +5,7 @@ use super::dialog::{
 use super::effect::{Answer, Effect, JobSpec};
 use super::files::refresh_rename;
 use super::message::{DropAction, JobId, JobMessage, Message, OpenIn};
+use super::questions::belongs;
 use super::{App, ToastKind, ids, keys};
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
@@ -16,7 +17,7 @@ use zestfiles_core::format::DateStyle;
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::{self, Input, Location};
 use zestfiles_core::network::{Credentials, Server};
-use zestfiles_core::ops::{Conflict, Decision, OnFailure, Resolution};
+use zestfiles_core::ops::{Conflict, Decision, OnFailure, Reply, Resolution};
 
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
@@ -33,6 +34,7 @@ impl App {
             Some(Dialog::Failure { job, .. }) => {
                 self.answer(job, Answer::Recovery(OnFailure::Cancel));
             }
+            Some(Dialog::Question(asking)) => self.reply_to(asking.job, Reply::Cancel, true),
             Some(Dialog::Properties(_) | Dialog::Connect(_)) => self.dialog_control.cancel(),
             Some(Dialog::Preferences(mut preferences)) => {
                 if preferences.recording.take().is_some()
@@ -264,6 +266,10 @@ impl App {
                 }
                 return;
             }
+            DialogMessage::Reply(reply) => {
+                self.reply(reply);
+                return;
+            }
             DialogMessage::ConnectShare(share) => {
                 if let Some(Dialog::Connect(connect)) = self.dialogs.last_mut()
                     && !connect.busy
@@ -395,6 +401,8 @@ impl App {
         match (dialog, message) {
             (Dialog::Conflict { for_all, .. }, DialogMessage::ForAll(all)) => *for_all = all,
             (Dialog::Conflict { name, .. }, DialogMessage::Text(text)) => *name = text,
+            (Dialog::Question(asking), DialogMessage::ForAll(all)) => asking.for_all = all,
+            (Dialog::Question(asking), DialogMessage::Text(text)) => asking.name = text,
             (Dialog::New(new), DialogMessage::Text(text)) => {
                 let path = new.parent.join(&text);
                 let taken = self
@@ -639,6 +647,7 @@ impl App {
                 self.dialogs.pop();
                 self.answer(job, Answer::Recovery(OnFailure::Skip));
             }
+            Dialog::Question(_) => self.reply_by_enter(),
             Dialog::Confirm(confirm) => {
                 self.dialogs.pop();
                 match confirm {
@@ -989,6 +998,10 @@ impl App {
                     text,
                 });
             }
+            JobMessage::Question(question) => {
+                job.waiting = true;
+                self.ask(id, *question);
+            }
             JobMessage::Decide(decision) => job.answer(Answer::Decision(decision)),
             JobMessage::Recover(choice) => job.answer(Answer::Recovery(choice)),
             JobMessage::Pause => {
@@ -1006,15 +1019,11 @@ impl App {
                 if job.waiting {
                     job.answer(Answer::Recovery(OnFailure::Cancel));
                 }
-                self.dialogs.retain(|dialog| {
-                    !matches!(dialog, Dialog::Conflict { job, .. } | Dialog::Failure { job, .. } if *job == id)
-                });
+                self.dialogs.retain(|dialog| !belongs(dialog, id));
             }
             JobMessage::Done(done) => {
                 let job = self.jobs.remove(position);
-                self.dialogs.retain(|dialog| {
-                    !matches!(dialog, Dialog::Conflict { job, .. } | Dialog::Failure { job, .. } if *job == id)
-                });
+                self.dialogs.retain(|dialog| !belongs(dialog, id));
                 self.job_done(job, *done);
             }
         }

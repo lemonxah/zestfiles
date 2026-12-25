@@ -15,7 +15,7 @@ use zestfiles_core::icons::IconTheme;
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
 use zestfiles_core::network::{Host, Share, Support};
-use zestfiles_core::ops::{Conflict, Decision, OnFailure};
+use zestfiles_core::ops::{Conflict, Decision, OnFailure, Question};
 use zestfiles_core::places::Bookmark;
 use zestfiles_core::preview::Preview;
 use zestfiles_core::search::{Hit, Query};
@@ -222,6 +222,7 @@ pub struct JobDone {
     pub reverted: Option<Box<Record>>,
     pub remaining: Option<Box<Record>>,
     pub touched: Vec<PathBuf>,
+    pub unwritten: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -229,6 +230,7 @@ pub enum JobMessage {
     Progress(Progress),
     Conflict(Box<Conflict>),
     Failed { path: PathBuf, text: String },
+    Question(Box<Question>),
     Decide(Decision),
     Recover(OnFailure),
     Done(Box<JobDone>),

@@ -10,6 +10,7 @@ mod password;
 mod pieces;
 pub mod preferences;
 pub mod properties;
+mod question;
 mod rename;
 mod sheet;
 mod shorten;
@@ -29,6 +30,7 @@ pub fn view<'a>(app: &'a App, dialog: &'a Dialog) -> Element<'a> {
             for_all,
         } => conflict::view(app, *job, conflict, name, *for_all),
         Dialog::Failure { job, path, text } => conflict::failure(app, *job, path, text),
+        Dialog::Question(asking) => question::view(app, asking),
         Dialog::Confirm(confirm) => confirm::view(app, confirm),
         Dialog::New(new) => name::new_item(app, new),
         Dialog::BulkRename(state) => rename::view(app, state),

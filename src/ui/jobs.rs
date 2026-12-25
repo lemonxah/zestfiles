@@ -73,11 +73,18 @@ fn entry<'a>(app: &'a App, job: &'a Job) -> Element<'a> {
         ("Waiting for an answer", style.warning)
     } else if job.paused {
         ("Paused", style.warning)
+    } else if job.progress.writing {
+        ("Writing to the drive", style.muted)
     } else {
         ("", style.muted)
     };
-    let steady = !stopping && !job.waiting && !job.paused;
-    let bar = if steady { style.accent } else { style.muted };
+    let writing = job.progress.writing && !stopping;
+    let steady = !stopping && !job.waiting && !job.paused && !writing;
+    let bar = if steady || writing {
+        style.accent
+    } else {
+        style.muted
+    };
     let symbol = style.size * 1.1;
     let button = |name: &str, hint: &'static str, message: Option<JobMessage>, place: Id| {
         container(kit::hint(

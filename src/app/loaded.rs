@@ -166,6 +166,10 @@ impl App {
                 };
                 self.toast(ToastKind::Error, text);
             }
+            _ if done.unwritten => self.toast(
+                ToastKind::Info,
+                "The drive may still be writing. Eject it before you remove it",
+            ),
             (JobSpec::Trash(_), _) if trashed > 0 => self.toast_with(
                 ToastKind::Success,
                 format!("{} moved to trash", count(trashed, "item", "items")),
