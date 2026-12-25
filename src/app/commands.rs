@@ -596,11 +596,12 @@ impl App {
             }
             return;
         }
-        if let Some(index) = self.config.actions.iter().position(|action| {
+        let action = self.config.actions.iter().find(|action| {
             zestfiles_core::keymap::Shortcut::parse(&action.shortcut)
                 .is_some_and(|shortcut| shortcuts.contains(&shortcut))
-        }) {
-            self.run_action(index);
+        });
+        if let Some(action) = action.cloned() {
+            self.run_action(Box::new(action));
             return;
         }
         if let Some(motion) = keys::motion(key) {

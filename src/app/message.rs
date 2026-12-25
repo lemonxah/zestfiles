@@ -23,6 +23,7 @@ use iced::{Point, Rectangle, Size};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
+use zestfiles_core::actions::Action;
 use zestfiles_core::apps::Apps;
 use zestfiles_core::clipboard::Contents;
 use zestfiles_core::config::{Column, Config, Section, ViewMode};
@@ -112,7 +113,7 @@ pub enum Message {
         app: String,
         paths: Vec<PathBuf>,
     },
-    RunAction(usize),
+    RunAction(Box<Action>),
     NewFromTemplate(PathBuf),
     SetViewDefault,
     KeepOldTrash,

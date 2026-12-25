@@ -10,6 +10,7 @@ use super::pane::InlineRename;
 use super::{App, Drag, Thumb, ToastKind, ids};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use zestfiles_core::actions::Action;
 use zestfiles_core::apps::App as Program;
 use zestfiles_core::archive::{self, Destination, Format};
 use zestfiles_core::clipboard::{Contents, Files};
@@ -628,10 +629,7 @@ impl App {
         self.effects.push(Effect::ScrollTo(ids::dialog_list(), 0.0));
     }
 
-    pub fn run_action(&mut self, index: usize) {
-        let Some(action) = self.config.actions.get(index).cloned() else {
-            return;
-        };
+    pub fn run_action(&mut self, action: Box<Action>) {
         let selection: Vec<Entry> = self.pane().selected().into_iter().cloned().collect();
         let references: Vec<&Entry> = selection.iter().collect();
         if !action.applies(&references) || self.refuses_action() {
@@ -642,7 +640,7 @@ impl App {
             .folder()
             .map_or_else(|| self.env.home.clone(), Path::to_path_buf);
         self.effects.push(Effect::RunAction {
-            action: Box::new(action),
+            action,
             folder,
             selection,
             terminal: self.config.behaviour.terminal.clone(),
