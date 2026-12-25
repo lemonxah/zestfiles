@@ -3,7 +3,7 @@ use super::effect::Effect;
 use super::ids;
 use super::menu::Menu;
 use super::message::{OpenIn, SidebarItem, SidebarMessage};
-use super::{App, ToastKind};
+use super::{App, ToastKind, drives};
 use std::path::{Path, PathBuf};
 use zestfiles_core::devices::Device;
 use zestfiles_core::nav::Location;
@@ -223,7 +223,11 @@ impl App {
                 }
             }
             SidebarMessage::Eject(device) => {
-                self.leave_mount(device.mount.as_deref());
+                self.menu = None;
+                let devices = self.sidebar.devices.iter().map(|(device, _)| device);
+                for mount in drives::mounts_of_disk(devices, &device) {
+                    self.leave_mount(Some(&mount));
+                }
                 if self.sidebar.busy.insert(device.node.clone()) {
                     self.effects.push(Effect::Eject(device));
                 }

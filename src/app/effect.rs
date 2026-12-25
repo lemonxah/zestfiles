@@ -1889,7 +1889,10 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
         }
         Effect::Eject(device) => {
             if env.system {
-                drives::step_out(device.mount.as_deref(), &env.home);
+                let devices = devices::list(&Control::default()).unwrap_or_default();
+                for mount in drives::mounts_of_disk(&devices, &device) {
+                    drives::step_out(Some(&mount), &env.home);
+                }
                 let result = devices::eject(&device, &Control::default());
                 let ejected = DriveMessage::Ejected(device, result.map_err(Failure::from));
                 emit(Message::Drives(ejected));

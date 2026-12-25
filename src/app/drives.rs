@@ -1,7 +1,7 @@
 use super::effect::{Effect, Emit, Env};
 use super::message::{Failure, FailureKind, Message, OpenIn, SidebarItem, SidebarMessage};
 use super::{App, ToastKind};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -80,6 +80,18 @@ fn farewell(device: &Device) -> String {
         _ if image => format!("{name} was detached"),
         _ => format!("It is safe to remove {name}"),
     }
+}
+
+pub(super) fn mounts_of_disk<'a>(
+    devices: impl IntoIterator<Item = &'a Device>,
+    wanted: &'a Device,
+) -> BTreeSet<PathBuf> {
+    devices
+        .into_iter()
+        .filter(|device| disk(device) == disk(wanted))
+        .chain([wanted])
+        .filter_map(|device| device.mount.clone())
+        .collect()
 }
 
 pub(super) fn step_out(mount: Option<&Path>, home: &Path) {
