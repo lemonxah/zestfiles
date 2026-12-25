@@ -406,7 +406,7 @@ pub enum Loaded {
     Shares(Vec<Share>),
     Settled(PathBuf),
     Hosts(Vec<Host>),
-    Tree(PathBuf, Vec<(PathBuf, String)>),
+    Tree(PathBuf, bool, Vec<(PathBuf, String)>),
     Thumbnail {
         path: PathBuf,
         thumbnail: Option<PathBuf>,

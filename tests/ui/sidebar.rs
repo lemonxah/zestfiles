@@ -1618,6 +1618,29 @@ fn the_tree_opens_and_closes_folders() {
 }
 
 #[test]
+fn the_tree_shows_no_hidden_folders_from_an_older_answer() {
+    let mut screen = tree(|home| {
+        sample(home);
+        std::fs::create_dir(home.join(".cache")).unwrap();
+    });
+    assert!(!shows(&mut screen, ".cache"));
+    screen.hold_back(|effect| matches!(effect, Effect::Tree(..)));
+    screen.command(Command::ToggleHidden);
+    screen.command(Command::ToggleHidden);
+    screen.settle();
+    assert_eq!(screen.held.len(), 2);
+    while let Some(newest) = screen.held.pop() {
+        screen.runtime.run(newest);
+        screen.settle();
+    }
+    assert!(!shows(&mut screen, ".cache"));
+    screen.let_go();
+    screen.command(Command::ToggleHidden);
+    screen.settle();
+    assert!(shows(&mut screen, ".cache"));
+}
+
+#[test]
 fn a_folder_without_folders_loses_its_expander() {
     let mut screen = tree(deep);
     let pictures = screen.path("Pictures");

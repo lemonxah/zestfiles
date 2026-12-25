@@ -1790,7 +1790,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
         Effect::Tree(folder, hidden) => {
             env.outside.visit(&folder);
             let folders = subfolders(&folder, hidden).unwrap_or_default();
-            loaded(Loaded::Tree(folder, folders));
+            loaded(Loaded::Tree(folder, hidden, folders));
         }
         Effect::Mount(device, open) => {
             if env.system {

@@ -467,8 +467,9 @@ impl App {
                 self.sidebar.discovering = false;
                 self.sidebar.discovered = true;
             }
-            Loaded::Tree(folder, children) => {
-                if self.sidebar.tree_open.contains(&folder) {
+            Loaded::Tree(folder, hidden, children) => {
+                let wanted = hidden == self.config.view.show_hidden;
+                if wanted && self.sidebar.tree_open.contains(&folder) {
                     self.sidebar.tree.insert(folder, children);
                 }
             }
