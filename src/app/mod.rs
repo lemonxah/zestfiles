@@ -272,6 +272,7 @@ impl App {
             zestfiles_core::theme::load_or_default(&config.appearance.theme, &env.themes);
         let (keymap, mut warnings) = Keymap::with_overrides(&config.keys);
         warnings.extend(warning);
+        warnings.extend(keymap.unusable(&config.actions));
         let mut app = Self {
             style: Style::new(&theme, &config),
             theme,
@@ -874,10 +875,16 @@ impl App {
             self.effects
                 .push(Effect::LoadIcons(self.config.appearance.icon_theme.clone()));
         }
+        let known = self.keymap.unusable(&old.actions);
         if old.keys != self.config.keys {
             let (keymap, warnings) = Keymap::with_overrides(&self.config.keys);
             self.keymap = keymap;
             for warning in warnings {
+                self.toast(ToastKind::Error, warning);
+            }
+        }
+        for warning in self.keymap.unusable(&self.config.actions) {
+            if !known.contains(&warning) {
                 self.toast(ToastKind::Error, warning);
             }
         }

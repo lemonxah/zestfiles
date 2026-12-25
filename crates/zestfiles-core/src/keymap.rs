@@ -1,3 +1,4 @@
+use crate::actions::Action;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -313,6 +314,34 @@ impl Keymap {
             .copied()
     }
 
+    pub fn unusable(&self, actions: &[Action]) -> Vec<String> {
+        let mut taken: BTreeMap<Shortcut, &str> = BTreeMap::new();
+        let mut warnings = Vec::new();
+        for action in actions {
+            let (name, text) = (action.name.as_str(), action.shortcut.trim());
+            if text.is_empty() {
+                continue;
+            }
+            let Some(shortcut) = Shortcut::parse(text) else {
+                warnings.push(format!("actions.{name}: \"{text}\" is not a shortcut"));
+                continue;
+            };
+            let owner = match self.command(&shortcut) {
+                Some(command) => Some(command.name()),
+                None => taken.get(&shortcut).copied(),
+            };
+            match owner {
+                Some(owner) => {
+                    warnings.push(format!("actions.{name}: {shortcut} is used by {owner}"));
+                }
+                None => {
+                    taken.insert(shortcut, name);
+                }
+            }
+        }
+        warnings
+    }
+
     pub fn shortcuts(&self, command: Command) -> Vec<&Shortcut> {
         self.bindings
             .iter()
@@ -345,6 +374,32 @@ mod tests {
 
     fn bound(keymap: &Keymap, text: &str) -> Option<Command> {
         keymap.command(&parsed(text))
+    }
+
+    #[test]
+    fn shortcuts_of_actions_that_cannot_work_are_told() {
+        let actions = [
+            ("one", "Ctrl+T"),
+            ("two", "Ctrl+Alt+J"),
+            ("three", "alt+ctrl+j"),
+            ("four", "Strg+R"),
+            ("five", " "),
+            ("six", "F12"),
+        ]
+        .map(|(name, shortcut)| Action {
+            name: name.into(),
+            shortcut: shortcut.into(),
+            ..Action::default()
+        });
+        let (keymap, _) = Keymap::with_overrides(&BTreeMap::new());
+        assert_eq!(
+            keymap.unusable(&actions),
+            [
+                "actions.one: Ctrl+T is used by new-tab",
+                "actions.three: Ctrl+Alt+J is used by two",
+                "actions.four: \"Strg+R\" is not a shortcut",
+            ]
+        );
     }
 
     #[test]

@@ -622,7 +622,7 @@ Each block adds a command to the context menu. See [Own commands](#own-commands)
 | `min` | `1` | Smallest number of selected items |
 | `max` | not set | Largest number of selected items. No limit when not set |
 | `submenu` | `""` | Name of a submenu to put it in |
-| `shortcut` | `""` | Shortcut, such as `"Ctrl+Alt+R"` |
+| `shortcut` | `""` | Shortcut, such as `"Ctrl+Alt+R"`. One that a command or an earlier block uses is reported and does nothing |
 | `terminal` | `false` | Run it in the terminal |
 
 ### `[[tags]]`

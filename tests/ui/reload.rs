@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use zestfiles::app::effect::{Edited, Effect, Emit, Env, Runtime};
 use zestfiles::app::message::{Loaded, Message};
+use zestfiles_core::actions::Action;
 use zestfiles_core::config::{self, Config, ViewMode};
 use zestfiles_core::theme::Theme;
 
@@ -134,6 +135,27 @@ fn a_new_shortcut_works_at_once() {
     assert!(!screen.app.config.view.show_hidden);
     screen.key("ctrl+shift+h");
     assert!(screen.app.config.view.show_hidden);
+}
+
+#[test]
+fn a_shortcut_of_an_action_that_cannot_work_is_told_once() {
+    let mut screen = ready();
+    change(&screen, |config| {
+        config.actions = vec![Action {
+            name: "Count".into(),
+            command: "wc %F".into(),
+            shortcut: "Ctrl+T".into(),
+            ..Action::default()
+        }];
+    });
+    screen.wait("the action", |app| !app.config.actions.is_empty());
+    let told = "actions.Count: Ctrl+T is used by new-tab";
+    assert_eq!(screen.toasts(), [told]);
+    change(&screen, |config| config.view.show_hidden = true);
+    screen.wait("the setting", |app| app.config.view.show_hidden);
+    assert_eq!(screen.toasts(), [told]);
+    let again = Screen::with(screen.app.config.clone(), sample);
+    assert_eq!(again.toasts(), [told]);
 }
 
 #[test]
