@@ -94,8 +94,12 @@ fn trace(folder: &Path) -> Trace {
         .map(|item| item.path())
         .chain([folder.to_path_buf()])
         .filter_map(|path| {
-            let known = fs::symlink_metadata(&path).ok()?;
             let own = path != folder;
+            let known = if own {
+                fs::symlink_metadata(&path).ok()?
+            } else {
+                fs::metadata(&path).ok()?
+            };
             let mark = (
                 known.ino(),
                 if own { known.size() } else { 0 },
