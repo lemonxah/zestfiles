@@ -6,9 +6,9 @@ use crate::ui::symbols;
 use iced::border::{Border, Radius};
 use iced::widget::text::Wrapping;
 use iced::widget::{
-    Button, Container, Id, Scrollable, Text, TextInput, Tooltip, button, checkbox, container,
-    image, pick_list, progress_bar, rule, scrollable, slider, space, svg, text, text_input,
-    toggler, tooltip,
+    Button, Container, Id, PickList, Scrollable, Text, TextInput, Tooltip, button, checkbox,
+    container, image, pick_list, progress_bar, rule, scrollable, slider, space, svg, text,
+    text_input, toggler, tooltip,
 };
 use iced::{Alignment, Background, Color, ContentFit, Font, Length, Shadow, Vector};
 
@@ -77,6 +77,7 @@ pub fn symbol<'a>(name: &str, size: f32, colour: Color) -> Element<'a> {
         Some(handle) => svg(handle)
             .width(size)
             .height(size)
+            .opacity(colour.a)
             .style(move |_, _| svg::Style {
                 color: Some(colour),
             })
@@ -402,7 +403,7 @@ pub fn check<'a>(
                     color: if on || hovered {
                         style.accent
                     } else {
-                        style.border
+                        fade(style.text, 0.3)
                     },
                     width: 1.0,
                     radius: Radius::from(style.radius.min(5.0)),
@@ -431,7 +432,7 @@ pub fn switch<'a>(style: Style, on: bool, change: impl Fn(bool) -> Message + 'a)
                 }),
                 background_border_width: 0.0,
                 background_border_color: Color::TRANSPARENT,
-                foreground: Background::Color(if on { style.accent_text } else { style.text }),
+                foreground: Background::Color(if on { style.accent_text } else { style.muted }),
                 foreground_border_width: 0.0,
                 foreground_border_color: Color::TRANSPARENT,
                 text_color: Some(style.text),
@@ -448,6 +449,32 @@ pub fn choice<'a, T>(
     selected: Option<T>,
     change: impl Fn(T) -> Message + 'a,
 ) -> Element<'a>
+where
+    T: ToString + PartialEq + Clone + 'a,
+{
+    picker(style, options, selected, change).into()
+}
+
+pub fn wide_choice<'a, T>(
+    style: Style,
+    options: Vec<T>,
+    selected: Option<T>,
+    change: impl Fn(T) -> Message + 'a,
+) -> Element<'a>
+where
+    T: ToString + PartialEq + Clone + 'a,
+{
+    picker(style, options, selected, change)
+        .width(Length::Fill)
+        .into()
+}
+
+fn picker<'a, T>(
+    style: Style,
+    options: Vec<T>,
+    selected: Option<T>,
+    change: impl Fn(T) -> Message + 'a,
+) -> PickList<'a, T, Vec<T>, T, Message>
 where
     T: ToString + PartialEq + Clone + 'a,
 {
@@ -482,7 +509,6 @@ where
                 blur_radius: 16.0,
             },
         })
-        .into()
 }
 
 pub fn range<'a>(
