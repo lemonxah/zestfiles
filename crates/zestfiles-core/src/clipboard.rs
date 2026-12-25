@@ -871,4 +871,28 @@ mod tests {
         assert!(receive(reader, 1 << 20, LONG, SHORT).is_err());
         sender.join().unwrap();
     }
+
+    #[test]
+    fn damaged_offers_are_read_without_a_crash() {
+        let samples: Vec<&[u8]> = vec![
+            b"copy\nfile:///a%20b\nfile://host/c",
+            b"cut\nfile:///a\nfile:///a\n",
+            b"x-special/nautilus-clipboard\ncopy\nfile:///%ff%00%2f..\n",
+            b"file:///a\r\n# note\r\nfile:/b\r\nhttps://c.example/\r\n",
+        ];
+        crate::damage::damaged(&samples, 5000, |bytes| {
+            for mime in [GNOME_FILES, URI_LIST, "text/plain", KDE_CUT] {
+                let offers = vec![
+                    (mime.to_string(), bytes.to_vec()),
+                    (URI_LIST.to_string(), bytes.to_vec()),
+                ];
+                if let Some(files) = decode_files(&offers) {
+                    for path in files.paths {
+                        assert!(path.is_absolute(), "{path:?}");
+                        assert!(!path.as_os_str().as_bytes().contains(&0), "{path:?}");
+                    }
+                }
+            }
+        });
+    }
 }

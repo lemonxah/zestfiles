@@ -130,6 +130,12 @@ fn windows_time(ticks: u64) -> Option<SystemTime> {
     ))
 }
 
+fn checksum(bytes: &[u8]) -> u32 {
+    let mut sum = flate2::Crc::new();
+    sum.update(bytes);
+    sum.sum()
+}
+
 fn read_extra(mut extra: &[u8], entry: &mut Entry, large: bool) {
     while let (Some(id), Some(length)) = (u16_at(extra, 0), u16_at(extra, 2)) {
         let Some(data) = extra.get(4..4 + usize::from(length)) else {
@@ -145,7 +151,9 @@ fn read_extra(mut extra: &[u8], entry: &mut Entry, large: bool) {
             0x000a if u16_at(data, 4) == Some(1) => {
                 entry.modified = u64_at(data, 8).and_then(windows_time).or(entry.modified);
             }
-            0x7075 if data.first() == Some(&1) => {
+            0x7075
+                if data.first() == Some(&1) && u32_at(data, 1) == Some(checksum(&entry.name)) =>
+            {
                 if let Some(name) = data.get(5..).filter(|name| !name.is_empty()) {
                     entry.name = name.to_vec();
                     entry.flagged_utf8 = true;
@@ -433,7 +441,8 @@ pub(super) mod tests {
         extra.extend(1_700_000_000u32.to_le_bytes());
         extra.extend(0x7075u16.to_le_bytes());
         extra.extend(8u16.to_le_bytes());
-        extra.extend([1, 0, 0, 0, 0]);
+        extra.push(1);
+        extra.extend(crc32(b"raw").to_le_bytes());
         extra.extend("日".as_bytes());
         let entries = parse(&build(&[Sample {
             extra: &extra,
@@ -443,6 +452,20 @@ pub(super) mod tests {
         assert_eq!(entries[0].name, "日".as_bytes());
         assert!(entries[0].flagged_utf8);
         assert_eq!(entries[0].modified, tool::unix_time(1_700_000_000, 0));
+    }
+
+    #[test]
+    fn a_second_name_that_belongs_to_another_name_is_ignored() {
+        let mut extra = vec![0x75, 0x70, 14, 0, 1];
+        extra.extend(crc32(b"old name").to_le_bytes());
+        extra.extend(b"photo.jpg");
+        let zip = build(&[Sample {
+            extra: &extra,
+            ..Sample::file(b"evil.desktop", b"x")
+        }]);
+        let entries = parse(&zip).unwrap();
+        assert_eq!(entries[0].name, b"evil.desktop");
+        assert!(!entries[0].flagged_utf8);
     }
 
     #[test]
@@ -538,5 +561,30 @@ pub(super) mod tests {
         assert_eq!(dos_time(0, 0), None);
         assert_eq!(dos_time(0x5752, 0xffff), None);
         assert_eq!(windows_time(0), None);
+    }
+
+    #[test]
+    fn damaged_archives_are_read_without_a_crash() {
+        let mut extra = vec![0x55, 0x54, 5, 0, 1, 0, 0, 0, 0, 1, 0, 8, 0];
+        extra.extend([0xff; 8]);
+        extra.extend([0x0a, 0, 32, 0, 0, 0, 0, 0, 1, 0, 24, 0]);
+        extra.extend([0xff; 24]);
+        extra.extend([0x75, 0x70, 6, 0, 1, 0, 0, 0, 0, b'x']);
+        let zip = build(&[
+            Sample::file(b"dir/", b""),
+            Sample {
+                extra: &extra,
+                ..Sample::file(b"dir/\x93\xfa.txt", b"abc")
+            },
+        ]);
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.zip");
+        crate::damage::damaged(&[&zip, &build(&[])], 3000, |bytes| {
+            fs::write(&path, bytes).unwrap();
+            if let Some(entries) = read(&path) {
+                assert!(entries.len() <= bytes.len() / 46);
+                let _ = suits_bsdtar(&entries);
+            }
+        });
     }
 }

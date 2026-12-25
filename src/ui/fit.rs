@@ -1,3 +1,4 @@
+use crate::ui::clean::clean;
 use crate::ui::style::Style;
 use iced::advanced::text::{
     Alignment, LineHeight, Paragraph, Renderer, Shaping, Text, Wrapping, paragraph,
@@ -26,11 +27,7 @@ thread_local! {
 }
 
 pub fn single_line(text: &str) -> Cow<'_, str> {
-    if text.contains(char::is_control) {
-        Cow::Owned(text.replace(char::is_control, " "))
-    } else {
-        Cow::Borrowed(text)
-    }
+    clean(text.into())
 }
 
 pub fn line_height(style: Style) -> f32 {

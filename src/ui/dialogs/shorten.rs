@@ -1,4 +1,5 @@
 use crate::app::message::Message;
+use crate::ui::clean::visible;
 use crate::ui::kit::Element;
 use crate::ui::style::Style;
 use iced::advanced::layout::{self, Layout};
@@ -10,9 +11,7 @@ use iced::{Color, Font, Length, Pixels, Rectangle, Size, alignment};
 type Paragraph = <iced::Renderer as text::Renderer>::Paragraph;
 
 pub fn plain(name: &str) -> String {
-    name.chars()
-        .map(|letter| if letter.is_control() { ' ' } else { letter })
-        .collect()
+    name.chars().map(visible).collect()
 }
 
 fn cut(letters: &[char], kept: usize) -> String {

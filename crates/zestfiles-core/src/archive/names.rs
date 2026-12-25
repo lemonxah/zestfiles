@@ -721,4 +721,35 @@ mod tests {
         assert!(has_udf(&write(folder.path(), "udf.iso", &image)));
         assert!(!has_udf(&folder.path().join("missing")));
     }
+
+    #[test]
+    fn odd_names_and_contents_are_judged_without_a_crash() {
+        let samples: Vec<&[u8]> = vec![
+            b"a.tar.gz",
+            b"a.part01.rar",
+            b"a.r00",
+            b"a.7z.001",
+            b"\xff.zip.\xfe",
+            b".zip",
+            b"PK\x03\x04\x14\0\0\0\x08\0mimetypeapplication/epub+zip",
+            b"Rar!\x1a\x07\x01\0",
+            b"7z\xbc\xaf\x27\x1c",
+            b"\x1f\x8b\x08",
+        ];
+        crate::damage::damaged(&samples, 5000, |bytes| {
+            parse(bytes);
+            from_head(bytes);
+            is_tar(bytes);
+            if usable(bytes) && !bytes.contains(&b'/') && !bytes.contains(&0) {
+                let path = Path::new("/x").join(OsStr::from_bytes(bytes));
+                by_name(&path);
+                assert!(usable(stem(&path).as_bytes()), "{path:?}");
+                assert!(usable(folder_name(&path).as_bytes()), "{path:?}");
+                for number in [1, 2, 4_000_000_000] {
+                    let name = numbered(OsStr::from_bytes(bytes), number, false);
+                    assert!(name.len() <= bytes.len().max(255), "{name:?}");
+                }
+            }
+        });
+    }
 }

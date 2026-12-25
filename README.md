@@ -231,7 +231,7 @@ The choice belongs to the path. It is kept when zestfiles renames or moves the f
 
 ### Wallpaper
 
-"Set as wallpaper" in the menu of a picture runs `wallpaper-command`. `{file}` in it is replaced by the path of the picture. Without `{file}` the path is added at the end. The command is not run by a shell, so quotes group words but `|` and `$` have no meaning.
+"Set as wallpaper" in the menu of a picture runs `wallpaper-command`. `{file}` in it is replaced by the path of the picture. Without `{file}` the path is added at the end. The command is not run by a shell, so quotes group words but `|` and `$` have no meaning. With `sh -c '…'` they have, and `{file}` in it is quoted for the shell.
 
 When the setting is empty, these are tried in order until one works: `zesthue set`, `swww img`, `awww img`, and hyprpaper through `hyprctl` for every monitor. hyprpaper must be version 0.8 or newer. A picture in an archive or in the trash has to be extracted or restored first.
 
@@ -301,8 +301,10 @@ Limits:
 
 - Archives are read-only here. Nothing can be added, renamed or deleted in them, and items in them have no tags, bookmarks or own commands
 - Copied items can be pasted when "Copy" has finished extracting them, and until the window is closed. The private folder is removed then, also when a program still shows a file from it. "Paste as link" does not work with them
+- An archive whose list of contents has more than 256 MiB of text is not shown
+- Text files in the mtree format, which name files of the computer, are not opened as archives
 - Launchers and web links in an archive are extracted and then ask like others. Programs and scripts in an archive are not run
-- With `archives = "extract"`, archives in the trash are browsed. "Extract here" is grey for them and for archives in a read-only folder
+- With `archives = "extract"`, archives in the trash and in a read-only folder are browsed. "Extract here" is grey for them
 - Items of up to 256 MiB can be dragged to other programs. For larger ones use "Extract to"
 - Files of up to 8 MiB are shown in the preview and the large preview. In formats other than zip and ISO, the archive itself can have up to 64 MiB
 - The password of an archive is asked once and forgotten when no tab shows the archive. Dragging to other programs works after it was entered
@@ -673,7 +675,7 @@ The command is run by `sh` in the current folder. These placeholders are replace
 | `%D` | Paths of the folders that hold the items |
 | `%%` | A percent sign |
 
-Values are quoted for the shell, with or without quotes around the placeholder. In the menu of the folder itself, the folder is the only item. A command is refused when a placeholder stands where a file name could be run as code, for example inside `$(( ))`.
+Values are quoted for the shell, with or without quotes around the placeholder. In the menu of the folder itself, the folder is the only item. A command is refused when a placeholder stands where a file name could be run as code: inside `$(( ))`, next to a comparison like `-gt`, and in the program text of `awk`, `sed`, `perl`, `python`, `ruby`, `node`, `php` and `lua`. Pass the file as an argument there, like in `python3 -c "import sys; print(sys.argv[1])" %f`. For `sh -c`, `eval`, `trap`, `watch`, `ssh` and the `exec` of `hyprctl` and `swaymsg`, the value is quoted for the second shell as well. Other programs that run a part of their arguments are not recognised.
 
 The preferences window can import the custom actions of Thunar from `~/.config/Thunar/uca.xml`.
 
@@ -994,6 +996,7 @@ just test
 - Tags need a file system with extended attributes, which FAT and most network addresses do not have. A message says so
 - Undo knows the last 100 changes made in the window. It does not bring back files that were deleted permanently or replaced
 - Recent lists the last 200 files
+- Characters in names that turn the direction of the text are shown as `�`
 - Launchers show their name in the list, but sorting, search and renaming use the file name. The file name is shown when the name in the launcher looks like that of another type of file. On network folders the file name is always shown
 - An icon file named by a launcher is shown only when it belongs to an installed program
 - Tasks of different windows do not wait for each other

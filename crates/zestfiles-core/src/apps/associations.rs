@@ -483,4 +483,29 @@ mod tests {
         assert_eq!(ids(&all.removed, "a/b"), ["two.desktop", "four.desktop"]);
         assert!(ids(&all.added, "c/d").is_empty());
     }
+
+    #[test]
+    fn a_damaged_list_keeps_its_other_lines() {
+        let samples: Vec<&[u8]> = vec![
+            b"[Default Applications]\ntext/plain=a.desktop;b.desktop;\n\n[Added Associations]\nimage/png=c.desktop\n",
+            b"# note\r\n[Default Applications]\r\ntext/plain = a.desktop\r\n",
+            b"[Other]\nkey=\xff\n[Default Applications]",
+        ];
+        crate::damage::damaged(&samples, 4000, |bytes| {
+            let changed = edit(bytes, "Default Applications", "text/plain", |ids| {
+                ids.insert(0, "new.desktop".into());
+            });
+            let text = String::from_utf8_lossy(&changed);
+            assert!(text.contains("new.desktop"), "{text:?}");
+            let kept = |bytes: &[u8]| {
+                bytes
+                    .split(|byte| *byte == b'\n')
+                    .map(|line| line.trim_ascii().to_vec())
+                    .filter(|line| !line.is_empty() && !line.starts_with(b"text/plain"))
+                    .collect::<Vec<_>>()
+            };
+            let (before, after) = (kept(bytes), kept(&changed));
+            assert!(before.iter().all(|line| after.contains(line)), "{text:?}");
+        });
+    }
 }

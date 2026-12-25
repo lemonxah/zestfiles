@@ -550,22 +550,20 @@ fn ask(
     }
 }
 
+const PROBE: [&str; 9] = [
+    "-v",
+    "error",
+    "-protocol_whitelist",
+    "file",
+    "-print_format",
+    "json",
+    "-show_format",
+    "-show_streams",
+    "-i",
+];
+
 pub(crate) fn probe(path: &Path, control: &Control) -> Result<Option<Json>> {
-    let arguments = [
-        "-v",
-        "error",
-        "-protocol_whitelist",
-        "file",
-        "-print_format",
-        "json",
-        "-show_format",
-        "-show_streams",
-        "-i",
-    ];
-    Ok(
-        ask("ffprobe", &arguments, path, control)?
-            .and_then(|text| serde_json::from_str(&text).ok()),
-    )
+    Ok(ask("ffprobe", &PROBE, path, control)?.and_then(|text| serde_json::from_str(&text).ok()))
 }
 
 fn streams(probe: &Json) -> impl Iterator<Item = &Json> {
@@ -1407,5 +1405,80 @@ mod tests {
         assert_eq!(answer.unwrap(), None);
         let failed = ask("false", &[], Path::new("/x"), &Control::new());
         assert_eq!(failed.unwrap(), None);
+    }
+
+    #[test]
+    fn damaged_files_are_described_without_a_crash() {
+        let exif = sample_exif();
+        crate::damage::damaged(&[&exif], 3000, |bytes| {
+            let reader = exif::Reader::new();
+            if let Ok(exif) = reader.read_raw(bytes.to_vec()) {
+                describe_exif(&exif);
+            }
+        });
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.svg");
+        let svg = "<?xml version=\"1.0\"?><!DOCTYPE svg [<!ENTITY a \"9\">]>\
+                   <svg width=\"1e3mm\" height=\"50%\" viewBox=\"0,0 &a;0 -20\"/>";
+        crate::damage::damaged_text(
+            &[svg, "<svg viewBox='0 0 1e-300 1e300' width='1in'/>"],
+            3000,
+            |text| {
+                fs::write(&path, text).unwrap();
+                if let Some((width, height)) = svg_size(&path) {
+                    assert!(width > 0 && height > 0);
+                }
+                pdf_details(text);
+                for limit in [0, 1, 7, 4096] {
+                    for expected in [true, false] {
+                        read_text(text.as_bytes(), limit, expected);
+                    }
+                }
+            },
+        );
+        let probe = r#"{"streams":[{"codec_type":"video","codec_name":"h264","width":-1,"height":1e9,
+            "sample_aspect_ratio":"0:0","side_data_list":[{"rotation":-90}],"disposition":{"attached_pic":1}},
+            {"codec_type":"audio","tags":{"TITLE":"x"}}],"format":{"duration":"1e300","bit_rate":"NaN"}}"#;
+        crate::damage::damaged_text(&[probe], 3000, |text| {
+            if let Ok(probe) = serde_json::from_str(text) {
+                media_details(&probe, false);
+                media_details(&probe, true);
+            }
+        });
+    }
+
+    #[test]
+    fn media_files_may_name_only_other_files() {
+        let limited = PROBE
+            .windows(2)
+            .any(|pair| pair == ["-protocol_whitelist", "file"]);
+        assert!(limited, "{PROBE:?}");
+        assert_eq!(PROBE.last(), Some(&"-i"));
+    }
+
+    #[test]
+    fn a_long_text_is_cut() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.txt");
+        fs::write(&path, "0123456789abcde\n".repeat(10_000)).unwrap();
+        let entry = crate::entry::read(&path).unwrap();
+        let preview = load(&entry, &Control::default()).unwrap();
+        let Content::Text { text, truncated } = preview.content else {
+            panic!("{preview:?}");
+        };
+        assert!(truncated);
+        assert_eq!(text.len(), 64 * 1024);
+    }
+
+    #[test]
+    fn details_of_huge_pictures_are_not_read() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.tif");
+        fs::write(&path, sample_exif()).unwrap();
+        let control = Control::default();
+        assert!(!exif_details(&path, &control).is_empty());
+        let file = fs::File::options().write(true).open(&path).unwrap();
+        file.set_len(EXIF_LIMIT + 1).unwrap();
+        assert!(exif_details(&path, &control).is_empty());
     }
 }

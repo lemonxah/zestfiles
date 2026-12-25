@@ -1,4 +1,5 @@
 mod browsing;
+mod hostile;
 mod room;
 
 use super::tool::Tools;
@@ -323,7 +324,7 @@ fn fake_tool(folder: &Path, body: &str) -> PathBuf {
         Command::new("sh")
             .args([
                 "-c",
-                "printf '#!/bin/sh\\n%s\\n' \"$2\" > \"$1\"; chmod 755 \"$1\"",
+                "printf '#!/bin/sh\\n[ \"$1\" = -tvvqf ] && exit\\n%s\\n' \"$2\" > \"$1\"; chmod 755 \"$1\"",
                 "sh",
             ])
             .arg(&path)
@@ -1948,4 +1949,56 @@ fn every_format_has_an_extension_that_leads_back_to_it() {
             matches!(format, Format::Zip | Format::SevenZip)
         );
     }
+}
+
+#[test]
+fn no_program_is_started_before_the_password_is_known() {
+    let base = folder();
+    let log = base.path().join("log");
+    let tool = fake_tool(base.path(), &format!("echo started >> '{}'", log.display()));
+    let tools = Tools {
+        seven_zip: Some(tool),
+        ..Tools::default()
+    };
+    let secret = Sample {
+        flags: 1,
+        ..Sample::file(b"a", b"x")
+    };
+    let zip = write(base.path(), "a.zip", build_zip(&[secret]));
+    let control = Control::default();
+    let result = extract::extract(&zip, &Destination::Here, &tools, None, &control, &quiet);
+    assert!(matches!(result, Err(Error::PasswordNeeded)), "{result:?}");
+    assert!(!log.exists());
+}
+
+#[test]
+fn an_archive_that_does_not_open_with_its_new_password_is_not_kept() {
+    let base = folder();
+    let secret = Sample {
+        flags: 1,
+        ..Sample::file(b"a", b"x")
+    };
+    let made = write(base.path(), "made", build_zip(&[secret]));
+    let tool = fake_tool(
+        base.path(),
+        &format!(
+            "case $1 in a) while [ \"$1\" != -- ]; do shift; done; cp '{}' \"$2\";; \
+             *) echo 'ERROR: Wrong password : a' >&2; exit 2;; esac",
+            made.display()
+        ),
+    );
+    let tools = Tools {
+        seven_zip: Some(tool),
+        ..Tools::default()
+    };
+    let compression = Compression {
+        password: Some("sesame".into()),
+        ..plain(Format::Zip)
+    };
+    let source = write(base.path(), "source", "x");
+    let target = base.path().join("new.zip");
+    let control = Control::default();
+    let result = create::create(&[source], &target, &compression, &tools, &control, &quiet);
+    assert!(matches!(result, Err(Error::Invalid(_))), "{result:?}");
+    assert!(!target.exists());
 }

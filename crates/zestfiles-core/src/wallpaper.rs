@@ -13,6 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub const PLACEHOLDER: &str = "{file}";
+const MARK: char = '\u{e000}';
 
 const PATIENCE: Duration = Duration::from_secs(20);
 const MESSAGE_LIMIT: u64 = 4096;
@@ -68,13 +69,32 @@ fn own_command(configured: &str, file: &Path) -> Result<Command> {
                 "The wallpaper command has an open quote: {configured}"
             ))
         })?;
-    let mut filled = words.iter().map(|word| fill(word, file));
-    let mut command = Command::new(filled.next().unwrap_or_default());
-    command.args(filled);
+    let mut command = Command::new(fill(words.first().map_or("", String::as_str), file));
+    for (index, word) in words.iter().enumerate().skip(1) {
+        if word.contains(PLACEHOLDER) && shell::takes_script(&words[..index]) {
+            command.arg(script(word, file)?);
+        } else {
+            command.arg(fill(word, file));
+        }
+    }
     if !words.iter().any(|word| word.contains(PLACEHOLDER)) {
         command.arg(file);
     }
     Ok(command)
+}
+
+fn script(word: &str, file: &Path) -> Result<String> {
+    let template = word.replace(PLACEHOLDER, &format!("%{MARK}"));
+    shell::expand(&template, &|code| match code {
+        MARK => Some(vec![file.as_os_str().as_bytes().to_vec()]),
+        '%' => Some(Vec::new()),
+        _ => None,
+    })
+    .map_err(|_| {
+        Error::Invalid(format!(
+            "The wallpaper command uses {PLACEHOLDER} in a place where file names are not safe"
+        ))
+    })
 }
 
 fn fill(word: &str, file: &Path) -> OsString {
@@ -387,5 +407,55 @@ mod tests {
         )
         .unwrap();
         assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn a_name_in_a_shell_command_is_not_run() {
+        let desk = Desk::new();
+        desk.program("show", "exit 0");
+        let marker = desk.folder.path().join("pwned");
+        let show = desk.folder.path().join("show");
+        for name in ["a'; touch pwned; '.png", "$(touch pwned).png", "a \" b.png"] {
+            let file = desk.picture(name);
+            for script in [
+                format!(
+                    "sh -c \"cd {}; {} {{file}} 100%% a%%b\"",
+                    desk.folder.path().display(),
+                    show.display()
+                ),
+                format!(
+                    "sh -c 'cd {}; {} \"{{file}}\" 100%% a%%b'",
+                    desk.folder.path().display(),
+                    show.display()
+                ),
+                format!(
+                    "sh -c 'cd {}; x=a%%b; {} \"$1\" 100%% $x' name {{file}}",
+                    desk.folder.path().display(),
+                    show.display()
+                ),
+            ] {
+                desk.set(&script, &file).unwrap();
+                let calls = desk.calls();
+                let expected = joined(&[
+                    "show".as_ref(),
+                    file.as_os_str(),
+                    "100%%".as_ref(),
+                    "a%%b".as_ref(),
+                ]);
+                assert!(
+                    calls.ends_with(&expected),
+                    "{script}: {}",
+                    String::from_utf8_lossy(&calls)
+                );
+                assert!(!marker.exists(), "{script}");
+            }
+        }
+        let error = desk
+            .set("sh -c 'show $(({file}))'", &desk.picture("x.png"))
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "The wallpaper command uses {file} in a place where file names are not safe"
+        );
     }
 }

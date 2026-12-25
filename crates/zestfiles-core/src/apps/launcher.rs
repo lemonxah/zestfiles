@@ -507,4 +507,32 @@ mod tests {
         assert_eq!(address_line(&apps, "http://a", &[]), None);
         assert!(open_address(&apps, "file:///x", &[]).is_err());
     }
+
+    #[test]
+    fn damaged_launchers_are_read_without_a_crash() {
+        let folder = tempdir().unwrap();
+        let samples = [
+            "[Desktop Entry]\nType=Application\nName=A\nExec=env A=1 sh -c 'x %f' --i=%i %c %%\nPath=/tmp\n",
+            "[Desktop Entry]\nType=Link\nURL=https://a.example/?a=%20\n",
+            "[InternetShortcut]\r\nURL=HTTP://a.example\r\n",
+        ];
+        for name in ["a.desktop", "a.url"] {
+            let path = folder.path().join(name);
+            crate::damage::damaged_text(&samples, 2000, |text| {
+                fs::write(&path, text).unwrap();
+                shown(&path);
+                match read(&path) {
+                    Ok(Launcher::Program(program)) => {
+                        assert!(!program.command_text().is_empty());
+                    }
+                    Ok(Launcher::Address(address)) => {
+                        let start = address.to_lowercase();
+                        assert!(start.starts_with("http://") || start.starts_with("https://"));
+                        assert!(!address.contains(char::is_whitespace));
+                    }
+                    Err(_) => {}
+                }
+            });
+        }
+    }
 }

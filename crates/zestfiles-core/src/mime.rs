@@ -1468,4 +1468,41 @@ mod tests {
         assert!(matches("image/png", "image/*"));
         assert_eq!(database().canonical("image/png"), "image/png");
     }
+
+    #[test]
+    fn damaged_data_and_tables_are_read_without_a_crash() {
+        let database = Database::builtin();
+        let magic: &[u8] =
+            b"MIME-Magic\0\n[50:image/x-a]\n>0=\0\x02ab&\xff\xff+3\n1>2=\0\x01c~2+9\n[x:y]\n";
+        let samples: Vec<&[u8]> = vec![
+            magic,
+            b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR",
+            b"%PDF-1.7\n%\xe2\xe3",
+            "text äöü\n".as_bytes(),
+            b"#!/usr/bin/env python3\n",
+        ];
+        crate::damage::damaged(&samples, 5000, |bytes| {
+            assert!(!database.for_data(bytes).is_empty());
+            is_text(bytes);
+            for section in magic::parse(bytes) {
+                section.extent();
+                section.matches(b"abc");
+                section.matches(b"");
+            }
+        });
+        crate::damage::damaged_text(
+            &["*.tar.gz", "[0-9]?.[!a-c]*", "a[", "*.[é-z]"],
+            5000,
+            |text| {
+                for name in ["", "a.b", "9x.é", text] {
+                    database.for_name(name, Kind::File);
+                }
+                let glob = glob::Pattern::new(text);
+                glob.matches("a.tar.gz");
+                glob.matches(text);
+                database.matches(text, "image/*");
+                database.icon_names(text);
+            },
+        );
+    }
 }

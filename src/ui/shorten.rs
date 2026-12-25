@@ -1,4 +1,5 @@
 use crate::app::message::Message;
+use crate::ui::clean::clean;
 use crate::ui::kit::Element;
 use crate::ui::style::Style;
 use iced::advanced::layout::{self, Layout};
@@ -118,11 +119,7 @@ impl<'a> Shorten<'a> {
 }
 
 pub fn tidy(content: Cow<'_, str>) -> Cow<'_, str> {
-    if content.contains(char::is_control) {
-        Cow::Owned(content.replace(char::is_control, " "))
-    } else {
-        content
-    }
+    clean(content)
 }
 
 fn joins(letter: char) -> bool {

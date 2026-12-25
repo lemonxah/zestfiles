@@ -210,4 +210,25 @@ mod tests {
         let none = Desktop::parse("[Desktop Entry]\nOnlyShowIn=KDE;\n").unwrap();
         assert!(!none.shown_in(&[]));
     }
+
+    #[test]
+    fn damaged_files_are_read_without_a_crash() {
+        let samples = [
+            "[Desktop Entry]\nType=Application\nName=A\nName[de_DE]=B\nExec=sh -c 'x %f' %U\n\
+             Icon=/a.png\nMimeType=text/plain;image/*;\nCategories=A\\;B;\nPath=/tmp\n",
+            "# x\n[InternetShortcut]\r\nURL=https://a.example/\r\n[",
+            "Key=\\s\\n\\t\\\\\\;\\",
+        ];
+        crate::damage::damaged_text(&samples, 5000, |text| {
+            for (_, values) in parse(text) {
+                for (_, value) in values {
+                    unescape(&value);
+                    list(&value);
+                }
+            }
+            if let Some(desktop) = Desktop::parse(text) {
+                desktop.shown_in(&["a".into()]);
+            }
+        });
+    }
 }

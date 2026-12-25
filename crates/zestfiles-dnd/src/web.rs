@@ -247,4 +247,50 @@ mod tests {
             Some(("https://a.example/".into(), None))
         );
     }
+
+    #[test]
+    fn damaged_drops_are_read_without_a_crash() {
+        let wide: Vec<u8> = "https://a.example/é\nA 🎉"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let samples: [&[u8]; 4] = [
+            &wide,
+            "https://a.example/é\nTitle\n".as_bytes(),
+            b"# x\r\nfile:///a%20b\r\nHTTP://b.example/\r\n",
+            b"application/octet-stream; name=\"a \\\"b\\\\.png\"",
+        ];
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut below = |count: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % count.max(1) as u64) as usize
+        };
+        for _ in 0..8000 {
+            let mut bytes = samples[below(samples.len())].to_vec();
+            for _ in 0..=below(3) {
+                let at = below(bytes.len() + 1);
+                match below(4) {
+                    0 => bytes.truncate(at),
+                    1 => bytes.insert(at, below(256) as u8),
+                    2 => bytes.extend(samples[below(samples.len())]),
+                    _ if at < bytes.len() => bytes[at] = below(256) as u8,
+                    _ => {}
+                }
+            }
+            for format in [LinkFormat::Wide, LinkFormat::Lines, LinkFormat::List] {
+                if let Some((address, _)) = link(format, &bytes) {
+                    assert!(
+                        is_web(&address) && address.lines().count() == 1,
+                        "{address:?}"
+                    );
+                }
+            }
+            for path in crate::uri::decode(&bytes, b"box") {
+                assert!(path.is_absolute(), "{path:?}");
+            }
+            choices(&offer(&[&String::from_utf8_lossy(&bytes)]));
+        }
+    }
 }

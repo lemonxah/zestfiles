@@ -1,18 +1,44 @@
 use crate::{Control, Error, IoContext, Result};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::process::{Resource, Rlimit, Signal, kill_process_group, prlimit};
 use std::ffi::OsStr;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
+use std::os::fd::AsFd;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+const OUTPUT_LIMIT: usize = 256 << 20;
+const MESSAGE_LIMIT: usize = 16 << 20;
+const LAST_WORDS: Duration = Duration::from_secs(1);
+const LONGEST_REST: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, Default)]
 pub struct Output {
     pub success: bool,
     pub code: Option<i32>,
+    pub cut: bool,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    pub output: usize,
+    pub memory: Option<u64>,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            output: OUTPUT_LIMIT,
+            memory: None,
+        }
+    }
 }
 
 impl Output {
@@ -57,7 +83,78 @@ fn spawn_error(command: &Command, source: std::io::Error) -> Error {
     }
 }
 
+fn wait_for(pipe: &impl AsFd, flags: PollFlags) -> bool {
+    let tick = Timespec {
+        tv_sec: 0,
+        tv_nsec: 100_000_000,
+    };
+    match poll(&mut [PollFd::new(pipe, flags)], Some(&tick)) {
+        Ok(ready) => ready > 0,
+        Err(error) => error != rustix::io::Errno::INTR,
+    }
+}
+
+fn feed(mut pipe: impl Write + AsFd, mut input: &[u8], ended: &OnceLock<Instant>) {
+    while !input.is_empty() && ended.get().is_none() {
+        if !wait_for(&pipe, PollFlags::OUT) {
+            continue;
+        }
+        match pipe.write(&input[..input.len().min(4096)]) {
+            Ok(count) => input = &input[count..],
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => return,
+        }
+    }
+}
+
+fn collect(
+    mut pipe: impl Read + AsFd,
+    limit: usize,
+    ended: &OnceLock<Instant>,
+    full: Option<&AtomicBool>,
+) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut chunk = vec![0; 64 << 10];
+    let mut last = Instant::now();
+    loop {
+        let ready = wait_for(&pipe, PollFlags::IN);
+        if let Some(ended) = ended.get()
+            && (ended.elapsed() >= LONGEST_REST
+                || (!ready && last.max(*ended).elapsed() >= LAST_WORDS))
+        {
+            break;
+        }
+        if !ready {
+            continue;
+        }
+        match pipe.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(count) => {
+                last = Instant::now();
+                let fitting = count.min(limit - bytes.len());
+                bytes.extend_from_slice(&chunk[..fitting]);
+                if let Some(full) = full.filter(|_| fitting < count) {
+                    full.store(true, Ordering::Relaxed);
+                    break;
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+    bytes
+}
+
 pub fn capture(command: &mut Command, input: Option<&[u8]>, control: &Control) -> Result<Output> {
+    capture_within(command, input, control, Limits::default())
+}
+
+pub fn capture_within(
+    command: &mut Command,
+    input: Option<&[u8]>,
+    control: &Control,
+    limits: Limits,
+) -> Result<Output> {
     control.check()?;
     command
         .stdin(if input.is_some() {
@@ -72,32 +169,36 @@ pub fn capture(command: &mut Command, input: Option<&[u8]>, control: &Control) -
         .spawn()
         .map_err(|source| spawn_error(command, source))?;
     let group = rustix::process::Pid::from_child(&child);
-    let mut stdin = child.stdin.take();
-    let mut stdout = child.stdout.take();
-    let mut stderr = child.stderr.take();
+    if limits.memory.is_some() {
+        let limit = Rlimit {
+            current: limits.memory,
+            maximum: limits.memory,
+        };
+        let _ = prlimit(Some(group), Resource::As, limit);
+    }
+    let stdin = child.stdin.take();
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
     let program = label(command);
+    let ended = OnceLock::new();
+    let full = AtomicBool::new(false);
     let (status, stdout, stderr, cancelled) = thread::scope(|scope| {
+        let (ended, full) = (&ended, &full);
         scope.spawn(move || {
-            if let (Some(pipe), Some(input)) = (stdin.as_mut(), input) {
-                let _ = pipe.write_all(input);
+            if let (Some(pipe), Some(input)) = (stdin, input) {
+                feed(pipe, input, ended);
             }
-            drop(stdin);
         });
         let out = scope.spawn(move || {
-            let mut bytes = Vec::new();
-            if let Some(pipe) = stdout.as_mut() {
-                let _ = pipe.read_to_end(&mut bytes);
-            }
-            bytes
+            stdout.map_or_else(Vec::new, |pipe| {
+                collect(pipe, limits.output, ended, Some(full))
+            })
         });
         let err = scope.spawn(move || {
-            let mut bytes = Vec::new();
-            if let Some(pipe) = stderr.as_mut() {
-                let _ = pipe.read_to_end(&mut bytes);
-            }
-            bytes
+            stderr.map_or_else(Vec::new, |pipe| collect(pipe, MESSAGE_LIMIT, ended, None))
         });
         let mut cancelled = false;
+        let mut killed = false;
         let mut stopped = false;
         let mut wait = 1;
         let status = loop {
@@ -106,22 +207,20 @@ pub fn capture(command: &mut Command, input: Option<&[u8]>, control: &Control) -
                 Ok(None) => {}
                 Err(source) => break Err(source),
             }
-            if control.is_cancelled() && !cancelled {
-                cancelled = true;
-                let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+            cancelled |= control.is_cancelled();
+            if (cancelled || full.load(Ordering::Relaxed)) && !killed {
+                killed = true;
+                let _ = kill_process_group(group, Signal::KILL);
             }
-            if control.is_paused() != stopped && !cancelled {
+            if control.is_paused() != stopped && !killed {
                 stopped = !stopped;
-                let signal = if stopped {
-                    rustix::process::Signal::STOP
-                } else {
-                    rustix::process::Signal::CONT
-                };
-                let _ = rustix::process::kill_process_group(group, signal);
+                let signal = if stopped { Signal::STOP } else { Signal::CONT };
+                let _ = kill_process_group(group, signal);
             }
             thread::sleep(Duration::from_millis(wait));
             wait = (wait * 2).min(40);
         };
+        let _ = ended.set(Instant::now());
         (
             status,
             out.join().unwrap_or_default(),
@@ -133,9 +232,11 @@ pub fn capture(command: &mut Command, input: Option<&[u8]>, control: &Control) -
         return Err(Error::Cancelled);
     }
     let status = status.at(&program)?;
+    let cut = full.into_inner();
     Ok(Output {
-        success: status.success(),
-        code: status.code(),
+        success: status.success() && !cut,
+        code: status.code().filter(|_| !cut),
+        cut,
         stdout,
         stderr,
     })
@@ -150,6 +251,7 @@ pub fn run(command: &mut Command, control: &Control) -> Result<Output> {
     if message.is_empty() {
         message = match output.code {
             Some(code) => format!("stopped with code {code}"),
+            None if output.cut => "printed too much".into(),
             None => "was killed".into(),
         };
     }
@@ -224,5 +326,91 @@ mod tests {
         control.cancel();
         assert!(matches!(worker.join().unwrap(), Err(Error::Cancelled)));
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn programs_left_in_the_background_do_not_hold_up_the_answer() {
+        let started = Instant::now();
+        let output = capture(
+            Command::new("sh").args(["-c", "sleep 60 & echo done"]),
+            Some(&[b'x'; 200_000]),
+            &Control::default(),
+        )
+        .unwrap();
+        assert!(output.success);
+        assert_eq!(output.stdout, b"done\n");
+        assert!(started.elapsed() < Duration::from_secs(40));
+    }
+
+    #[test]
+    fn background_programs_that_never_stop_printing_are_left_alone() {
+        let started = Instant::now();
+        let output = capture(
+            Command::new("sh").args([
+                "-c",
+                "{ i=0; while [ $i -lt 600 ]; do echo x; sleep 0.1; i=$((i+1)); done; } & echo y",
+            ]),
+            None,
+            &Control::default(),
+        )
+        .unwrap();
+        assert!(output.success);
+        assert!(started.elapsed() < Duration::from_secs(40));
+    }
+
+    #[test]
+    fn what_a_program_wrote_before_it_ended_is_complete() {
+        let script = "i=0; while [ $i -lt 9000 ]; do echo 0123456789; i=$((i+1)); done";
+        let output = capture(
+            Command::new("sh").args(["-c", script]),
+            None,
+            &Control::default(),
+        )
+        .unwrap();
+        assert_eq!(output.stdout.len(), 99_000);
+        let input: Vec<u8> = (0..300_000u32).map(|value| value as u8).collect();
+        let output = capture(&mut Command::new("cat"), Some(&input), &Control::default());
+        assert_eq!(output.unwrap().stdout, input);
+    }
+
+    #[test]
+    fn endless_output_is_stopped() {
+        let limits = Limits {
+            output: 1 << 20,
+            memory: None,
+        };
+        let endless = |script: &str| {
+            capture_within(
+                Command::new("sh").args(["-c", script]),
+                None,
+                &Control::default(),
+                limits,
+            )
+            .unwrap()
+        };
+        let output = endless("while :; do echo 0123456789; done");
+        assert!(output.cut && !output.success);
+        assert_eq!(output.stdout.len(), 1 << 20);
+        let output = endless("echo short");
+        assert!(output.success && !output.cut);
+    }
+
+    #[test]
+    fn a_program_gets_no_more_memory_than_allowed() {
+        let read = |memory| {
+            capture_within(
+                Command::new("sh").args(["-c", "read line; ulimit -v"]),
+                Some(b"go\n"),
+                &Control::default(),
+                Limits {
+                    memory,
+                    ..Limits::default()
+                },
+            )
+            .unwrap()
+            .stdout_text()
+        };
+        assert_eq!(read(Some(512 << 20)).trim(), "524288");
+        assert_ne!(read(None).trim(), "524288");
     }
 }

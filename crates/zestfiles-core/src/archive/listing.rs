@@ -1,7 +1,7 @@
 use super::tool::{self, Failure, Tools};
 use super::{Format, Item, Listing, names, zip};
 use crate::entry::display_name;
-use crate::process::{self, Output};
+use crate::process::{self, Limits, Output};
 use crate::{Control, Error, IoContext, Result};
 use chrono::{Local, NaiveDateTime, TimeZone};
 use std::fs;
@@ -10,6 +10,8 @@ use std::process::Command;
 use std::time::SystemTime;
 
 const PROBE_LIMIT: u64 = 256 << 20;
+const LISTING_MEMORY: u64 = 4 << 30;
+const NO_MEMORY: [&str; 2] = ["Out of memory", "allocate required memory"];
 pub(super) const BOOT_FOLDER: &str = "[BOOT]";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -190,18 +192,68 @@ fn run(
     if output.success {
         return Ok(output);
     }
-    let program = display_name(Path::new(command.get_program()));
-    Err(Failure {
-        program: &program,
+    Err(failure(command, path, password, &output))
+}
+
+fn failure(command: &Command, path: &Path, password: Option<&str>, output: &Output) -> Error {
+    Failure {
+        program: &display_name(Path::new(command.get_program())),
         archive: &display_name(path),
         folder: path,
         has_password: password.is_some(),
         creating: false,
     }
-    .describe(&output))
+    .describe(output)
+}
+
+fn print_items(
+    command: &mut Command,
+    path: &Path,
+    password: Option<&str>,
+    control: &Control,
+) -> Result<String> {
+    let limits = Limits {
+        memory: Some(LISTING_MEMORY),
+        ..Limits::default()
+    };
+    let input = password_input(password);
+    let output = process::capture_within(command, input.as_deref(), control, limits)?;
+    if output.success {
+        return Ok(output.stdout_text());
+    }
+    let message = output.stderr_text();
+    if output.cut || NO_MEMORY.iter().any(|text| message.contains(text)) {
+        return Err(Error::Invalid(format!(
+            "{} has too many items to be listed",
+            display_name(path)
+        )));
+    }
+    Err(failure(command, path, password, &output))
+}
+
+pub(super) fn refuse_text(tools: &Tools, path: &Path, control: &Control) -> Result<()> {
+    let mut command = tool::command(tools.bsdtar()?);
+    command.arg("-tvvqf").arg(path).arg("*");
+    let limits = Limits {
+        memory: Some(LISTING_MEMORY),
+        ..Limits::default()
+    };
+    let output = process::capture_within(&mut command, None, control, limits)?;
+    let text = output
+        .stdout_text()
+        .lines()
+        .any(|line| line.starts_with("Archive Format: mtree"));
+    if text {
+        return Err(Error::Invalid(format!(
+            "{} is not an archive that can be opened",
+            display_name(path)
+        )));
+    }
+    Ok(())
 }
 
 fn with_bsdtar(tools: &Tools, path: &Path, control: &Control) -> Result<Details> {
+    refuse_text(tools, path, control)?;
     let mut command = tool::command(tools.bsdtar()?);
     let mut source = std::ffi::OsString::from("@");
     source.push(path);
@@ -209,9 +261,9 @@ fn with_bsdtar(tools: &Tools, path: &Path, control: &Control) -> Result<Details>
         .args(["-cf", "-", "--format=mtree"])
         .args(["--options", "!all,type,size,time"])
         .arg(source);
-    let output = run(&mut command, path, None, control)?;
+    let text = print_items(&mut command, path, None, control)?;
     Ok(Details {
-        items: parse_mtree(&output.stdout_text()),
+        items: parse_mtree(&text),
         ..Details::default()
     })
 }
@@ -224,8 +276,8 @@ fn with_seven_zip(
 ) -> Result<Details> {
     let mut command = tool::command(tools.seven_zip()?);
     command.args(["l", "-slt", "-spd", "--"]).arg(path);
-    let output = run(&mut command, path, password, control)?;
-    Ok(parse_seven_zip(&output.stdout_text()))
+    let text = print_items(&mut command, path, password, control)?;
+    Ok(parse_seven_zip(&text))
 }
 
 fn with_unrar(
@@ -238,8 +290,7 @@ fn with_unrar(
     command
         .args(["lt", if password.is_some() { "-p" } else { "-p-" }, "--"])
         .arg(path);
-    let output = run(&mut command, path, password, control)?;
-    let text = output.stdout_text();
+    let text = print_items(&mut command, path, password, control)?;
     let refused = text.lines().any(|line| {
         line.ends_with(" is not RAR archive") && !line.trim_start().starts_with("Name: ")
     });
@@ -564,5 +615,23 @@ mod tests {
         assert_eq!(unescape("a\\0"), "a\\0");
         assert_eq!(unescape("a\\999"), "a\\999");
         assert_eq!(unescape("é\\040é"), "é é");
+    }
+
+    #[test]
+    fn damaged_lists_are_read_without_a_crash() {
+        let mtree = "#mtree\n. type=dir\n/set type=file\n\
+                     ./a\\040b/c time=-1.5 type=file size=12\n./\\377 size=x time=1.\n";
+        let seven_zip = "Path = a.7z\n----------\nPath = a/b\nFolder = -\nSize = 5\n\
+                         Modified = 2024-01-02 03:04:05.123\nEncrypted = +\n\nPath = [BOOT]/x\n\
+                         Attributes = D\n";
+        let unrar = "        Name: a b\n        Type: File\n        Size: 12\n\
+                     mtime: 2024-01-02 03:04:05,000\n       Flags: encrypted\n";
+        crate::damage::damaged_text(&[mtree, seven_zip, unrar], 5000, |text| {
+            for item in parse_mtree(text) {
+                assert!(!item.path.is_empty());
+            }
+            parse_seven_zip(text).total();
+            parse_unrar(text).total();
+        });
     }
 }

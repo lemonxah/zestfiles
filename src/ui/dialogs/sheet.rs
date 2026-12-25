@@ -1,6 +1,7 @@
 use crate::app::App;
 use crate::app::dialog::DialogMessage;
 use crate::app::message::Message;
+use crate::ui::clean::visible;
 use crate::ui::kit::{self, Element, GAP, Look};
 use iced::widget::{column, container, row, tooltip};
 use iced::{Alignment, Size};
@@ -51,15 +52,7 @@ pub fn sheet<'a>(app: &'a App, title: &'a str, body: Element<'a>, size: Size) ->
 }
 
 pub fn one_line(text: &str) -> String {
-    text.chars()
-        .map(|letter| {
-            if letter.is_control() || matches!(letter, '\u{2028}' | '\u{2029}') {
-                ' '
-            } else {
-                letter
-            }
-        })
-        .collect()
+    text.chars().map(visible).collect()
 }
 
 pub fn shorten(text: &str, most: usize) -> String {

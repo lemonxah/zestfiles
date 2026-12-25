@@ -803,7 +803,13 @@ mod tests {
         );
         let arguments = desk.read("arguments");
         assert!(arguments.starts_with("--disable|"), "{arguments}");
-        for wanted in ["--proto|=http,https|", "--proto-redir|=http,https|"] {
+        for wanted in [
+            "--proto|=http,https|",
+            "--proto-redir|=http,https|",
+            "--fail|",
+            "--globoff|",
+            "--max-redirs|10|",
+        ] {
             assert!(arguments.contains(wanted), "{arguments}");
         }
         assert!(!arguments.contains("a.example"), "{arguments}");
@@ -1017,5 +1023,46 @@ mod tests {
         }
         assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
         serve.join().unwrap();
+    }
+
+    #[test]
+    fn whatever_a_server_sends_becomes_a_usable_name() {
+        let samples = [
+            "attachment; filename=\"a b.png\"; filename*=UTF-8''%e2%82%ac.png",
+            "attachment; filename*=iso-8859-1'en'%A3.txt; filename=\\\"x",
+            "https://user@host.example:80/a/b%20c.png?x=1#y",
+            "HTTP/1.1 200 OK",
+            "Content-Type: image/png; charset=x",
+            "Content-Length: 12",
+            "curl: (6) Could not resolve host",
+            "../../.bashrc",
+            "\u{202e}gnp.exe",
+        ];
+        crate::damage::damaged_text(&samples, 8000, |text| {
+            let mut answer = Answer::default();
+            answer.line("Content-Type: image/png");
+            answer.line(&format!("Content-Disposition: {text}"));
+            answer.line(text);
+            let address = address(text).unwrap_or_else(|| "https://a.example/x".into());
+            let named = [
+                answer.name(&address),
+                name(&address),
+                picture_name("image/png", Some(text)),
+                link_name(&address, Some(text)),
+            ];
+            for name in named {
+                let plain = !name.is_empty()
+                    && name.len() <= 255
+                    && !name.starts_with(['.', '-', ' '])
+                    && !name.contains(['/', '\\'])
+                    && !name
+                        .chars()
+                        .any(|letter| letter.is_control() || is_hidden_mark(letter));
+                assert!(plain, "{text:?} -> {name:?}");
+            }
+            let link = String::from_utf8(link_contents(&address)).unwrap();
+            assert_eq!(link.lines().count(), 2, "{link:?}");
+            host(text);
+        });
     }
 }

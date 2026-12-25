@@ -56,6 +56,7 @@ fn git(folder: &Path) -> Command {
     command
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_ALLOW_PROTOCOL", "")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C")
         .arg("-C")
@@ -270,7 +271,10 @@ impl Repository {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::File;
+    use std::os::unix::fs::PermissionsExt;
     use std::os::unix::fs::symlink;
+    use std::time::{Duration, UNIX_EPOCH};
     use tempfile::{TempDir, tempdir};
 
     fn records(lines: &[&str]) -> Vec<u8> {
@@ -662,6 +666,44 @@ mod tests {
     }
 
     #[test]
+    fn programs_of_other_places_in_a_repository_are_not_run() {
+        let Some(fixture) = Fixture::new() else {
+            return;
+        };
+        let proof = fixture.root.parent().unwrap().join("proof");
+        let run = format!("touch '{}'; cat", proof.display());
+        fixture.write("a.txt", "1\n");
+        fixture.write("sub/b.txt", "1\n");
+        fixture.git(&["init", "-q", "-b", "trunk", "sub"]);
+        fixture.git(&["-C", "sub", "add", "-A"]);
+        fixture.git(&["-C", "sub", "commit", "-q", "-m", "x"]);
+        fixture.git(&["-c", "advice.addEmbeddedRepo=false", "add", "-A"]);
+        fixture.git(&["commit", "-q", "-m", "x"]);
+        for key in ["core.fsmonitor", "filter.evil.clean"] {
+            fixture.git(&["-C", "sub", "config", key, &run]);
+        }
+        fixture.write("sub/.gitattributes", "*.txt filter=evil\n");
+        fixture.write("sub/b.txt", "2\n");
+        fixture.git(&["config", "extensions.worktreeConfig", "true"]);
+        fixture.git(&["config", "--worktree", "filter.evil.clean", &run]);
+        fixture.write(".gitattributes", "*.txt filter=evil\n");
+        fixture.write("a.txt", "2\n");
+        fixture.git(&["config", "extensions.partialClone", "far"]);
+        fixture.git(&["config", "remote.far.promisor", "true"]);
+        fixture.git(&["config", "protocol.ext.allow", "always"]);
+        let address = format!("ext::touch {}", proof.display());
+        fixture.git(&["config", "remote.far.url", &address]);
+        let _ = fs::remove_file(&proof);
+        assert_eq!(status(&fixture.read(""), "a.txt"), Some(Status::Modified));
+        assert!(!proof.exists());
+        for objects in fs::read_dir(fixture.root.join(".git/objects")).unwrap() {
+            fs::remove_dir_all(objects.unwrap().path()).unwrap();
+        }
+        read(&fixture.root, &Control::default());
+        assert!(!proof.exists());
+    }
+
+    #[test]
     fn reading_does_not_change_the_repository() {
         let Some(fixture) = Fixture::new() else {
             return;
@@ -675,5 +717,62 @@ mod tests {
         assert!(repository.statuses.is_empty());
         assert_eq!(fs::read(&index).unwrap(), before);
         assert!(!fixture.root.join(".git/index.lock").exists());
+    }
+
+    #[test]
+    fn any_answer_of_git_is_read_without_a_crash() {
+        let samples: Vec<&[u8]> = vec![
+            b"# branch.oid 1234567890\0# branch.head main\0# branch.ab +1 -2\0",
+            b"1 .M N... 100644 100644 100644 a b a/b c\0? new/\0! old\0",
+            b"2 R. N... 100644 100644 100644 a b R100 to\0from\0",
+            b"u UU N... 1 2 3 4 a b c \xff\0",
+        ];
+        crate::damage::damaged(&samples, 5000, |bytes| {
+            let repository = parse(Path::new("/repo"), bytes);
+            for path in repository.statuses.keys() {
+                assert!(path.starts_with("/repo") || path.is_absolute(), "{path:?}");
+            }
+        });
+    }
+
+    #[test]
+    fn looking_at_a_repository_writes_nothing() {
+        let Some(fixture) = Fixture::new() else {
+            return;
+        };
+        fixture.write("a.txt", "1\n");
+        fixture.commit();
+        let proof = fixture.root.parent().unwrap().join("proof");
+        let hook = ".git/hooks/post-index-change";
+        fixture.write(hook, &format!("#!/bin/sh\ntouch '{}'\n", proof.display()));
+        let hook = fixture.root.join(hook);
+        fs::set_permissions(&hook, PermissionsExt::from_mode(0o755)).unwrap();
+        let file = File::options()
+            .write(true)
+            .open(fixture.root.join("a.txt"))
+            .unwrap();
+        file.set_modified(UNIX_EPOCH + Duration::from_secs(1_000_000))
+            .unwrap();
+        let index = fixture.root.join(".git/index");
+        let before = fs::read(&index).unwrap();
+        assert_eq!(status(&fixture.read(""), "a.txt"), None);
+        assert_eq!(fs::read(&index).unwrap(), before);
+        assert!(!proof.exists());
+    }
+
+    #[test]
+    fn variables_that_name_another_repository_are_removed() {
+        let command = git(Path::new("/repo"));
+        for name in [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_CONFIG_PARAMETERS",
+        ] {
+            let removed = command
+                .get_envs()
+                .any(|(known, value)| known == name && value.is_none());
+            assert!(removed, "{name}");
+        }
     }
 }

@@ -431,6 +431,7 @@ mod tests {
 
     fn output(code: i32, stderr: &str) -> Output {
         Output {
+            cut: false,
             success: code == 0,
             code: Some(code),
             stdout: Vec::new(),

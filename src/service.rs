@@ -250,6 +250,9 @@ mod tests {
             "http://example.org/a",
             "//nas/share:x",
             "smb://nas/\nshare",
+            "-x://nas/share",
+            "--chooser://nas/share",
+            "--new-window=smb://nas/share",
         ];
         for show in [Show::Folders, Show::Items, Show::Properties] {
             for uri in bad {
