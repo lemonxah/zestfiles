@@ -40,6 +40,7 @@ use zestfiles_core::nav::Location;
 use zestfiles_core::places;
 use zestfiles_core::preview::Content;
 use zestfiles_core::session::Session;
+use zestfiles_core::web::SentPicture;
 
 const PAINT: [u8; 3] = [200, 30, 30];
 
@@ -446,9 +447,12 @@ fn a_read_only_folder_takes_nothing_from_a_browser() {
     lock(&documents);
     screen.go(&documents);
     let picture = Dropped::Data {
-        mime: "image/png".into(),
-        name: None,
-        data: vec![1],
+        address: Some("https://a.example/cat.jpg".into()),
+        picture: SentPicture {
+            mime: "image/png".into(),
+            name: None,
+            data: vec![1],
+        },
     };
     for dropped in [link(None), picture] {
         let point = screen.empty_point();
@@ -526,6 +530,7 @@ fn a_download_without_enough_space_asks_first() {
     screen.app.start_job(JobSpec::Download {
         address: "https://a.example/film.mkv".into(),
         folder: folder.clone(),
+        picture: None,
     });
     screen.send(Message::Nothing);
     assert!(asks(&screen), "{:?}", screen.toasts());
@@ -546,6 +551,7 @@ fn a_download_that_a_drive_cannot_hold_is_refused() {
     screen.app.start_job(JobSpec::Download {
         address: "https://a.example/film.mkv".into(),
         folder: folder.clone(),
+        picture: None,
     });
     screen.send(Message::Nothing);
     screen.wait("the end", |app| app.jobs.is_empty());
@@ -577,6 +583,7 @@ fn a_download_waits_for_its_drive_and_goes_on_in_the_small_window() {
     let id = screen.app.start_job(JobSpec::Download {
         address: "https://a.example/report.pdf".into(),
         folder: screen.path("Music"),
+        picture: None,
     });
     screen.app.jobs.last_mut().unwrap().started -= std::time::Duration::from_secs(1);
     pump(&mut screen, "the download to wait", |screen| {

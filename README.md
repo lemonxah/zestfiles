@@ -79,7 +79,7 @@ zestfiles starts other programs for some tasks. Without them only that task is m
 | `ffprobe` | ffmpeg | ffmpeg | Details of audio and video, renaming music by its tags |
 | `git` | git | git | Git status |
 | `zesthue`, `awww`, `swww` or `hyprctl` | awww, hyprland with hyprpaper | not packaged | Setting the wallpaper |
-| `curl` | curl | curl | Saving the file of a dropped link |
+| `curl` | curl | curl | Saving the file of a dropped link or picture |
 | `avahi-browse` | avahi | avahi-utils | Finding servers on the local network |
 | `gsettings` | glib2 | libglib2.0-bin | Name of the system icon theme |
 | `xdg-open` | xdg-utils | xdg-utils | Web links when no default web browser is set |
@@ -169,9 +169,9 @@ A link that is dropped on a folder opens a question:
 | Save a link | Writes a `.url` file with the address, see [Opening files](#opening-files) |
 | Cancel | Nothing is written |
 
-A picture of up to 64 MiB that the browser sends as data is written to the folder without a question. Dropped text is written to `Dropped text.txt`. Read-only folders, archives, the trash and lists such as Recent and search results take none of these.
+A picture that is dragged out of a page is written to the folder without a question. Chromium sends the file itself. Firefox sends a converted copy and the address of the file, so `curl` downloads the file. When that fails, or the answer is not a picture, the copy is saved and a message gives the reason. A copy can have up to 64 MiB. Dropped text is written to `Dropped text.txt`. Read-only folders, archives, the trash and lists such as Recent and search results take none of these.
 
-A download is a task like copying, with progress, pause and cancel. It waits for other tasks on the same disk, and the free space and the largest file size of the target are checked when the server tells the size. "Retry" starts a failed download again from the beginning. A server that sends nothing for a minute ends it.
+A download is a task like copying, with progress, pause and cancel. It waits for other tasks on the same disk, and the free space and the largest file size of the target are checked when the server tells the size. "Retry" starts a failed download again from the beginning. A server that sends nothing for a minute ends it, for a picture 15 seconds.
 
 Only `http` and `https` addresses are taken, also after a redirect. The name of the file comes from the server or the address, without folders, control characters and leading dots. A file that exists is not replaced, the new one gets a number. Saved files are not opened and not made executable. `curl` runs without the cookies of the browser and without its own settings file, so a file behind a login cannot be saved this way.
 

@@ -8,6 +8,7 @@ use zestfiles::app::effect::{Effect, JobSpec};
 use zestfiles::app::message::{DragMessage, Dropped, Message};
 use zestfiles::ui::jobs;
 use zestfiles_core::keymap::Command;
+use zestfiles_core::web::SentPicture;
 
 pub const ADDRESS: &str = "https://a.example/files/report.pdf?key=1";
 
@@ -133,7 +134,9 @@ fn a_failed_download_is_reported_and_leaves_nothing() {
     drop_at(&mut screen, point, link(None));
     screen.click("Save the file");
     screen.wait("the end", |app| app.jobs.is_empty());
-    assert!(screen.shows_part("It returned error: 404"));
+    assert!(
+        screen.shows_part("“report.pdf” could not be saved from a.example: It returned error: 404")
+    );
     screen.command(Command::Reload);
     assert_eq!(screen.names(), before);
 }
@@ -146,6 +149,7 @@ fn a_download_shows_progress_and_can_be_cancelled() {
     let id = screen.app.start_job(JobSpec::Download {
         address: ADDRESS.into(),
         folder: screen.home(),
+        picture: None,
     });
     screen.app.jobs[0].paused = true;
     screen.send(Message::Nothing);
@@ -172,9 +176,12 @@ fn a_dropped_picture_becomes_a_file() {
         write(home.join("Dropped picture.png"), "old");
     });
     let picture = |mime: &str, name: Option<&str>| Dropped::Data {
-        mime: mime.into(),
-        name: name.map(str::to_string),
-        data: b"\x89PNG\r\n\x00\xff".to_vec(),
+        address: Some("blob:https://a.example/1".into()),
+        picture: SentPicture {
+            mime: mime.into(),
+            name: name.map(str::to_string),
+            data: b"\x89PNG\r\n\x00\xff".to_vec(),
+        },
     };
     let point = screen.empty_point();
     drop_at(&mut screen, point, picture("image/png", None));
@@ -186,6 +193,49 @@ fn a_dropped_picture_becomes_a_file() {
     for name in ["Dropped picture (2).png", "Music/cat.webp"] {
         let written = std::fs::read(screen.path(name)).unwrap();
         assert_eq!(written, b"\x89PNG\r\n\x00\xff", "{name}");
+    }
+}
+
+fn dragged_picture() -> Dropped {
+    Dropped::Data {
+        address: Some("https://a.example/cat.jpg".into()),
+        picture: SentPicture {
+            mime: "image/png".into(),
+            name: Some("cat.jpg".into()),
+            data: b"copy".to_vec(),
+        },
+    }
+}
+
+#[test]
+fn a_dropped_picture_is_fetched_from_its_page_without_a_question() {
+    let mut screen =
+        with_curl("cat > /dev/null; printf 'Content-Type: image/jpeg\\r\\n' >&2; printf original");
+    let point = screen.file_point("Music");
+    drop_at(&mut screen, point, dragged_picture());
+    assert!(screen.app.dialogs.is_empty());
+    screen.wait("the picture", |app| app.jobs.is_empty());
+    assert_eq!(read(&screen, "Music/cat.jpg"), "original");
+    assert!(screen.toasts().is_empty(), "{:?}", screen.toasts());
+    screen.command(Command::Undo);
+    screen.wait("the undo", |app| app.jobs.is_empty());
+    assert!(!screen.path("Music/cat.jpg").exists());
+}
+
+#[test]
+fn the_copy_of_the_browser_is_saved_when_the_page_does_not_answer() {
+    let refusing = with_curl("echo 'curl: (22) It returned error: 403' >&2; exit 22");
+    for (mut screen, reason) in [
+        (refusing, "It returned error: 403"),
+        (Screen::new(), "curl is not installed"),
+    ] {
+        let point = screen.empty_point();
+        drop_at(&mut screen, point, dragged_picture());
+        screen.wait("the picture", |app| app.jobs.is_empty());
+        assert_eq!(read(&screen, "cat.png"), "copy");
+        assert!(!screen.path("cat.jpg").exists());
+        assert!(screen.shows_part(reason), "{:?}", screen.toasts());
+        assert!(screen.shows_part("The copy from the browser was saved"));
     }
 }
 

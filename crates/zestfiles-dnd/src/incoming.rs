@@ -36,6 +36,13 @@ pub struct Dropped {
     drag: Drag,
     target: Action,
     choice: usize,
+    details: Details,
+}
+
+#[derive(Default)]
+struct Details {
+    address: Option<String>,
+    name: Option<String>,
 }
 
 impl Drag {
@@ -47,7 +54,8 @@ impl Drag {
     fn accept(&mut self, target: Option<Action>) {
         let source = offer_data(&self.offer).and_then(|data| data.lock().source_actions);
         let wire = target.and_then(|action| wire_actions(action, source, self.own));
-        let mime = self.choices.first().map(|choice| &choice.mime);
+        let read = self.choices.iter().find(|choice| !choice.is_detail());
+        let mime = read.map(|choice| &choice.mime);
         let target = target.filter(|_| wire.is_some() && mime.is_some());
         if target == self.target {
             return;
@@ -345,10 +353,10 @@ impl State {
             self.leave(&drag);
             return;
         };
-        self.read_drop(drag, target, 0);
+        self.read_drop(drag, target, 0, Details::default());
     }
 
-    fn read_drop(&mut self, drag: Drag, target: Action, choice: usize) {
+    fn read_drop(&mut self, drag: Drag, target: Action, choice: usize, details: Details) {
         let mime = drag.choices.get(choice).map(|choice| choice.mime.clone());
         let opened = mime.and_then(|mime| Some((mime, Reader::open().ok()?)));
         let Some((mime, (reader, write))) = opened else {
@@ -361,6 +369,7 @@ impl State {
             drag,
             target,
             choice,
+            details,
         };
         self.readers.push((reader, Purpose::Drop(dropped)));
     }
@@ -370,6 +379,7 @@ impl State {
             drag,
             target,
             choice,
+            mut details,
         } = dropped;
         let has_window = self
             .windows
@@ -377,8 +387,10 @@ impl State {
             .any(|window| Some(window.id) == drag.window);
         let data = data.filter(|_| has_window);
         let used = drag.choices.get(choice);
-        let picture = used.is_some_and(|used| matches!(used.content, Content::Picture { .. }));
-        let goes_on = has_window && (data.is_some() || picture);
+        let optional = used.is_some_and(|used| {
+            used.is_detail() || matches!(used.content, Content::Picture { .. })
+        });
+        let goes_on = has_window && (data.is_some() || optional);
         let event = data.zip(used).and_then(|(data, used)| {
             let (x, y) = (drag.x, drag.y);
             Some(match &used.content {
@@ -392,11 +404,20 @@ impl State {
                         action: drag.action(target),
                     })?
                 }
+                Content::Address => {
+                    details.address = web::promised_address(&data);
+                    return None;
+                }
+                Content::Name => {
+                    details.name = web::detail(&data);
+                    return None;
+                }
                 Content::Picture { mime, name } => (!data.is_empty()).then(|| Event::DropData {
                     x,
                     y,
                     mime: mime.clone(),
-                    name: name.clone(),
+                    name: name.clone().or_else(|| details.name.take()),
+                    address: details.address.take(),
                     data,
                 })?,
                 Content::Link(format) => {
@@ -410,7 +431,7 @@ impl State {
             })
         });
         if event.is_none() && goes_on && choice + 1 < drag.choices.len() {
-            self.read_drop(drag, target, choice + 1);
+            self.read_drop(drag, target, choice + 1, details);
         } else {
             self.conclude_drop(&drag, target, event);
         }

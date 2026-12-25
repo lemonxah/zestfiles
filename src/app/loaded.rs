@@ -149,6 +149,9 @@ impl App {
         self.reload_showing(&folders, shown);
         self.effects.push(Effect::LoadPlaces);
 
+        if let Some(note) = done.note {
+            self.toast(ToastKind::Info, note);
+        }
         let failures = done.failed.len();
         match (&job.spec, &done.error) {
             (

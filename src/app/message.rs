@@ -41,6 +41,7 @@ use zestfiles_core::trash::TrashItem;
 use zestfiles_core::undo::{Change, Record};
 use zestfiles_core::vcs::Repository;
 use zestfiles_core::view::{GroupKey, SortKey};
+use zestfiles_core::web::SentPicture;
 use zestfiles_core::{Entry, Error, Progress};
 
 pub type PaneId = u64;
@@ -297,6 +298,7 @@ pub struct JobDone {
     pub touched: Vec<PathBuf>,
     pub unwritten: bool,
     pub again: Vec<Again>,
+    pub note: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -342,9 +344,8 @@ pub enum Dropped {
         title: Option<String>,
     },
     Data {
-        mime: String,
-        name: Option<String>,
-        data: Vec<u8>,
+        address: Option<String>,
+        picture: SentPicture,
     },
 }
 

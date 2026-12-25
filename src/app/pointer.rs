@@ -587,11 +587,10 @@ impl App {
                             self.link_dropped(folder, &url, title);
                         }
                     }
-                    Some(Dropped::Data { mime, name, data }) => {
+                    Some(Dropped::Data { address, picture }) => {
                         self.drop_drag();
                         if let Some(folder) = self.folder_for_drop(target) {
-                            let name = zestfiles_core::web::picture_name(&mime, name.as_deref());
-                            self.write_dropped(folder, name, data);
+                            self.picture_dropped(folder, address, picture);
                         }
                     }
                 }

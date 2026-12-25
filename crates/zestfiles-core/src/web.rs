@@ -20,6 +20,8 @@ const LONGEST_ADDRESS: usize = 16 * 1024;
 const LONGEST_NAME: usize = 200;
 const CHUNK: usize = 128 * 1024;
 const STALLED: Duration = Duration::from_secs(60);
+const STALLED_PICTURE: Duration = Duration::from_secs(15);
+const HEAD: usize = 64;
 const HEADERS: Duration = Duration::from_millis(500);
 const GLANCE: Duration = Duration::from_millis(2);
 const TICK: Timespec = Timespec {
@@ -51,7 +53,7 @@ const ARGUMENTS: [&str; 20] = [
     "-",
 ];
 const PAGES: [&str; 7] = ["asp", "aspx", "cgi", "do", "jsp", "php", "pl"];
-const EXTENSIONS: [(&str, &str); 24] = [
+const EXTENSIONS: [(&str, &str); 29] = [
     ("application/epub+zip", "epub"),
     ("application/gzip", "gz"),
     ("application/json", "json"),
@@ -65,11 +67,16 @@ const EXTENSIONS: [(&str, &str); 24] = [
     ("image/avif", "avif"),
     ("image/bmp", "bmp"),
     ("image/gif", "gif"),
+    ("image/heic", "heic"),
+    ("image/heif", "heif"),
     ("image/jpeg", "jpg"),
+    ("image/jxl", "jxl"),
     ("image/png", "png"),
     ("image/svg+xml", "svg"),
     ("image/tiff", "tiff"),
+    ("image/vnd.microsoft.icon", "ico"),
     ("image/webp", "webp"),
+    ("image/x-icon", "ico"),
     ("text/css", "css"),
     ("text/csv", "csv"),
     ("text/html", "html"),
@@ -174,11 +181,46 @@ fn with_extension(name: String, mime: &str) -> String {
     }
 }
 
-pub fn picture_name(mime: &str, name: Option<&str>) -> String {
-    let name = name
-        .and_then(sent_name)
-        .unwrap_or_else(|| "Dropped picture".into());
-    with_extension(name, mime)
+fn picture_type(extension: &str) -> Option<&'static str> {
+    let extension = match extension.to_ascii_lowercase().as_str() {
+        "jpeg" | "jpe" | "jfif" => "jpg".to_string(),
+        "tif" => "tiff".to_string(),
+        other => other.to_string(),
+    };
+    EXTENSIONS
+        .iter()
+        .find(|(mime, known)| mime.starts_with("image/") && *known == extension)
+        .map(|(mime, _)| *mime)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SentPicture {
+    pub mime: String,
+    pub name: Option<String>,
+    pub data: Vec<u8>,
+}
+
+impl SentPicture {
+    pub fn file_name(&self) -> String {
+        let name = self
+            .name
+            .as_deref()
+            .and_then(sent_name)
+            .unwrap_or_else(|| "Dropped picture".into());
+        let Some(wanted) = extension_for(&self.mime) else {
+            return name;
+        };
+        match extension(&name).and_then(picture_type) {
+            Some(mime) if mime.eq_ignore_ascii_case(&self.mime) => name,
+            Some(_) => {
+                let stem = name
+                    .rsplit_once('.')
+                    .map_or(name.as_str(), |(stem, _)| stem);
+                format!("{stem}.{wanted}")
+            }
+            None => format!("{name}.{wanted}"),
+        }
+    }
 }
 
 pub fn link_name(address: &str, title: Option<&str>) -> String {
@@ -402,7 +444,8 @@ impl Receiver<'_> {
         )
     }
 
-    fn receive(&self, mut from: ChildStdout, output: &mut File) -> Result<()> {
+    fn receive(&self, mut from: ChildStdout, output: &mut File) -> Result<Vec<u8>> {
+        let mut head = Vec::new();
         let mut chunk = vec![0; CHUNK];
         let mut done = 0;
         let mut heard = Instant::now();
@@ -440,6 +483,8 @@ impl Receiver<'_> {
                     output
                         .write_all(&chunk[..count])
                         .map_err(|error| ops::explain(self.file, error))?;
+                    let missing = HEAD.saturating_sub(head.len());
+                    head.extend_from_slice(&chunk[..count.min(missing)]);
                     done += count as u64;
                     heard = Instant::now();
                 }
@@ -452,17 +497,57 @@ impl Receiver<'_> {
             }
         }
         self.report(done);
-        Ok(())
+        Ok(head)
     }
 }
 
-pub fn save(
+#[derive(Debug)]
+pub struct Saved {
+    pub path: PathBuf,
+    pub change: Change,
+    pub note: Option<String>,
+}
+
+fn saved((path, change): (PathBuf, Change), note: Option<String>) -> Saved {
+    Saved { path, change, note }
+}
+
+pub fn save(task: &Task<'_>, curl: &Path, address: &str, folder: &Path) -> Result<Saved> {
+    save_within(task, curl, address, folder, STALLED, false).map(|file| saved(file, None))
+}
+
+pub fn save_picture(
     task: &Task<'_>,
-    curl: &Path,
+    curl: Result<PathBuf>,
     address: &str,
     folder: &Path,
-) -> Result<(PathBuf, Change)> {
-    save_within(task, curl, address, folder, STALLED)
+    picture: &SentPicture,
+) -> Result<Saved> {
+    let original =
+        curl.and_then(|curl| save_within(task, &curl, address, folder, STALLED_PICTURE, true));
+    let error = match original {
+        Ok(file) => return Ok(saved(file, None)),
+        Err(Error::Cancelled) => return Err(Error::Cancelled),
+        Err(error) => error,
+    };
+    let name = ops::allowed_name(task.drives, folder, &picture.file_name());
+    let file = ops::receive(folder, &name, |output, file| {
+        output
+            .write_all(&picture.data)
+            .map_err(|error| ops::explain(file, error))?;
+        Ok(name.clone())
+    })?;
+    let note = format!("{error}. The copy from the browser was saved");
+    Ok(saved(file, Some(note)))
+}
+
+fn picture_extension(mime: &str, head: &[u8]) -> Option<&'static str> {
+    extension_for(mime)
+        .filter(|extension| picture_type(extension).is_some())
+        .or_else(|| {
+            let format = image::guess_format(head).ok()?;
+            format.extensions_str().first().copied()
+        })
 }
 
 fn save_within(
@@ -471,18 +556,19 @@ fn save_within(
     address: &str,
     folder: &Path,
     stalled: Duration,
+    picture: bool,
 ) -> Result<(PathBuf, Change)> {
     let address = self::address(address)
         .ok_or_else(|| Error::Invalid("Only http and https addresses can be saved".into()))?;
     let label = ops::allowed_name(task.drives, folder, &name(&address));
-    ops::receive(folder, &label, |output, file| {
+    let received = ops::receive(folder, &label, |output, file| {
         let answer = Mutex::new(Answer::default());
         let mut program = Program::start(curl, &address)?;
         let (Some(data), Some(notes)) = (program.child.stdout.take(), program.child.stderr.take())
         else {
             return Err(problem("It could not be started"));
         };
-        let status = thread::scope(|scope| {
+        let (head, status) = thread::scope(|scope| {
             scope.spawn(|| read_answer(notes, &answer));
             let receiver = Receiver {
                 task,
@@ -496,7 +582,7 @@ fn save_within(
                 let _ = kill_process_group(program.group, Signal::KILL);
             }
             let status = program.child.wait();
-            received.and(status.map_err(problem))
+            Ok((received?, status.map_err(problem)?))
         })?;
         let answer = answer.into_inner().unwrap_or_else(PoisonError::into_inner);
         if !status.success() {
@@ -506,11 +592,23 @@ fn save_within(
                     .unwrap_or_else(|| format!("It stopped with {status}")),
             ));
         }
-        Ok(ops::allowed_name(
-            task.drives,
-            folder,
-            &answer.name(&address),
-        ))
+        let mut name = answer.name(&address);
+        if picture {
+            let Some(wanted) = picture_extension(&answer.mime, &head) else {
+                return Err(problem("The server sent something other than a picture"));
+            };
+            if extension(&name).and_then(picture_type).is_none() {
+                name = format!("{name}.{wanted}");
+            }
+        }
+        Ok(ops::allowed_name(task.drives, folder, &name))
+    });
+    received.map_err(|error| match error {
+        Error::Command { message, .. } => Error::Invalid(format!(
+            "“{label}” could not be saved from {}: {message}",
+            host(&address)
+        )),
+        error => error,
     })
 }
 
@@ -564,6 +662,14 @@ mod tests {
                 reply: self.reply.clone(),
                 for_all: false,
             }
+        }
+    }
+
+    fn sent(mime: &str, name: Option<&str>) -> SentPicture {
+        SentPicture {
+            mime: mime.into(),
+            name: name.map(str::to_string),
+            data: b"copy".to_vec(),
         }
     }
 
@@ -637,10 +743,29 @@ mod tests {
                 observer,
             };
             let curl = self.folder.path().join("curl");
-            let (path, change) = save(&task, &curl, address, &self.files())?;
+            Ok(self.saved(save(&task, &curl, address, &self.files())?).0)
+        }
+
+        fn saved(&self, saved: Saved) -> (String, Option<String>) {
+            let Saved { path, change, note } = saved;
             assert_eq!(change, Change::Created(path.clone()));
             assert_eq!(path.parent(), Some(self.files().as_path()));
-            Ok(path.file_name().unwrap().to_str().unwrap().to_string())
+            let name = path.file_name().unwrap().to_str().unwrap();
+            (name.to_string(), note)
+        }
+
+        fn save_picture(
+            &self,
+            curl: Result<PathBuf>,
+            address: &str,
+            picture: &SentPicture,
+        ) -> Result<(String, Option<String>)> {
+            let task = Task {
+                drives: &Drives::none(),
+                control: &Control::new(),
+                observer: &Watcher::new(&|_| {}),
+            };
+            save_picture(&task, curl, address, &self.files(), picture).map(|file| self.saved(file))
         }
 
         fn names(&self) -> Vec<String> {
@@ -748,14 +873,24 @@ mod tests {
 
     #[test]
     fn pictures_and_links_get_names() {
-        assert_eq!(picture_name("image/png", None), "Dropped picture.png");
-        assert_eq!(picture_name("image/x-new", None), "Dropped picture");
+        for (mime, name, expected) in [
+            ("image/png", "cat.jpg", "cat.png"),
+            ("image/png", "cat.PNG", "cat.PNG"),
+            ("image/jpeg", "cat.jpeg", "cat.jpeg"),
+            ("image/png", "cat 1.5", "cat 1.5.png"),
+            ("image/png", "cat.desktop", "cat.desktop.png"),
+            ("application/octet-stream", "cat.jpg", "cat.jpg"),
+        ] {
+            assert_eq!(sent(mime, Some(name)).file_name(), expected, "{name}");
+        }
+        assert_eq!(sent("image/png", None).file_name(), "Dropped picture.png");
+        assert_eq!(sent("image/x-new", None).file_name(), "Dropped picture");
         assert_eq!(
-            picture_name("application/octet-stream", Some("/tmp/a.webp")),
+            sent("application/octet-stream", Some("/tmp/a.webp")).file_name(),
             "a.webp"
         );
         assert_eq!(
-            picture_name("image/jpeg", Some("..")),
+            sent("image/jpeg", Some("..")).file_name(),
             "Dropped picture.jpg"
         );
         assert_eq!(
@@ -763,6 +898,104 @@ mod tests {
             "One - two: 1.5.url"
         );
         assert_eq!(link_name("https://a.example/b", None), "b.url");
+    }
+
+    #[test]
+    fn a_picture_of_a_page_is_fetched_from_its_address() {
+        for (headers, body, address, expected) in [
+            (
+                "HTTP/2 200\\r\\nContent-Type: image/jpeg\\r\\n",
+                "original",
+                "https://a.example/cat.jpg?size=full",
+                "cat.jpg",
+            ),
+            (
+                "HTTP/2 200\\r\\nContent-Type: image/webp\\r\\n",
+                "original",
+                "https://a.example/8f3a",
+                "8f3a.webp",
+            ),
+            (
+                "HTTP/2 200\\r\\nContent-Type: binary/octet-stream\\r\\n",
+                "GIF89a.",
+                "https://a.example/cat",
+                "cat.gif",
+            ),
+            (
+                "HTTP/2 200\\r\\nContent-Type: image/png\\r\\n",
+                "original",
+                "https://a.example/cat.desktop",
+                "cat.desktop.png",
+            ),
+        ] {
+            let desk = Desk::answering(headers, body);
+            let curl = Ok(desk.folder.path().join("curl"));
+            let picture = sent("image/png", Some("cat.jpg"));
+            let saved = desk.save_picture(curl, address, &picture).unwrap();
+            assert_eq!(saved, (expected.to_string(), None), "{headers}");
+            assert_eq!(desk.names(), [expected]);
+            let written = fs::read(desk.files().join(expected)).unwrap();
+            assert_eq!(written, body.as_bytes());
+        }
+    }
+
+    #[test]
+    fn the_copy_of_the_browser_is_kept_when_the_original_is_out_of_reach() {
+        let page = Desk::answering(
+            "HTTP/2 200\\r\\nContent-Type: text/html\\r\\n",
+            "<!DOCTYPE html>",
+        );
+        let refused = Desk::new("echo 'curl: (22) It returned error: 403' >&2; exit 22");
+        let missing = Desk::new("exit 1");
+        let installed = |desk: &Desk| Ok(desk.folder.path().join("curl"));
+        for (desk, curl, reason) in [
+            (&page, installed(&page), "other than a picture"),
+            (
+                &refused,
+                installed(&refused),
+                "a.example: It returned error: 403",
+            ),
+            (
+                &missing,
+                Err(Error::MissingProgram(CURL.into())),
+                "curl is not installed",
+            ),
+        ] {
+            let picture = sent("image/png", Some("cat.jpg"));
+            let (name, note) = desk
+                .save_picture(curl, "https://a.example/cat.jpg", &picture)
+                .unwrap();
+            assert_eq!(name, "cat.png");
+            let note = note.unwrap();
+            assert!(note.contains(reason), "{note}");
+            assert!(
+                note.ends_with(". The copy from the browser was saved"),
+                "{note}"
+            );
+            assert_eq!(desk.names(), ["cat.png"]);
+            assert_eq!(fs::read(desk.files().join("cat.png")).unwrap(), b"copy");
+        }
+    }
+
+    #[test]
+    fn a_cancelled_picture_is_not_saved() {
+        let desk = Desk::new("printf 'half'; exec sleep 40");
+        let control = Control::new();
+        let cancel = |_: &Progress| control.cancel();
+        let task = Task {
+            drives: &Drives::none(),
+            control: &control,
+            observer: &Watcher::new(&cancel),
+        };
+        let result = save_picture(
+            &task,
+            Ok(desk.folder.path().join("curl")),
+            "https://a.example/cat.jpg",
+            &desk.files(),
+            &sent("image/png", None),
+        );
+        assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+        assert!(desk.names().is_empty());
     }
 
     #[test]
@@ -864,7 +1097,10 @@ mod tests {
         let desk =
             Desk::new("printf 'half'; echo 'curl: (22) It returned error: 404' >&2; exit 22");
         let error = desk.save("https://a.example/b").unwrap_err();
-        assert_eq!(error.to_string(), "curl: It returned error: 404");
+        assert_eq!(
+            error.to_string(),
+            "“b” could not be saved from a.example: It returned error: 404"
+        );
         assert!(desk.names().is_empty());
         fs::remove_file(desk.folder.path().join("curl")).unwrap();
         let error = desk.save("https://a.example/b").unwrap_err();
@@ -906,6 +1142,7 @@ mod tests {
             "https://a.example/b",
             &desk.files(),
             Duration::from_millis(100),
+            false,
         )
         .unwrap_err();
         assert!(error.to_string().contains("nothing any more"), "{error}");
@@ -1010,7 +1247,7 @@ mod tests {
         };
         let curl = crate::process::find_program(CURL).unwrap();
         let save = || save(&task, &curl, &address, folder.path());
-        let (path, _) = save().unwrap();
+        let path = save().unwrap().path;
         assert_eq!(path, folder.path().join("real name.png"));
         assert_eq!(fs::read(&path).unwrap(), b"abcd");
         for expected in ["404", "file", "18|end|bytes|closed"] {
@@ -1047,7 +1284,7 @@ mod tests {
             let named = [
                 answer.name(&address),
                 name(&address),
-                picture_name("image/png", Some(text)),
+                sent("image/png", Some(text)).file_name(),
                 link_name(&address, Some(text)),
             ];
             for name in named {
