@@ -5,6 +5,7 @@ use iced::{Point, Task, window};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use zestfiles_core::web::SentPicture;
 use zestfiles_dnd::{Action, DragAndDrop, Event, Icon};
 
 #[derive(Clone, Default)]
@@ -61,10 +62,14 @@ pub fn translate(event: Event, scale: f32) -> DragMessage {
             y,
             mime,
             name,
+            address,
             data,
         } => DragMessage::DropOther {
             point: point(x, y),
-            dropped: Dropped::Data { mime, name, data },
+            dropped: Dropped::Data {
+                address,
+                picture: SentPicture { mime, name, data },
+            },
         },
         Event::SourceFinished { action } => DragMessage::Finished(action.map(from_action)),
     }
@@ -181,6 +186,7 @@ mod tests {
             y: 6.0,
             mime: "image/png".into(),
             name: None,
+            address: Some("https://a.example/b".into()),
             data: vec![1, 2],
         };
         let expected = [
@@ -189,9 +195,12 @@ mod tests {
                 title: Some("A".into()),
             },
             Dropped::Data {
-                mime: "image/png".into(),
-                name: None,
-                data: vec![1, 2],
+                address: Some("https://a.example/b".into()),
+                picture: SentPicture {
+                    mime: "image/png".into(),
+                    name: None,
+                    data: vec![1, 2],
+                },
             },
         ];
         for (event, expected) in [link, data].into_iter().zip(expected) {

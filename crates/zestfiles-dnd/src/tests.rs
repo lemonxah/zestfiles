@@ -969,15 +969,52 @@ fn links_and_pictures_of_browsers_are_delivered() {
         url: "https://a.example/b".into(),
         title: title.map(str::to_string),
     };
-    let picture = |mime: &str, name: Option<&str>| Event::DropData {
+    let promised = |text: &str| -> Reply {
+        let wide: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        bytes(&wide)
+    };
+    let from = |address: Option<&str>, mime: &str, name: Option<&str>| Event::DropData {
         x: 10.0,
         y: 20.0,
         mime: mime.into(),
         name: name.map(str::to_string),
+        address: address.map(str::to_string),
         data: b"\x89PNG\0\xff".to_vec(),
     };
+    let picture = |mime: &str, name: Option<&str>| from(None, mime, name);
     let data = bytes(b"\x89PNG\0\xff");
+    let address = "application/x-moz-file-promise-url";
+    let file_name = "application/x-moz-file-promise-dest-filename";
     let cases = [
+        (
+            vec![
+                (address, promised("https://a.example/c.jpg")),
+                (file_name, promised("c.jpg")),
+                ("image/png", data.clone()),
+                (url, bytes(&wide)),
+                (list, web_list.clone()),
+            ],
+            list,
+            from(Some("https://a.example/c.jpg"), "image/png", Some("c.jpg")),
+        ),
+        (
+            vec![
+                (address, promised("data:image/png;base64,AA")),
+                (file_name, Reply::Nothing),
+                ("image/png", data.clone()),
+            ],
+            "image/png",
+            picture("image/png", None),
+        ),
+        (
+            vec![
+                (address, promised("https://a.example/c.jpg")),
+                ("image/png", Reply::Nothing),
+                (url, bytes(&wide)),
+            ],
+            "image/png",
+            link(Some("A page")),
+        ),
         (
             vec![text.clone(), (url, bytes(&wide))],
             url,

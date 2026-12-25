@@ -77,6 +77,7 @@ pub enum Event {
         y: f64,
         mime: String,
         name: Option<String>,
+        address: Option<String>,
         data: Vec<u8>,
     },
     SourceFinished {

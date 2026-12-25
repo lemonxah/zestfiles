@@ -2,6 +2,8 @@ use super::App;
 use super::dialog::Dialog;
 use super::effect::{Effect, JobSpec};
 use std::path::PathBuf;
+use std::sync::Arc;
+use zestfiles_core::web::SentPicture;
 use zestfiles_core::{process, web};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -34,6 +36,25 @@ impl App {
         }));
     }
 
+    pub(super) fn picture_dropped(
+        &mut self,
+        folder: PathBuf,
+        address: Option<String>,
+        picture: SentPicture,
+    ) {
+        match address.as_deref().and_then(web::address) {
+            Some(address) => {
+                self.menu = None;
+                self.start_job(JobSpec::Download {
+                    address,
+                    folder,
+                    picture: Some(Arc::new(picture)),
+                });
+            }
+            None => self.write_dropped(folder, picture.file_name(), picture.data),
+        }
+    }
+
     pub(super) fn write_dropped(&mut self, parent: PathBuf, name: String, contents: Vec<u8>) {
         self.effects.push(Effect::NewFile {
             pane: self.pane().id,
@@ -59,6 +80,7 @@ impl App {
             self.start_job(JobSpec::Download {
                 address: dropped.address,
                 folder: dropped.folder,
+                picture: None,
             });
         } else {
             let name = web::link_name(&dropped.address, dropped.title.as_deref());

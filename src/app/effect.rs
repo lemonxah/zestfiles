@@ -113,6 +113,7 @@ pub enum JobSpec {
     Download {
         address: String,
         folder: PathBuf,
+        picture: Option<Arc<web::SentPicture>>,
     },
     Undo(Box<Record>),
     Redo(Box<Record>),
@@ -1021,6 +1022,7 @@ pub(super) fn empty_done() -> JobDone {
         touched: Vec::new(),
         unwritten: false,
         again: Vec::new(),
+        note: None,
     }
 }
 
@@ -1277,20 +1279,27 @@ fn job(
                 Err(error) => failed(error),
             }
         }
-        JobSpec::Download { address, folder } => {
-            match process::find_program(&env.curl)
-                .ok_or_else(|| Error::MissingProgram(web::CURL.into()))
-                .and_then(|curl| {
-                    let task = web::Task {
-                        drives: &env.drives,
-                        control,
-                        observer: &observer,
-                    };
-                    web::save(&task, &curl, &address, &folder)
-                }) {
-                Ok((path, change)) => JobDone {
-                    targets: vec![path],
-                    changes: vec![change],
+        JobSpec::Download {
+            address,
+            folder,
+            picture,
+        } => {
+            let task = web::Task {
+                drives: &env.drives,
+                control,
+                observer: &observer,
+            };
+            let curl = process::find_program(&env.curl)
+                .ok_or_else(|| Error::MissingProgram(web::CURL.into()));
+            let saved = match picture {
+                Some(picture) => web::save_picture(&task, curl, &address, &folder, &picture),
+                None => curl.and_then(|curl| web::save(&task, &curl, &address, &folder)),
+            };
+            match saved {
+                Ok(saved) => JobDone {
+                    targets: vec![saved.path],
+                    changes: vec![saved.change],
+                    note: saved.note,
                     ..empty_done()
                 },
                 Err(error) => failed(error),

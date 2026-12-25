@@ -3,6 +3,8 @@ use crate::state::{Offer, URI_LIST};
 const MOZ_URL: &str = "text/x-moz-url";
 const NETSCAPE_URL: &str = "_NETSCAPE_URL";
 const NAMED_FILE: &str = "application/octet-stream";
+const PROMISED_ADDRESS: &str = "application/x-moz-file-promise-url";
+const PROMISED_NAME: &str = "application/x-moz-file-promise-dest-filename";
 const PICTURES: [&str; 8] = [
     "image/png",
     "image/jpeg",
@@ -24,6 +26,8 @@ pub enum LinkFormat {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Content {
     Files,
+    Address,
+    Name,
     Picture { mime: String, name: Option<String> },
     Link(LinkFormat),
     Text,
@@ -33,6 +37,12 @@ pub enum Content {
 pub struct Choice {
     pub mime: String,
     pub content: Content,
+}
+
+impl Choice {
+    pub fn is_detail(&self) -> bool {
+        matches!(self.content, Content::Address | Content::Name)
+    }
 }
 
 pub fn choices(offer: &Offer) -> Vec<Choice> {
@@ -57,6 +67,14 @@ pub fn choices(offer: &Offer) -> Vec<Choice> {
         .iter()
         .find_map(|known| Some((offer.find(known)?, *known)))
     {
+        for (name, detail) in [
+            (PROMISED_ADDRESS, Content::Address),
+            (PROMISED_NAME, Content::Name),
+        ] {
+            if let Some(mime) = offer.find(name) {
+                found.push(choice(mime, detail));
+            }
+        }
         let content = Content::Picture {
             mime: known.into(),
             name: None,
@@ -128,6 +146,21 @@ pub fn link(format: LinkFormat, data: &[u8]) -> Option<(String, Option<String>)>
     Some((url, title))
 }
 
+pub fn detail(data: &[u8]) -> Option<String> {
+    let text = wide(data);
+    let text = text.trim_end_matches('\0').trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+pub fn promised_address(data: &[u8]) -> Option<String> {
+    detail(data).filter(|address| is_web(address))
+}
+
+fn is_little(data: &[u8]) -> bool {
+    let inner = data.split_last().map_or(data, |(_, inner)| inner);
+    data.len().is_multiple_of(2) && inner.iter().skip(1).step_by(2).any(|byte| *byte == 0)
+}
+
 fn wide(data: &[u8]) -> String {
     let units = |read: fn([u8; 2]) -> u16, data: &[u8]| {
         let units: Vec<u16> = data
@@ -143,6 +176,7 @@ fn wide(data: &[u8]) -> String {
         [0xfe, 0xff, rest @ ..] => units(u16::from_be_bytes, rest),
         [_, 0, ..] => units(u16::from_le_bytes, data),
         [0, _, ..] => units(u16::from_be_bytes, data),
+        _ if is_little(data) => units(u16::from_le_bytes, data),
         _ => String::from_utf8_lossy(data).into_owned(),
     }
 }
@@ -202,6 +236,11 @@ mod tests {
                 Content::Text
             ]
         );
+        assert_eq!(
+            order(&[PROMISED_NAME, "image/jpeg", "image/png", PROMISED_ADDRESS]),
+            [Content::Address, Content::Name, picture("image/png", None)]
+        );
+        assert_eq!(order(&[PROMISED_NAME, PROMISED_ADDRESS]), []);
         assert_eq!(order(&["text/plain"]), [Content::Text]);
         assert_eq!(order(&["text/html", "application/octet-stream"]), []);
     }
@@ -225,6 +264,28 @@ mod tests {
             link(LinkFormat::List, list),
             Some(("HTTPS://b.example/".into(), None))
         );
+    }
+
+    #[test]
+    fn names_and_addresses_of_promised_files_are_read() {
+        let wide =
+            |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+        for name in ["a b.jpg", "\u{5199}\u{771f}.jpg", "\u{e9}.png"] {
+            assert_eq!(detail(&wide(name)).as_deref(), Some(name));
+            assert_eq!(detail(&wide(&format!("{name}\0"))).as_deref(), Some(name));
+            assert_eq!(detail(name.as_bytes()).as_deref(), Some(name));
+            assert_eq!(
+                detail(format!("{name}\0").as_bytes()).as_deref(),
+                Some(name)
+            );
+        }
+        assert_eq!(detail(b""), None);
+        assert_eq!(detail(&wide(" ")), None);
+        let address = "https://a.example/\u{5199}.jpg";
+        assert_eq!(promised_address(&wide(address)).as_deref(), Some(address));
+        for other in ["data:image/png;base64,AA", "file:///etc/passwd", "blob:x"] {
+            assert_eq!(promised_address(&wide(other)), None);
+        }
     }
 
     #[test]

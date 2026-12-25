@@ -165,6 +165,23 @@ impl App {
         }
     }
 
+    fn update_free_space(&mut self) {
+        let devices = &self.sidebar.devices;
+        for pane in self.tabs.iter_mut().flat_map(|tab| tab.panes.iter_mut()) {
+            let Some((folder, shown)) = pane.folder().map(Path::to_path_buf).zip(pane.usage) else {
+                continue;
+            };
+            let found = devices
+                .iter()
+                .filter_map(|(device, usage)| Some((device.mount.as_ref()?, (*usage)?)))
+                .filter(|(mount, usage)| usage.total == shown.total && folder.starts_with(mount))
+                .max_by_key(|(mount, _)| mount.components().count());
+            if let Some((_, usage)) = found {
+                pane.usage = Some(usage);
+            }
+        }
+    }
+
     pub(super) fn devices_loaded(&mut self, devices: Vec<(Device, Option<Usage>)>) {
         let mut present: HashMap<PathBuf, HashSet<PathBuf>> = HashMap::new();
         for (device, _) in devices.iter().filter(|(device, _)| announced(device)) {
@@ -175,6 +192,7 @@ impl App {
         }
         self.sidebar.devices = devices;
         self.sidebar.drives.unreadable = false;
+        self.update_free_space();
         let Some(known) = self.sidebar.drives.known.replace(present.clone()) else {
             return;
         };
