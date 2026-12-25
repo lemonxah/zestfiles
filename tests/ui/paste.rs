@@ -518,6 +518,25 @@ fn commands_in_recent_depend_on_the_selected_files() {
 }
 
 #[test]
+fn recent_files_that_vanish_during_renaming_go_when_it_ends() {
+    let mut screen = recent_screen(plain());
+    let letter = screen.path("Documents/letter.txt");
+    let rows = screen.app.pane().len();
+    screen.select(&["beta.txt"]);
+    screen.key("f2");
+    screen.key("tab");
+    assert!(screen.app.pane().rename.is_some() && screen.app.pane().hold.is_some());
+    screen.app.start_job(JobSpec::Delete(vec![letter.clone()]));
+    screen.pump();
+    screen.settle();
+    assert!(!letter.exists());
+    assert_eq!(screen.app.pane().len(), rows);
+    screen.key("escape");
+    assert_eq!(screen.app.pane().len(), rows - 1);
+    unlock(&screen.path("locked"));
+}
+
+#[test]
 fn an_older_answer_about_read_only_folders_is_ignored() {
     let mut screen = recent_screen(plain());
     let (pane, generation) = (screen.app.pane().id, screen.app.pane().generation);
