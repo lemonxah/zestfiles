@@ -3,6 +3,7 @@ use crate::app::message::{
     DropAction, DropZone, Dropped, Failure, Generation, JobDone, JobId, JobMessage, Listing,
     Loaded, Message, OpenIn, PaneId, PaneMessage,
 };
+use crate::app::{defaults, media};
 use iced::Point;
 use iced::widget::Id;
 use std::collections::VecDeque;
@@ -15,6 +16,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use zestfiles_core::actions::Action;
 use zestfiles_core::apps::Apps;
+use zestfiles_core::apps::browser::Sources;
 use zestfiles_core::archive::{self, Compression, Destination};
 use zestfiles_core::clipboard::{self, Contents, Files};
 use zestfiles_core::config::{self, Config};
@@ -24,7 +26,7 @@ use zestfiles_core::nav::{self, Location};
 use zestfiles_core::network::{self, Attempt, Credentials, Share};
 use zestfiles_core::ops::{self, Conflict, Decision, Observer, OnFailure, Resolution, Transfer};
 use zestfiles_core::places::{self, Bookmark};
-use zestfiles_core::rename;
+use zestfiles_core::rename::{self, media::Wanted};
 use zestfiles_core::search::{self, Query};
 use zestfiles_core::session::{self, Session};
 use zestfiles_core::thumbs::{self, Thumbnailer};
@@ -170,6 +172,11 @@ pub enum Effect {
         name: String,
     },
     BulkRename(Vec<rename::Preview>),
+    ReadMedia {
+        paths: Vec<PathBuf>,
+        wanted: Wanted,
+        control: Control,
+    },
     Open(Vec<(PathBuf, String)>, Arc<Apps>, String),
     OpenWith(Box<apps::App>, Vec<PathBuf>, String),
     SetDefault(Vec<String>, String),
@@ -229,6 +236,9 @@ pub enum Effect {
     Checksums(PathBuf, Control),
     ToggleTag(Vec<PathBuf>, String),
     PreferencesLists,
+    Defaults {
+        set: bool,
+    },
     ImportThunar,
     Notify {
         title: String,
@@ -246,6 +256,7 @@ pub struct Env {
     pub recent_file: PathBuf,
     pub mimeapps_file: PathBuf,
     pub thunar_file: PathBuf,
+    pub programs: Sources,
     pub templates: PathBuf,
     pub trash: Trash,
     pub thumbnailer: Arc<Thumbnailer>,
@@ -267,6 +278,7 @@ impl Env {
             bookmarks_file: places::bookmarks_file(),
             recent_file: places::recent_file(),
             mimeapps_file: apps::user_mimeapps(),
+            programs: Sources::system(),
             thunar_file: places::config_dir().join("Thunar/uca.xml"),
             templates,
             trash: Trash::system(),
@@ -1072,6 +1084,11 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         Effect::BulkRename(previews) => loaded(Loaded::BulkRenamed(
             rename::apply(&previews).map_err(Failure::from),
         )),
+        Effect::ReadMedia {
+            paths,
+            wanted,
+            control,
+        } => media::work(&paths, wanted, &control, emit),
         Effect::Open(files, installed, terminal) => {
             if env.system {
                 match open(&files, &installed, &terminal, env) {
@@ -1439,6 +1456,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
                 Vec::new()
             },
         })),
+        Effect::Defaults { set } => defaults::work(set, env, emit),
         Effect::ImportThunar => {
             let result = std::fs::read_to_string(&env.thunar_file)
                 .map_err(|_| Error::Invalid("No Thunar actions were found".into()))

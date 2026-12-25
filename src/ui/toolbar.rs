@@ -1,5 +1,5 @@
 use crate::app::menu::{Menu, MenuMessage};
-use crate::app::message::Message;
+use crate::app::message::{Message, SidebarItem, SidebarMessage};
 use crate::app::toolbar::{Tool, commands};
 use crate::app::{App, TOOLBAR_HEIGHT, ids};
 use crate::ui::anchor::anchor;
@@ -8,6 +8,7 @@ use crate::ui::kit::{
 };
 use crate::ui::style::Style;
 use crate::ui::{fit, pathbar};
+use iced::mouse::Button;
 use iced::widget::{button, container, responsive, row, text, tooltip};
 use iced::{Alignment, Background, Length, Point, Rectangle};
 use zestfiles_core::config::ToolbarItem;
@@ -226,8 +227,15 @@ fn tool_button<'a>(style: Style, tool: Tool, labelled: bool) -> Element<'a> {
         title,
         on,
         message,
+        behind,
     } = tool;
-    let content = face(style, symbol, label, labelled, on, message);
+    let content =
+        anchor(face(style, symbol, label, labelled, on, message)).on_press(move |pressed, _| {
+            let target = behind.clone().filter(|_| pressed == Button::Middle)?;
+            Some(Message::Sidebar(SidebarMessage::OpenBehind(
+                SidebarItem::Place(target),
+            )))
+        });
     container(named(style, content, &title))
         .id(ids::tool(command))
         .into()

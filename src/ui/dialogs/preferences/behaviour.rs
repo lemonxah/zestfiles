@@ -1,3 +1,4 @@
+use super::defaults;
 use super::page::{Page, named, text};
 use crate::app::ids;
 use crate::ui::kit::{self, Element};
@@ -76,6 +77,7 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a> {
                 terminal(page),
             ],
         ),
+        defaults::view(page),
         page.group(
             "Files",
             vec![

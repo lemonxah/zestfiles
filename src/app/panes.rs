@@ -781,6 +781,19 @@ impl App {
         self.drag.take()
     }
 
+    pub(super) fn reload_listed(&mut self) {
+        let panes: Vec<PaneId> = self
+            .tabs
+            .iter()
+            .flat_map(|tab| &tab.panes)
+            .filter(|pane| pane.search.is_none())
+            .map(|pane| pane.id)
+            .collect();
+        for id in panes {
+            self.load(id);
+        }
+    }
+
     pub fn reload_all(&mut self) {
         let panes: Vec<PaneId> = self.tab().panes.iter().map(|pane| pane.id).collect();
         for id in panes {

@@ -16,6 +16,7 @@ pub struct Tool {
     pub title: String,
     pub on: bool,
     pub message: Option<Message>,
+    pub behind: Option<Location>,
 }
 
 pub const MODES: [(ViewMode, Command); 3] = [
@@ -129,6 +130,18 @@ impl App {
             },
             on,
             message: enabled.then_some(message),
+            behind: self.leads_to(command),
+        }
+    }
+
+    fn leads_to(&self, command: Command) -> Option<Location> {
+        let pane = self.pane();
+        match command {
+            Command::Back => pane.history.past().last().cloned(),
+            Command::Forward => pane.history.future().last().cloned(),
+            Command::Up => pane.location().parent(),
+            Command::Home => Some(Location::Path(self.env.home.clone())),
+            _ => None,
         }
     }
 

@@ -1,6 +1,7 @@
 mod actions;
 mod appearance;
 mod behaviour;
+mod defaults;
 mod page;
 mod shortcuts;
 mod sidebar;

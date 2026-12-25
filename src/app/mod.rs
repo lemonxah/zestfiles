@@ -1,13 +1,16 @@
 pub mod commands;
+pub mod defaults;
 pub mod dialog;
 mod dialogs;
 pub mod effect;
 pub mod files;
+mod folder_menu;
 pub mod ids;
 pub mod jobs;
 pub mod keys;
 pub mod layout;
 mod loaded;
+mod media;
 pub mod menu;
 pub mod menus;
 pub mod message;
@@ -35,6 +38,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 use zestfiles_core::Control;
 use zestfiles_core::apps::Apps;
+use zestfiles_core::apps::browser::FileBrowser;
 use zestfiles_core::clipboard::Files;
 use zestfiles_core::config::{Config, Section, StartIn};
 use zestfiles_core::devices::{Device, Usage};
@@ -154,6 +158,7 @@ pub struct App {
     pub toasts: Vec<Toast>,
     pub clipboard: Option<Files>,
     pub thumbs: HashMap<PathBuf, Thumb>,
+    pub file_browser: Option<FileBrowser>,
     pub drag: Option<Drag>,
     pub native_drag: bool,
     pub preview: Option<(PathBuf, Preview)>,
@@ -213,6 +218,7 @@ impl App {
             toasts: Vec::new(),
             clipboard: None,
             thumbs: HashMap::new(),
+            file_browser: None,
             drag: None,
             native_drag: false,
             preview: None,
@@ -449,6 +455,10 @@ impl App {
                 self.menu = None;
                 self.command(command);
             }
+            Message::Here(command) => {
+                self.menu = None;
+                self.command_here(command);
+            }
             Message::Key {
                 key,
                 modified,
@@ -475,6 +485,7 @@ impl App {
                         Effect::LoadDevices,
                         Effect::LoadShares,
                     ]);
+                    self.read_defaults();
                 } else {
                     self.modifiers = Modifiers::empty();
                 }
@@ -760,6 +771,16 @@ impl App {
         if !old.view.thumbnails && config.view.thumbnails {
             self.thumbs
                 .retain(|_, thumb| matches!(thumb, Thumb::Ready(..)));
+        }
+        if old.view.thumbnail_limit_mb != config.view.thumbnail_limit_mb
+            || old.view.remote_thumbnails != config.view.remote_thumbnails
+        {
+            self.thumbs.clear();
+        }
+        if !old.view.folder_counts && config.view.folder_counts
+            || !old.view.git_status && config.view.git_status
+        {
+            self.reload_listed();
         }
         self.thumbs_stale = true;
         if save {

@@ -135,7 +135,10 @@ impl App {
                     form: RenameForm::default(),
                     previews: Vec::new(),
                     problem: None,
+                    found: Default::default(),
+                    asked: Default::default(),
                 };
+                self.dialog_control = Default::default();
                 refresh_rename(&mut dialog);
                 self.dialogs.push(Dialog::BulkRename(Box::new(dialog)));
                 self.effects.push(Effect::Focus(ids::dialog()));
@@ -630,8 +633,12 @@ impl App {
 }
 
 pub(super) fn refresh_rename(dialog: &mut BulkRename) {
-    match zestfiles_core::rename::preview(&dialog.entries, &[dialog.form.rule()], dialog.form.part)
-    {
+    match zestfiles_core::rename::preview_with(
+        &dialog.entries,
+        &[dialog.form.rule()],
+        dialog.form.part,
+        &dialog.found,
+    ) {
         Ok(previews) => {
             dialog.previews = previews;
             dialog.problem = None;

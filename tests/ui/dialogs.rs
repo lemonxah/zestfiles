@@ -829,7 +829,7 @@ fn every_other_way_to_rename_has_its_fields() {
     pick(&mut screen, "Name and extension", 0, 3);
 
     pick(&mut screen, "Change case", 5, 7);
-    pick(&mut screen, "Last change", 2, 3);
+    pick(&mut screen, "Last change", 2, 4);
     fill(&mut screen, ids::dialog(), "%Y");
     let names = new_names(&screen);
     assert!(names[0].starts_with("alpha 2") && names[0].ends_with(".txt"));

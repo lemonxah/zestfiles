@@ -33,7 +33,9 @@ impl App {
             Some(Dialog::Failure { job, .. }) => {
                 self.answer(job, Answer::Recovery(OnFailure::Cancel));
             }
-            Some(Dialog::Properties(_) | Dialog::Connect(_)) => self.dialog_control.cancel(),
+            Some(Dialog::Properties(_) | Dialog::Connect(_) | Dialog::BulkRename(_)) => {
+                self.dialog_control.cancel();
+            }
             Some(Dialog::Preferences(mut preferences)) => {
                 if preferences.recording.take().is_some()
                     || preferences.action.take().is_some()
@@ -77,6 +79,18 @@ impl App {
             }
             DialogMessage::Submit => {
                 self.submit();
+                return;
+            }
+            DialogMessage::UseAsDefault => {
+                self.effects.push(Effect::Defaults { set: true });
+                return;
+            }
+            DialogMessage::FileBrowser(browser) => {
+                self.file_browser = Some(*browser);
+                return;
+            }
+            DialogMessage::Media(found) => {
+                self.media_read(*found);
                 return;
             }
             DialogMessage::ImportThunar => {
@@ -417,6 +431,8 @@ impl App {
                 }
                 rename.form = *form;
                 refresh_rename(rename);
+                self.effects
+                    .extend(super::media::request(rename, &self.dialog_control));
             }
             (Dialog::Compress(compress), message) => match message {
                 DialogMessage::Text(text) => {
@@ -685,6 +701,7 @@ impl App {
             Dialog::BulkRename(rename) => {
                 if rename.ready() {
                     self.dialogs.pop();
+                    self.dialog_control.cancel();
                     self.effects.push(Effect::BulkRename(rename.previews));
                 }
             }
