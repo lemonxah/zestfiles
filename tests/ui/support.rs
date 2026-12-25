@@ -245,6 +245,11 @@ impl Screen {
                     }));
                 }
                 Effect::StartDrag(_) | Effect::AcceptDrop(_) => {}
+                Effect::Window { size, .. } => {
+                    self.size = size;
+                    self.cache = None;
+                    self.dispatch(Message::Resized(size));
+                }
                 Effect::Exit => self.exited = true,
                 effect => self.runtime.run(effect),
             }

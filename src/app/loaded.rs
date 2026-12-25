@@ -188,7 +188,10 @@ impl App {
         }
         let long = self.now.duration_since(job.started).as_secs()
             >= self.config.behaviour.notify_after_seconds;
-        if long && !self.focused && self.config.behaviour.notify_after_seconds > 0 {
+        if (long || self.leaving.small)
+            && !self.focused
+            && self.config.behaviour.notify_after_seconds > 0
+        {
             self.effects.push(Effect::Notify {
                 title: match &done.error {
                     None if failures == 0 && !done.cancelled => "Finished".into(),

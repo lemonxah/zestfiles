@@ -658,7 +658,7 @@ impl App {
                     Confirm::EmptyTrash => {
                         self.start_job(JobSpec::EmptyTrash);
                     }
-                    Confirm::Close { .. } => self.handle(Message::CloseNow),
+                    Confirm::Close { .. } => self.keep_running(),
                 }
             }
             Dialog::New(new) => {
@@ -989,6 +989,7 @@ impl App {
                     conflict,
                     for_all: false,
                 });
+                self.tell_waiting(id);
             }
             JobMessage::Failed { path, text } => {
                 job.waiting = true;
@@ -997,10 +998,12 @@ impl App {
                     path,
                     text,
                 });
+                self.tell_waiting(id);
             }
             JobMessage::Question(question) => {
                 job.waiting = true;
                 self.ask(id, *question);
+                self.tell_waiting(id);
             }
             JobMessage::Queued(queued) => job.queued = queued,
             JobMessage::StartNow => job.start_now(),

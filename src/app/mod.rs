@@ -1,3 +1,4 @@
+pub mod closing;
 pub mod commands;
 pub mod dialog;
 mod dialogs;
@@ -174,6 +175,7 @@ pub struct App {
     scroll_stale: bool,
     session_stale: bool,
     pub closing: bool,
+    pub leaving: closing::Closing,
     awake: KeepAwake,
     effects: Vec<Effect>,
 }
@@ -233,6 +235,7 @@ impl App {
             scroll_stale: false,
             session_stale: false,
             closing: false,
+            leaving: closing::Closing::default(),
             awake: KeepAwake::No,
             effects: Vec::new(),
             env,
@@ -336,6 +339,9 @@ impl App {
     }
 
     pub fn title(&self) -> String {
+        if self.leaving.small {
+            return self.small_title();
+        }
         format!(
             "{} — zestfiles",
             self.pane().location().title(&self.env.home)
@@ -461,7 +467,11 @@ impl App {
                 text,
             } => {
                 self.modifiers = modifiers;
-                self.key(&key, &modified, modifiers, text.as_deref());
+                if self.leaving.small && self.dialogs.is_empty() {
+                    self.small_key(&key, &modified, modifiers);
+                } else {
+                    self.key(&key, &modified, modifiers, text.as_deref());
+                }
             }
             Message::Modifiers(modifiers) => {
                 self.modifiers = modifiers;
@@ -485,27 +495,18 @@ impl App {
                 }
             }
             Message::Opened(_) => {}
+            Message::From(_, message) => return self.handle(*message),
             Message::ListClosed => self.list_closed = true,
-            Message::CloseRequested => {
-                if self.jobs.is_empty() {
-                    self.close();
-                } else {
-                    let jobs = self.jobs.len();
-                    self.dialogs
-                        .retain(|dialog| !matches!(dialog, Dialog::Confirm(_)));
-                    self.dialogs
-                        .push(Dialog::Confirm(dialog::Confirm::Close { jobs }));
-                }
-            }
-            Message::CloseNow => {
-                for job in &mut self.jobs {
-                    job.control.cancel();
-                }
-                self.close();
-            }
+            Message::CloseRequested => self.close_requested(),
+            Message::CloseNow => self.stop_and_close(),
+            Message::KeepRunning => self.keep_running(),
+            Message::ShowFiles => self.show_files(),
             Message::Tick => {
                 let now = self.now;
-                self.toasts.retain(|toast| toast.expires > now);
+                let small = self.leaving.small;
+                self.toasts.retain(|toast| {
+                    toast.expires > now || (small && toast.kind == ToastKind::Error)
+                });
                 self.drag_waits();
                 self.pull_bands();
             }
@@ -602,6 +603,7 @@ impl App {
     }
 
     fn settle(&mut self) {
+        self.end_when_done();
         self.keep_awake();
         if self.closing {
             return;
@@ -639,9 +641,11 @@ impl App {
 
     fn close(&mut self) {
         self.closing = true;
-        self.store_session();
-        self.effects
-            .push(Effect::SaveSession(Box::new(self.session.clone())));
+        if !self.leaving.small {
+            self.store_session();
+            self.effects
+                .push(Effect::SaveSession(Box::new(self.session.clone())));
+        }
         self.effects.push(Effect::Exit);
     }
 

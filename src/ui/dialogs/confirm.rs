@@ -83,24 +83,32 @@ pub fn view<'a>(app: &'a App, confirm: &'a Confirm) -> Element<'a> {
                 "Close the window?".into(),
                 match running {
                     0 => "All tasks are finished.".into(),
-                    1 => "1 task is still running and will be stopped.".into(),
-                    many => format!("{many} tasks are still running and will be stopped."),
+                    1 => "1 task is still running.".into(),
+                    many => format!("{many} tasks are still running."),
                 },
             )
             .part_maybe((running > 0).then(|| Column::with_children(titles).spacing(4).into()))
+            .part_maybe((running > 0 && !app.leaving.small).then(|| {
+                kit::small(
+                    style,
+                    "When they keep running, a small window shows the progress.",
+                )
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+                .into()
+            }))
             .cancel(app)
-            .button(
+            .button_maybe(
                 app,
-                if running > 0 {
-                    "Stop and close"
-                } else {
-                    "Close"
-                },
-                if running > 0 {
-                    Look::Danger
-                } else {
-                    Look::Primary
-                },
+                running > 0,
+                "Stop and close",
+                Look::Danger,
+                Some(Message::CloseNow),
+            )
+            .button_maybe(
+                app,
+                running == 0 || !app.leaving.small,
+                if running > 0 { "Keep running" } else { "Close" },
+                Look::Primary,
                 submit,
             )
         }

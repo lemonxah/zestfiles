@@ -490,7 +490,7 @@ fn closing_with_a_running_task_asks_first() {
     let mut screen = single_clash();
     screen.send(Message::CloseRequested);
     assert!(screen.shows("Close the window?"));
-    assert!(screen.shows("1 task is still running and will be stopped."));
+    assert!(screen.shows("1 task is still running."));
     let title = screen.app.jobs[0].title.clone();
     assert!(screen.shows(&title));
     screen.click("Cancel");

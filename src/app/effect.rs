@@ -119,6 +119,10 @@ pub enum Effect {
     },
     StartDrag(Vec<PathBuf>),
     AcceptDrop(Option<DropAction>),
+    Window {
+        size: iced::Size,
+        small: bool,
+    },
     Exit,
 
     List {
@@ -380,6 +384,7 @@ pub struct Runtime {
     watches: Arc<Watches>,
     turns: Arc<Turns>,
     awake: Arc<Awake>,
+    last: Arc<(Mutex<usize>, Condvar)>,
     pub save_delay: Duration,
 }
 
@@ -394,6 +399,7 @@ impl Drop for Pending {
 
 const THUMB_WORKERS: usize = 6;
 const SAVE_DELAY: Duration = Duration::from_millis(400);
+const LAST: Duration = Duration::from_secs(3);
 pub const MOUNTS: &str = "/proc/self/mountinfo";
 pub const DISKS: &str = "/dev/disk/by-uuid";
 
@@ -428,6 +434,7 @@ impl Runtime {
             watches: Arc::default(),
             turns: Arc::default(),
             awake: Arc::default(),
+            last: Arc::default(),
         }
     }
 
@@ -518,6 +525,16 @@ impl Runtime {
                     job(id, spec, &control, &answers, &turn, &env, &emit);
                 });
             }
+            last @ (Effect::Notify { .. } | Effect::ClearClipboard) => {
+                *lock(&self.last.0) += 1;
+                let running = Pending(self.last.clone());
+                let (env, emit) = (self.env.clone(), self.emit.clone());
+                let watcher = self.watcher.clone();
+                self.background(move || {
+                    let _running = running;
+                    work(last, &env, &emit, &watcher);
+                });
+            }
             Effect::KeepAwake(what) => {
                 let (awake, env) = (self.awake.clone(), self.env.clone());
                 awake.want(what);
@@ -556,6 +573,12 @@ impl Runtime {
         self.saver.write(&self.env.config_file, &self.emit);
         self.saver.changed.notify_all();
         self.finish_saves();
+        let running = lock(&self.last.0);
+        drop(
+            self.last
+                .1
+                .wait_timeout_while(running, LAST, |running| *running > 0),
+        );
     }
 
     fn thumbnails(&self, wanted: Vec<(Entry, thumbs::Size)>) {
@@ -1006,6 +1029,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         | Effect::Locate { .. }
         | Effect::StartDrag(_)
         | Effect::AcceptDrop(_)
+        | Effect::Window { .. }
         | Effect::Exit
         | Effect::Job { .. }
         | Effect::KeepAwake(_)

@@ -18,6 +18,7 @@ pub mod preview;
 pub mod searchbar;
 pub mod shorten;
 pub mod sidebar;
+mod small;
 pub mod spinner;
 pub mod splitter;
 pub mod statusbar;
@@ -83,13 +84,18 @@ pub fn view(app: &App) -> Element<'_> {
         nothing()
     };
 
-    let main = column![
-        toolbar::view(app),
-        tabs::view(app),
-        row![sidebar, sidebar_edge, panes(app), preview_edge, preview].height(Length::Fill),
-        jobs::view(app),
-        status,
-    ];
+    let main: Element<'_> = if app.leaving.small {
+        small::view(app)
+    } else {
+        column![
+            toolbar::view(app),
+            tabs::view(app),
+            row![sidebar, sidebar_edge, panes(app), preview_edge, preview].height(Length::Fill),
+            jobs::view(app),
+            status,
+        ]
+        .into()
+    };
 
     stack![
         container(main)

@@ -49,20 +49,23 @@ pub fn view(app: &App) -> Element<'_> {
     if height == 0.0 {
         return nothing();
     }
+    container(column![kit::line(style), list(app)])
+        .width(Length::Fill)
+        .height(height)
+        .clip(true)
+        .style(move |_| filled(style.toolbar))
+        .into()
+}
+
+pub fn list(app: &App) -> Element<'_> {
     let jobs = app
         .jobs
         .iter()
         .filter(|job| job.visible(app.now))
         .map(|job| (job.id, entry(app, job)));
-    container(column![
-        kit::line(style),
-        kit::scroll(style, keyed_column(jobs)).id(list_id()),
-    ])
-    .width(Length::Fill)
-    .height(height)
-    .clip(true)
-    .style(move |_| filled(style.toolbar))
-    .into()
+    kit::scroll(app.style, keyed_column(jobs))
+        .id(list_id())
+        .into()
 }
 
 fn entry<'a>(app: &'a App, job: &'a Job) -> Element<'a> {

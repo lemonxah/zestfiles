@@ -21,7 +21,8 @@ pub struct Lock {
 impl Lock {
     pub fn is_held(&mut self) -> bool {
         match self.end.read(&mut [0]) {
-            Ok(_) => false,
+            Ok(0) => false,
+            Ok(_) => true,
             Err(error) => error.kind() == ErrorKind::WouldBlock,
         }
     }

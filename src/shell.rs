@@ -19,6 +19,7 @@ pub struct Shell {
     pub app: App,
     runtime: Runtime,
     drag: NativeDrag,
+    window: Option<window::Id>,
 }
 
 pub fn translate(event: &Event, status: event::Status, id: window::Id) -> Option<Message> {
@@ -88,7 +89,16 @@ impl Shell {
         let app = App::new(env, config, session, start);
         let drag = NativeDrag::default();
         drag.set_scale(app.config.appearance.scale);
-        (Self { app, runtime, drag }, receiver)
+        let window = None;
+        (
+            Self {
+                app,
+                runtime,
+                drag,
+                window,
+            },
+            receiver,
+        )
     }
 
     pub fn begin(&mut self, receiver: UnboundedReceiver<Message>) -> Task<Message> {
@@ -96,13 +106,31 @@ impl Shell {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
-        if let Message::Opened(id) = message {
-            return self.drag.connect(id, self.runtime.emit.clone());
-        }
+        let message = match message {
+            Message::Opened(id) => return self.opened(id),
+            Message::From(id, _) if self.window.is_some_and(|window| window != id) => {
+                return Task::none();
+            }
+            Message::From(_, message) => *message,
+            message => message,
+        };
         self.app.now = Instant::now();
         self.app.handle(message);
         self.drag.set_scale(self.app.config.appearance.scale);
         self.perform()
+    }
+
+    fn opened(&mut self, id: window::Id) -> Task<Message> {
+        let old = self.window.replace(id).filter(|old| *old != id);
+        let connect = if self.app.leaving.small {
+            Task::none()
+        } else {
+            self.drag.connect(id, self.runtime.emit.clone())
+        };
+        match old {
+            Some(old) => Task::batch([window::close(old), connect]),
+            None => connect,
+        }
     }
 
     fn perform(&mut self) -> Task<Message> {
@@ -171,6 +199,11 @@ impl Shell {
                 self.drag.accept(action);
                 Task::none()
             }
+            Effect::Window { size, small } => {
+                self.drag.disconnect();
+                let scale = self.app.config.appearance.scale;
+                window::open(settings(size, small, scale)).1.discard()
+            }
             Effect::Exit => {
                 self.runtime.finish();
                 self.drag.disconnect();
@@ -188,13 +221,35 @@ impl Shell {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        let events = event::listen_with(|event, status, id| translate(&event, status, id));
+        let events = event::listen_with(|event, status, id| {
+            translate(&event, status, id).map(|message| match message {
+                Message::Opened(_) => message,
+                message => Message::From(id, Box::new(message)),
+            })
+        });
         match self.app.tick_every() {
             Some(every) => {
                 Subscription::batch([events, iced::time::every(every).map(|_| Message::Tick)])
             }
             None => events,
         }
+    }
+}
+
+pub fn settings(size: Size, small: bool, scale: f32) -> window::Settings {
+    let fixed = small.then(|| Size::new(size.width * scale, size.height * scale));
+    window::Settings {
+        size,
+        min_size: Some(fixed.unwrap_or(Size::new(420.0, 300.0))),
+        max_size: fixed,
+        resizable: !small,
+        transparent: true,
+        exit_on_close_request: false,
+        platform_specific: window::settings::PlatformSpecific {
+            application_id: "zestfiles".into(),
+            ..window::settings::PlatformSpecific::default()
+        },
+        ..window::Settings::default()
     }
 }
 
@@ -240,16 +295,6 @@ pub fn run(start: Start) -> iced::Result {
     })
     .scale_factor(|shell: &Shell| shell.app.config.appearance.scale)
     .antialiasing(true)
-    .window(window::Settings {
-        size,
-        min_size: Some(Size::new(420.0, 300.0)),
-        transparent: true,
-        exit_on_close_request: false,
-        platform_specific: window::settings::PlatformSpecific {
-            application_id: "zestfiles".into(),
-            ..window::settings::PlatformSpecific::default()
-        },
-        ..window::Settings::default()
-    })
+    .window(settings(size, false, 1.0))
     .run()
 }

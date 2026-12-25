@@ -11,7 +11,7 @@ use zestfiles::app::jobs::Job;
 use zestfiles::app::message::{DropAction, JobMessage, Message};
 use zestfiles::app::questions::Asking;
 use zestfiles::app::{Start, ids};
-use zestfiles::ui::jobs;
+use zestfiles::ui::{jobs, toasts};
 use zestfiles_core::config::{Config, KeepAwake, OneAtATime};
 use zestfiles_core::devices::Usage;
 use zestfiles_core::drives::{Drives, Place};
@@ -549,7 +549,7 @@ fn a_long_job_is_announced_when_another_window_has_the_focus() {
         },
         |env| env.buses.session = bus.address(),
     );
-    let mut copy = |screen: &mut Screen, focused: bool, seconds: u64| {
+    let copy = |screen: &mut Screen, focused: bool, seconds: u64| {
         screen.send(Message::Focused(focused));
         let spec = JobSpec::Duplicate(vec![screen.path("a & <b>.txt")]);
         screen.app.start_job(spec);
@@ -569,6 +569,165 @@ fn a_long_job_is_announced_when_another_window_has_the_focus() {
     );
     screen.app.config.behaviour.notify_after_seconds = 0;
     assert_eq!(copy(&mut screen, false, 60).len(), 1);
+}
+
+fn busy(gate: &Gate, bus: Option<&Bus>) -> (Screen, u64) {
+    let mut screen = on(plain(), sample, |env| {
+        env.drives = gate.drives(mounted(vec![(env.home.join("Music"), usb("ext4"))]));
+        if let Some(bus) = bus {
+            env.buses.session = bus.address();
+        }
+    });
+    screen.impatient = true;
+    let id = start_copy(&mut screen, "alpha.txt", "Music");
+    pump(&mut screen, "the drive", |screen| {
+        screen.shows("Writing to the drive")
+    });
+    (screen, id)
+}
+
+fn opened(screen: &Screen) -> Vec<bool> {
+    screen
+        .performed
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Window { small, .. } => Some(*small),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn jobs_can_go_on_in_a_small_window() {
+    let gate = Gate::new();
+    let (mut screen, id) = busy(&gate, None);
+    let size = screen.app.window;
+    screen.select(&["beta.txt"]);
+    screen.key("ctrl+q");
+    assert!(screen.shows("1 task is still running."));
+    screen.key("enter");
+    assert_eq!(opened(&screen), [true]);
+    assert!(screen.app.window.width < size.width);
+    assert!(screen.shows("Writing to the drive") && screen.shows("1 task"));
+    assert!(!screen.shows("beta.txt"));
+    for key in ["delete", "shift+delete", "ctrl+a", "ctrl+x"] {
+        screen.key(key);
+    }
+    assert_eq!(screen.app.jobs.len(), 1);
+    assert!(screen.app.dialogs.is_empty() && screen.path("beta.txt").exists());
+    screen.key("ctrl+q");
+    assert!(screen.shows("Stop and close") && !screen.shows("Keep running"));
+    screen.click("Cancel");
+
+    screen.click("Show files");
+    assert_eq!(opened(&screen), [true, false]);
+    assert_eq!(screen.app.window, size);
+    assert!(screen.shows("beta.txt") && screen.shows("Writing to the drive"));
+    screen.send(Message::CloseRequested);
+    screen.click("Keep running");
+    gate.release();
+    pump(&mut screen, "the end of the program", |screen| {
+        screen.exited
+    });
+    assert!(!running(&screen, id));
+    assert_eq!(text(screen.path("Music/alpha.txt")), "alpha\n");
+    let session = zestfiles_core::session::load(&screen.app.env.session_file);
+    assert_eq!(session.width, size.width);
+}
+
+#[test]
+fn stopping_the_jobs_cleans_up_before_the_program_ends() {
+    let gate = Gate::new();
+    let mut screen = on(plain(), sample, |env| {
+        env.drives = gate.drives(mounted(vec![(env.home.join("Music"), usb("ext4"))]));
+    });
+    write(screen.path("Music/alpha.txt"), "old");
+    screen.impatient = true;
+    start_copy(&mut screen, "alpha.txt", "Music");
+    pump(&mut screen, "the question", |screen| {
+        !screen.app.dialogs.is_empty()
+    });
+    screen.send(Message::CloseRequested);
+    screen.click("Stop and close");
+    pump(&mut screen, "the end of the program", |screen| {
+        screen.exited
+    });
+    assert!(screen.app.jobs.is_empty() && screen.app.dialogs.is_empty());
+    assert_eq!(listing(screen.path("Music")), ["alpha.txt"]);
+    assert_eq!(text(screen.path("Music/alpha.txt")), "old");
+}
+
+#[test]
+fn a_job_that_does_not_stop_does_not_keep_the_window_forever() {
+    let mut screen = Screen::new();
+    let spec = JobSpec::EmptyTrash;
+    let job = Job::new(1, "Stuck".into(), spec, Instant::now()).0;
+    screen.app.jobs.push(job);
+    screen.send(Message::CloseRequested);
+    screen.click("Stop and close");
+    assert!(!screen.exited);
+    screen.later(Duration::from_secs(11));
+    assert!(screen.exited);
+}
+
+#[test]
+fn a_question_is_shown_in_the_small_window_and_announced() {
+    let Some(bus) = Bus::start(&[]) else {
+        return;
+    };
+    let gate = Gate::new();
+    let (mut screen, _) = busy(&gate, Some(&bus));
+    write(screen.path("Documents/beta.txt"), "old");
+    screen.send(Message::CloseRequested);
+    screen.click("Keep running");
+    screen.send(Message::Focused(false));
+    start_copy(&mut screen, "beta.txt", "Documents");
+    pump(&mut screen, "the question", |screen| {
+        screen.shows("“beta.txt” already exists")
+    });
+    pump(&mut screen, "the notification", |_| !bus.notes().is_empty());
+    assert_eq!(
+        bus.notes(),
+        [Note {
+            title: "Waiting for an answer".into(),
+            text: "Copy “beta.txt” to Documents".into()
+        }]
+    );
+    let window = iced::Rectangle::with_size(screen.app.window);
+    for label in ["Cancel", "Skip", "Replace", "Keep both"] {
+        let button = screen.text_at(label);
+        assert!(button.is_within(&window), "{label} {button:?}");
+    }
+    screen.click("Replace");
+    gate.release();
+    pump(&mut screen, "the end of the program", |screen| {
+        screen.exited
+    });
+    assert_eq!(text(screen.path("Documents/beta.txt")), "beta beta\n");
+}
+
+#[test]
+fn a_failure_keeps_the_small_window_until_it_is_read() {
+    let gate = Gate::new();
+    let (mut screen, _) = busy(&gate, None);
+    screen.send(Message::CloseRequested);
+    screen.click("Keep running");
+    let archive = screen.path("alpha.txt");
+    screen.app.start_job(JobSpec::Extract {
+        archive,
+        destination: zestfiles_core::archive::Destination::Here,
+        password: None,
+    });
+    gate.release();
+    pump(&mut screen, "both jobs", |screen| {
+        screen.app.jobs.is_empty()
+    });
+    screen.later(Duration::from_secs(60));
+    assert!(!screen.exited);
+    assert!(screen.shows("All tasks are finished"));
+    let toast = screen.app.toasts[0].id;
+    screen.click_id(toasts::close_id(toast));
+    assert!(screen.exited);
 }
 
 fn asked(question: Question) -> Dialog {
@@ -720,5 +879,46 @@ fn panel_pictures() {
             Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join(format!("target/pictures/panel-{theme}-{size}-{width}.png")),
         );
+    }
+}
+
+#[test]
+#[ignore = "writes pictures to target/pictures"]
+fn small_window_pictures() {
+    for (theme, size) in [("dark", 14.0), ("light", 24.0), ("light", 11.0)] {
+        let mut config = plain();
+        config.appearance.theme = theme.into();
+        config.appearance.font_size = size;
+        let mut screen = Screen::with(config, |home| {
+            sample(home);
+            write(home.join("Music/alpha.txt"), "old");
+        });
+        screen.system_icons();
+        start_copy(&mut screen, "beta.txt", "Music");
+        for number in 1..4 {
+            let spec = JobSpec::Transfer {
+                action: DropAction::Copy,
+                sources: vec!["/home/me/Holiday pictures".into()],
+                folder: "/run/media/me/STICK".into(),
+            };
+            let started = Instant::now() - Duration::from_secs(5);
+            let mut job = Job::new(number, spec.title(Path::new("/")), spec, started).0;
+            job.progress.total_bytes = 5 << 30;
+            job.progress.done_bytes = 2 << 30;
+            job.progress.current = "IMG_2034.JPG".into();
+            job.queued = number == 2;
+            screen.app.jobs.push(job);
+        }
+        let file = |name: &str| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("target/pictures/small-{name}-{theme}-{size}.png"))
+        };
+        screen.send(Message::CloseRequested);
+        screen.picture(file("ask"));
+        screen.click("Keep running");
+        screen.picture(file("jobs"));
+        start_copy(&mut screen, "alpha.txt", "Music");
+        screen.settle();
+        screen.picture(file("question"));
     }
 }
