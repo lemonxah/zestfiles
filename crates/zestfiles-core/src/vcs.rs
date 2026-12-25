@@ -271,7 +271,10 @@ impl Repository {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::File;
+    use std::os::unix::fs::PermissionsExt;
     use std::os::unix::fs::symlink;
+    use std::time::{Duration, UNIX_EPOCH};
     use tempfile::{TempDir, tempdir};
 
     fn records(lines: &[&str]) -> Vec<u8> {
@@ -730,5 +733,46 @@ mod tests {
                 assert!(path.starts_with("/repo") || path.is_absolute(), "{path:?}");
             }
         });
+    }
+
+    #[test]
+    fn looking_at_a_repository_writes_nothing() {
+        let Some(fixture) = Fixture::new() else {
+            return;
+        };
+        fixture.write("a.txt", "1\n");
+        fixture.commit();
+        let proof = fixture.root.parent().unwrap().join("proof");
+        let hook = ".git/hooks/post-index-change";
+        fixture.write(hook, &format!("#!/bin/sh\ntouch '{}'\n", proof.display()));
+        let hook = fixture.root.join(hook);
+        fs::set_permissions(&hook, PermissionsExt::from_mode(0o755)).unwrap();
+        let file = File::options()
+            .write(true)
+            .open(fixture.root.join("a.txt"))
+            .unwrap();
+        file.set_modified(UNIX_EPOCH + Duration::from_secs(1_000_000))
+            .unwrap();
+        let index = fixture.root.join(".git/index");
+        let before = fs::read(&index).unwrap();
+        assert_eq!(status(&fixture.read(""), "a.txt"), None);
+        assert_eq!(fs::read(&index).unwrap(), before);
+        assert!(!proof.exists());
+    }
+
+    #[test]
+    fn variables_that_name_another_repository_are_removed() {
+        let command = git(Path::new("/repo"));
+        for name in [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_CONFIG_PARAMETERS",
+        ] {
+            let removed = command
+                .get_envs()
+                .any(|(known, value)| known == name && value.is_none());
+            assert!(removed, "{name}");
+        }
     }
 }

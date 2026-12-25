@@ -1817,4 +1817,76 @@ mod tests {
             }
         });
     }
+
+    struct Counted {
+        inner: Cursor<Vec<u8>>,
+        read: std::rc::Rc<std::cell::Cell<usize>>,
+    }
+
+    impl Read for Counted {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            let count = self.inner.read(buffer)?;
+            self.read.set(self.read.get() + count);
+            Ok(count)
+        }
+    }
+
+    impl Seek for Counted {
+        fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+            self.inner.seek(position)
+        }
+    }
+
+    #[test]
+    fn a_picture_that_needs_too_much_memory_is_left_at_its_header() {
+        let chunk = |kind: &[u8; 4], data: &[u8]| {
+            let mut crc = flate2::Crc::new();
+            crc.update(kind);
+            crc.update(data);
+            let mut chunk = (data.len() as u32).to_be_bytes().to_vec();
+            chunk.extend(kind);
+            chunk.extend(data);
+            chunk.extend(crc.sum().to_be_bytes());
+            chunk
+        };
+        let file = |side: u32| {
+            let mut header = side.to_be_bytes().to_vec();
+            header.extend(side.to_be_bytes());
+            header.extend([8, 0, 0, 0, 0]);
+            let mut data = vec![0x78, 0x01];
+            for _ in 0..8 {
+                data.extend([0, 0xff, 0xff, 0, 0]);
+                data.extend([0; 0xffff]);
+            }
+            let mut png = PNG_SIGNATURE.to_vec();
+            png.extend(chunk(b"IHDR", &header));
+            png.extend(chunk(b"IDAT", &data));
+            png
+        };
+        let read = |side: u32| {
+            let read = std::rc::Rc::new(std::cell::Cell::new(0));
+            let source = Counted {
+                inner: Cursor::new(file(side)),
+                read: read.clone(),
+            };
+            assert!(decode(source, None, 64, &Control::default()).is_err());
+            read.get()
+        };
+        assert!(read(1000) > 256 * 1024);
+        assert!(read(30_000) < 64 * 1024);
+    }
+
+    #[test]
+    fn a_text_in_a_thumbnail_is_read_up_to_a_limit() {
+        let mut packed = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+        let zeros = vec![b'a'; 1 << 20];
+        for _ in 0..4 {
+            packed.write_all(&zeros).unwrap();
+        }
+        let mut data = b"Thumb::URI\0\0".to_vec();
+        data.extend(packed.finish().unwrap());
+        let (key, text) = read_text(b"zTXt", &data).unwrap();
+        assert_eq!(key, "Thumb::URI");
+        assert_eq!(text.len() as u64, MAX_TEXT);
+    }
 }

@@ -757,4 +757,17 @@ mod tests {
         assert!(deliver(&staging, &contents, &missing, &Layout::Spread).is_err());
         assert_eq!(names_in(&staging.files), ["a", "b"]);
     }
+
+    #[test]
+    fn a_failed_delivery_moves_everything_back() {
+        let (_folder, staging) = staging();
+        fs::write(staging.files.join("a"), b"one").unwrap();
+        let folder = staging.files.join("b/inner");
+        fs::create_dir_all(&folder).unwrap();
+        let result = deliver(&staging, &Contents::default(), &folder, &Layout::Spread);
+        assert!(result.is_err(), "{result:?}");
+        assert_eq!(names_in(&folder), Vec::<String>::new());
+        assert_eq!(names_in(&staging.files), ["a", "b"]);
+        assert_eq!(fs::read(staging.files.join("a")).unwrap(), b"one");
+    }
 }

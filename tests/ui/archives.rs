@@ -797,3 +797,50 @@ fn a_disk_image_is_mounted_from_its_menu() {
     )));
     assert_eq!(*screen.app.pane().location(), Location::Path(folder));
 }
+
+#[test]
+fn a_wrong_password_is_forgotten() {
+    let mut screen = Screen::with(plain(), |home| {
+        sample(home);
+        bundle(home, "locked.zip", Some("sesame"));
+    });
+    screen.open_file("locked.zip");
+    screen.open_file("top.txt");
+    enter(&mut screen, "wrong");
+    assert!(password(&screen).unwrap().wrong);
+    screen.key("escape");
+    assert!(password(&screen).is_none());
+    let locked = screen.path("locked.zip");
+    assert_eq!(screen.app.env.archives.password(&locked), None);
+    screen.open_file("top.txt");
+    assert!(password(&screen).is_some_and(|password| !password.wrong));
+}
+
+fn claim_size(archive: &Path, name: &str, size: u32) {
+    let mut bytes = fs::read(archive).unwrap();
+    let entry = (0..bytes.len())
+        .find(|at| {
+            let entry = &bytes[*at..];
+            entry.starts_with(b"PK\x01\x02")
+                && entry
+                    .get(46..)
+                    .is_some_and(|rest| rest.starts_with(name.as_bytes()))
+        })
+        .unwrap();
+    bytes[entry + 24..entry + 28].copy_from_slice(&size.to_le_bytes());
+    fs::write(archive, bytes).unwrap();
+}
+
+#[test]
+fn large_items_are_not_extracted_for_a_drag_to_other_programs() {
+    let mut screen = Screen::with(plain(), |home| {
+        files(home);
+        claim_size(&home.join("bundle.zip"), "top.txt", 300 << 20);
+    });
+    screen.open_file("bundle.zip");
+    screen.send(Message::Drag(DragMessage::Ready));
+    let docs = screen.file_point("docs");
+    drag(&mut screen, "top.txt", docs);
+    assert!(screen.app.drag.is_some() && screen.app.jobs.is_empty());
+    assert!(!screen.did(|effect| matches!(effect, Effect::Job { .. })));
+}

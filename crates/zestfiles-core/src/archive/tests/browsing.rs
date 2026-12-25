@@ -798,3 +798,20 @@ fn names_are_not_read_as_patterns() {
     assert_eq!(literal_pattern("^b\\?$"), "\\^b\\\\\\?\\$");
     assert_eq!(literal_pattern("plain ö.txt"), "plain ö.txt");
 }
+
+#[test]
+fn a_cache_folder_that_was_open_for_others_is_closed() {
+    if !has(&["bsdtar"]) {
+        return;
+    }
+    let base = folder();
+    let archive = write(base.path(), "a.tar", build_tar(&[tar_file("a", b"1")]));
+    let cache = base.path().join("cache");
+    fs::create_dir(&cache).unwrap();
+    fs::set_permissions(&cache, fs::Permissions::from_mode(0o777)).unwrap();
+    let visits = Visits::new(cache.clone());
+    let wanted = choice(&archive, "", &["a"]);
+    let fetched = visits.fetch(&wanted, true, None, &Control::default(), &skip());
+    assert_eq!(fetched.unwrap().0.len(), 1);
+    assert_eq!(fs::metadata(&cache).unwrap().mode() & 0o777, 0o700);
+}

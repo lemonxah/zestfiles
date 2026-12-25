@@ -550,22 +550,20 @@ fn ask(
     }
 }
 
+const PROBE: [&str; 9] = [
+    "-v",
+    "error",
+    "-protocol_whitelist",
+    "file",
+    "-print_format",
+    "json",
+    "-show_format",
+    "-show_streams",
+    "-i",
+];
+
 pub(crate) fn probe(path: &Path, control: &Control) -> Result<Option<Json>> {
-    let arguments = [
-        "-v",
-        "error",
-        "-protocol_whitelist",
-        "file",
-        "-print_format",
-        "json",
-        "-show_format",
-        "-show_streams",
-        "-i",
-    ];
-    Ok(
-        ask("ffprobe", &arguments, path, control)?
-            .and_then(|text| serde_json::from_str(&text).ok()),
-    )
+    Ok(ask("ffprobe", &PROBE, path, control)?.and_then(|text| serde_json::from_str(&text).ok()))
 }
 
 fn streams(probe: &Json) -> impl Iterator<Item = &Json> {
@@ -1447,5 +1445,40 @@ mod tests {
                 media_details(&probe, true);
             }
         });
+    }
+
+    #[test]
+    fn media_files_may_name_only_other_files() {
+        let limited = PROBE
+            .windows(2)
+            .any(|pair| pair == ["-protocol_whitelist", "file"]);
+        assert!(limited, "{PROBE:?}");
+        assert_eq!(PROBE.last(), Some(&"-i"));
+    }
+
+    #[test]
+    fn a_long_text_is_cut() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.txt");
+        fs::write(&path, "0123456789abcde\n".repeat(10_000)).unwrap();
+        let entry = crate::entry::read(&path).unwrap();
+        let preview = load(&entry, &Control::default()).unwrap();
+        let Content::Text { text, truncated } = preview.content else {
+            panic!("{preview:?}");
+        };
+        assert!(truncated);
+        assert_eq!(text.len(), 64 * 1024);
+    }
+
+    #[test]
+    fn details_of_huge_pictures_are_not_read() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.tif");
+        fs::write(&path, sample_exif()).unwrap();
+        let control = Control::default();
+        assert!(!exif_details(&path, &control).is_empty());
+        let file = fs::File::options().write(true).open(&path).unwrap();
+        file.set_len(EXIF_LIMIT + 1).unwrap();
+        assert!(exif_details(&path, &control).is_empty());
     }
 }

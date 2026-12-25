@@ -803,7 +803,13 @@ mod tests {
         );
         let arguments = desk.read("arguments");
         assert!(arguments.starts_with("--disable|"), "{arguments}");
-        for wanted in ["--proto|=http,https|", "--proto-redir|=http,https|"] {
+        for wanted in [
+            "--proto|=http,https|",
+            "--proto-redir|=http,https|",
+            "--fail|",
+            "--globoff|",
+            "--max-redirs|10|",
+        ] {
             assert!(arguments.contains(wanted), "{arguments}");
         }
         assert!(!arguments.contains("a.example"), "{arguments}");

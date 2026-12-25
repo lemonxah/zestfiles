@@ -377,4 +377,15 @@ mod tests {
         names.dedup();
         assert_eq!(names.len(), 5);
     }
+
+    #[test]
+    fn a_request_without_end_is_given_up() {
+        let (client, server) = UnixStream::pair().unwrap();
+        let accepting = thread::spawn(move || accept(server));
+        let chunk = vec![b' '; 1 << 20];
+        let mut client = client;
+        let sent = (0..80).take_while(|_| client.write_all(&chunk).is_ok());
+        assert!(sent.count() < 80);
+        assert_eq!(accepting.join().unwrap(), None);
+    }
 }
