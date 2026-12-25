@@ -1,11 +1,12 @@
 use crate::view::natural_key;
 use crate::{Control, Entry, Error, IoContext, Kind, Result, archive, process, thumbs};
+use chrono::{Datelike, NaiveDateTime};
 use exif::{In, Tag, Value};
 use flate2::read::GzDecoder;
 use quick_xml::events::{BytesStart, Event};
 use serde_json::Value as Json;
 use std::fs;
-use std::io::{BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Seek};
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
@@ -14,7 +15,7 @@ const TEXT_LIMIT: usize = 64 * 1024;
 const NAME_LIMIT: usize = 100;
 const ITEM_LIMIT: usize = 200;
 const HEADER_LIMIT: u64 = 256 * 1024;
-const EXIF_LIMIT: u64 = 64 * 1024 * 1024;
+pub(crate) const EXIF_LIMIT: u64 = 64 * 1024 * 1024;
 const TOOL_TIME: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug, PartialEq)]
@@ -138,7 +139,7 @@ fn is_text(mime: &str) -> bool {
         )
 }
 
-fn is_media(mime: &str) -> bool {
+pub(crate) fn is_media(mime: &str) -> bool {
     mime.starts_with("audio/")
         || mime.starts_with("video/")
         || matches!(
@@ -433,25 +434,32 @@ fn exif_details(path: &Path, control: &Control) -> Vec<(String, String)> {
             inner: file,
             control,
         });
-        let exif = exif::Reader::new()
-            .continue_on_error(true)
-            .read_from_container(&mut source)
-            .or_else(|error| error.distill_partial_result(|_| {}))
-            .ok()?;
-        Some(describe_exif(&exif))
+        Some(describe_exif(&read_exif(&mut source)?))
     })
     .unwrap_or_default()
 }
 
-fn describe_exif(exif: &exif::Exif) -> Vec<(String, String)> {
-    let value = |tag| exif.get_field(tag, In::PRIMARY).map(|field| &field.value);
-    let text = |tag| match value(tag)? {
+pub(crate) fn read_exif(source: &mut (impl BufRead + Seek)) -> Option<exif::Exif> {
+    exif::Reader::new()
+        .continue_on_error(true)
+        .read_from_container(source)
+        .or_else(|error| error.distill_partial_result(|_| {}))
+        .ok()
+}
+
+pub(crate) fn exif_text(exif: &exif::Exif, tag: Tag) -> Option<String> {
+    match &exif.get_field(tag, In::PRIMARY)?.value {
         Value::Ascii(parts) => {
             let text = one_line(&String::from_utf8_lossy(parts.first()?));
             (!text.is_empty()).then_some(text)
         }
         _ => None,
-    };
+    }
+}
+
+fn describe_exif(exif: &exif::Exif) -> Vec<(String, String)> {
+    let value = |tag| exif.get_field(tag, In::PRIMARY).map(|field| &field.value);
+    let text = |tag| exif_text(exif, tag);
     let number = |tag| {
         match value(tag)? {
             Value::Rational(parts) => Some(parts.first()?.to_f64()),
@@ -502,9 +510,14 @@ fn describe_exif(exif: &exif::Exif) -> Vec<(String, String)> {
     .collect()
 }
 
+pub(crate) fn exif_time(text: &str) -> Option<NaiveDateTime> {
+    NaiveDateTime::parse_from_str(text, "%Y:%m:%d %H:%M:%S")
+        .ok()
+        .filter(|time| (0..=9999).contains(&time.year()))
+}
+
 fn exif_date(text: &str) -> Option<String> {
-    let time = chrono::NaiveDateTime::parse_from_str(text, "%Y:%m:%d %H:%M:%S").ok()?;
-    Some(time.format("%Y-%m-%d %H:%M").to_string())
+    Some(exif_time(text)?.format("%Y-%m-%d %H:%M").to_string())
 }
 
 fn short_number(number: f64) -> String {
@@ -535,7 +548,7 @@ fn ask(
     }
 }
 
-fn probe(path: &Path, control: &Control) -> Result<Option<Json>> {
+pub(crate) fn probe(path: &Path, control: &Control) -> Result<Option<Json>> {
     let arguments = [
         "-v",
         "error",
@@ -601,16 +614,7 @@ fn media_details(probe: &Json, audio_only: bool) -> Vec<(String, String)> {
         .filter_map(|stream| stream["codec_name"].as_str())
         .map(codec_name)
         .collect();
-    let tag = |name: &str| {
-        std::iter::once(format)
-            .chain(streams(probe))
-            .filter_map(|part| part["tags"].as_object())
-            .flatten()
-            .filter(|(key, _)| key.eq_ignore_ascii_case(name))
-            .filter_map(|(_, value)| value.as_str())
-            .map(one_line)
-            .find(|text| !text.is_empty())
-    };
+    let tag = |name: &str| media_tag(probe, name);
     [
         ("Duration", number(&format["duration"]).map(duration)),
         (
@@ -628,6 +632,17 @@ fn media_details(probe: &Json, audio_only: bool) -> Vec<(String, String)> {
     .into_iter()
     .filter_map(|(label, value)| Some(detail(label, value?)))
     .collect()
+}
+
+pub(crate) fn media_tag(probe: &Json, name: &str) -> Option<String> {
+    std::iter::once(&probe["format"])
+        .chain(streams(probe))
+        .filter_map(|part| part["tags"].as_object())
+        .flatten()
+        .filter(|(key, _)| key.eq_ignore_ascii_case(name))
+        .filter_map(|(_, value)| value.as_str())
+        .map(one_line)
+        .find(|text| !text.is_empty())
 }
 
 fn codec_name(name: &str) -> String {

@@ -70,6 +70,7 @@ pub enum OpenIn {
 pub enum Message {
     Nothing,
     Command(Command),
+    Here(Command),
     Key {
         key: Key,
         modified: Key,

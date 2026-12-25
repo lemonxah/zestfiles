@@ -11,7 +11,8 @@ use iced::widget::{Column, Row, column, container, row};
 use iced::{Alignment, Length, Padding};
 use std::fmt;
 use zestfiles_core::format::count;
-use zestfiles_core::rename::{Case, DateSource, Part, Place, Preview, Problem};
+use zestfiles_core::rename::media::{LARGEST_PHOTO, Trouble};
+use zestfiles_core::rename::{Case, DateSource, Note, Part, Place, Preview, Problem};
 
 const SHOWN: usize = 200;
 const PROBLEMS_SHOWN: usize = 50;
@@ -39,10 +40,11 @@ const CASES: [Titled<Case>; 4] = [
     Titled(Case::Sentence, "Sentence case"),
 ];
 
-const DATES: [Titled<DateSource>; 3] = [
+const DATES: [Titled<DateSource>; 4] = [
     Titled(DateSource::Modified, "Last change"),
     Titled(DateSource::Created, "Creation"),
     Titled(DateSource::Now, "Today"),
+    Titled(DateSource::Taken, "Date taken"),
 ];
 
 const PLACES: [Titled<Place>; 3] = [
@@ -286,6 +288,11 @@ impl<'a> Fields<'a> {
                     "{name}, {ext}, {n} number, {n:3} number with 3 digits, {date}, {parent} folder"
                 )
                 .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                kit::small(
+                    self.style,
+                    "{taken} date of a photo, {title}, {artist}, {album}, {track:2} of music"
+                )
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
             ]
             .spacing(4)
             .into(),
@@ -311,6 +318,20 @@ fn problem_text(problem: &Problem) -> &str {
     }
 }
 
+fn note_text(note: Note) -> Option<String> {
+    let reason = match note {
+        Note::Unread => return None,
+        Note::Digitised => return Some("No date taken, the date of digitising is used".into()),
+        Note::Changed(None) => "No date taken".into(),
+        Note::Changed(Some(Trouble::TooLarge)) => {
+            format!("Larger than {} MiB", LARGEST_PHOTO >> 20)
+        }
+        Note::Changed(Some(Trouble::TooLong)) => "Reading took too long".into(),
+        Note::Changed(Some(Trouble::NoProgram)) => "Not readable".into(),
+    };
+    Some(format!("{reason}, the last change is used"))
+}
+
 fn change<'a>(style: Style, preview: &Preview) -> Element<'a> {
     let row_height = crate::app::dialog::list_row(style.size);
     let new = match (&preview.problem, preview.changed()) {
@@ -318,9 +339,16 @@ fn change<'a>(style: Style, preview: &Preview) -> Element<'a> {
         (None, true) => style.text,
         (None, false) => style.muted,
     };
-    let note: Element<'a> = match &preview.problem {
-        Some(problem) => kit::small(style, plain(problem_text(problem)))
-            .color(style.danger)
+    let note = match &preview.problem {
+        Some(problem) => Some((plain(problem_text(problem)), style.danger)),
+        None => preview
+            .note
+            .and_then(note_text)
+            .map(|text| (text, style.warning)),
+    };
+    let note: Element<'a> = match note {
+        Some((text, colour)) => kit::small(style, text)
+            .color(colour)
             .width(Length::FillPortion(1))
             .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
             .into(),
@@ -350,9 +378,13 @@ fn change<'a>(style: Style, preview: &Preview) -> Element<'a> {
 
 fn changes<'a>(style: Style, previews: &[Preview]) -> Element<'a> {
     let (first, rest) = previews.split_at(previews.len().min(SHOWN));
+    let noted = |preview: &&Preview| {
+        preview.problem.is_none() && preview.note.is_some_and(|note| note != Note::Unread)
+    };
     let broken: Vec<&Preview> = rest
         .iter()
         .filter(|preview| preview.problem.is_some())
+        .chain(rest.iter().filter(noted))
         .take(PROBLEMS_SHOWN)
         .collect();
     let hidden = rest.len() - broken.len();
@@ -400,13 +432,23 @@ pub fn view<'a>(app: &'a App, rename: &'a BulkRename) -> Element<'a> {
 
     let total = rename.previews.len();
     let problems = rename.problems();
-    let changing = format!(
+    let mut changing = format!(
         "{} of {} change",
         rename.changes(),
         count(total, "name", "names")
     );
+    let others = rename.other_dates();
+    if others > 0 {
+        changing += &format!(", {} with another date", count(others, "name", "names"));
+    }
+    let unread = rename.unread();
     let summary: Element<'a> = match &rename.problem {
         Some(text) => problem(style, text.as_str()),
+        None if unread > 0 => kit::muted(
+            style,
+            format!("Reading files, {} of {total} done", total - unread),
+        )
+        .into(),
         None if problems > 0 => problem(
             style,
             format!("{changing}, {}", count(problems, "problem", "problems")),
@@ -414,7 +456,7 @@ pub fn view<'a>(app: &'a App, rename: &'a BulkRename) -> Element<'a> {
         None => kit::muted(style, changing).into(),
     };
     let fields_height = style.size * 8.6 + 40.0;
-    let height = list_height(app, fields_height, total.clamp(3, ROWS)) + GAP;
+    let height = list_height(app, fields_height, (total + others).clamp(3, ROWS)) + GAP;
     frame(
         format!("Rename {}", count(rename.entries.len(), "item", "items")),
         640.0 * unit(style),

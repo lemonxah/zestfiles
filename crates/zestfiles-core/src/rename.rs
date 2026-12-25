@@ -2,11 +2,12 @@ use crate::search::pattern_error;
 use crate::undo::Change;
 use crate::{Entry, Error, IoContext, Result, entry};
 use chrono::format::{Item, StrftimeItems};
-use chrono::{DateTime, Datelike, Local, TimeDelta, Utc};
+use chrono::{DateTime, Datelike, FixedOffset, Local, Offset, TimeDelta, TimeZone, Utc};
 use regex::{Captures, Regex, RegexBuilder};
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use rustix::io::Errno;
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::fs;
@@ -16,6 +17,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use unicode_normalization::char::is_combining_mark;
+
+pub mod media;
+
+use media::{Found, Song, Trouble, Wanted};
 
 const MAX_NAME_BYTES: usize = 255;
 
@@ -47,6 +52,7 @@ pub enum DateSource {
     Modified,
     Created,
     Now,
+    Taken,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,12 +96,20 @@ pub enum Problem {
     Exists,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Note {
+    Unread,
+    Digitised,
+    Changed(Option<Trouble>),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Preview {
     pub path: PathBuf,
     pub old: String,
     pub new: String,
     pub problem: Option<Problem>,
+    pub note: Option<Note>,
 }
 
 impl Preview {
@@ -123,6 +137,11 @@ enum Field {
     Number(usize),
     Date,
     Parent,
+    Taken,
+    Title,
+    Artist,
+    Album,
+    Track(usize),
 }
 
 #[derive(Debug)]
@@ -155,6 +174,8 @@ struct Subject<'a> {
     stem: &'a str,
     extension: &'a str,
     now: DateTime<Local>,
+    found: &'a Found,
+    note: Cell<Option<Note>>,
 }
 
 fn invalid(message: impl Into<String>) -> Error {
@@ -236,7 +257,16 @@ fn local_time(time: SystemTime) -> Option<DateTime<Local>> {
         .then(|| utc.with_timezone(&Local))
 }
 
-fn format_date(time: DateTime<Local>, items: &[Item<'_>]) -> Option<String> {
+fn wall_time(time: chrono::NaiveDateTime) -> DateTime<FixedOffset> {
+    let offset = Local
+        .offset_from_local_datetime(&time)
+        .earliest()
+        .unwrap_or_else(|| Local.offset_from_utc_datetime(&time))
+        .fix();
+    DateTime::from_naive_utc_and_offset(time - offset, offset)
+}
+
+fn format_date(time: DateTime<FixedOffset>, items: &[Item<'_>]) -> Option<String> {
     let mut text = String::new();
     write!(text, "{}", time.format_with_items(items.iter())).ok()?;
     Some(text)
@@ -246,7 +276,7 @@ fn parse_date_format(format: &str) -> Result<Vec<Item<'_>>> {
     StrftimeItems::new(format)
         .parse()
         .ok()
-        .filter(|items| format_date(Local::now(), items).is_some())
+        .filter(|items| format_date(Local::now().fixed_offset(), items).is_some())
         .ok_or_else(|| invalid(format!("The date format \"{format}\" is not valid")))
 }
 
@@ -317,10 +347,18 @@ fn parse_template(template: &str) -> Result<Vec<Field>> {
             "date" => Field::Date,
             "parent" => Field::Parent,
             "n" => Field::Number(0),
+            "taken" => Field::Taken,
+            "title" => Field::Title,
+            "artist" => Field::Artist,
+            "album" => Field::Album,
+            "track" => Field::Track(0),
             _ => name
-                .strip_prefix("n:")
-                .and_then(|width| width.parse().ok())
-                .map(Field::Number)
+                .split_once(':')
+                .and_then(|(name, width)| match name {
+                    "n" => width.parse().ok().map(Field::Number),
+                    "track" => width.parse().ok().map(Field::Track),
+                    _ => None,
+                })
                 .ok_or_else(|| invalid(format!("The template has an unknown field {{{name}}}")))?,
         };
         fields.push(Field::Text(std::mem::take(&mut literal)));
@@ -389,21 +427,83 @@ fn compile(rule: &Rule) -> Result<Option<Step<'_>>> {
     }))
 }
 
+pub fn wanted(rule: &Rule) -> Wanted {
+    match rule {
+        Rule::Date { source, .. } => Wanted {
+            photos: *source == DateSource::Taken,
+            songs: false,
+        },
+        Rule::Template(template) => {
+            let fields = parse_template(template).unwrap_or_default();
+            Wanted {
+                photos: fields.iter().any(|field| matches!(field, Field::Taken)),
+                songs: fields.iter().any(|field| {
+                    matches!(
+                        field,
+                        Field::Title | Field::Artist | Field::Album | Field::Track(_)
+                    )
+                }),
+            }
+        }
+        _ => Wanted::default(),
+    }
+}
+
 impl Subject<'_> {
-    fn date(&self, source: DateSource) -> std::result::Result<DateTime<Local>, String> {
+    fn date(&self, source: DateSource) -> std::result::Result<DateTime<FixedOffset>, String> {
         match source {
-            DateSource::Now => Ok(self.now),
+            DateSource::Now => Ok(self.now.fixed_offset()),
             DateSource::Modified => self
                 .entry
                 .modified
                 .and_then(local_time)
+                .map(|time| time.fixed_offset())
                 .ok_or_else(|| "The date of the last change is not known".into()),
             DateSource::Created => self
                 .entry
                 .created
                 .and_then(local_time)
+                .map(|time| time.fixed_offset())
                 .ok_or_else(|| "The creation date is not known".into()),
+            DateSource::Taken => self.taken(),
         }
+    }
+
+    fn taken(&self) -> std::result::Result<DateTime<FixedOffset>, String> {
+        let photo = self.found.photos.get(&self.entry.path);
+        if let Some(time) = photo.and_then(|photo| photo.original) {
+            return Ok(wall_time(time));
+        }
+        if let Some(time) = photo.and_then(|photo| photo.digitised) {
+            self.note.set(Some(Note::Digitised));
+            return Ok(wall_time(time));
+        }
+        let trouble = photo.and_then(|photo| photo.trouble);
+        self.note.set(Some(Note::Changed(trouble)));
+        self.date(DateSource::Modified)
+    }
+
+    fn tag<'a, T>(
+        &'a self,
+        name: &str,
+        value: impl Fn(&'a Song) -> Option<T>,
+    ) -> std::result::Result<T, String> {
+        let song = self.found.songs.get(&self.entry.path);
+        song.and_then(value)
+            .ok_or_else(|| match song.and_then(|song| song.trouble) {
+                Some(Trouble::NoProgram) => {
+                    format!("ffprobe is not installed, it reads the {name}")
+                }
+                _ => format!("The {name} is not known"),
+            })
+    }
+
+    fn words<'a>(
+        &'a self,
+        name: &str,
+        value: impl Fn(&'a Song) -> Option<&'a String>,
+    ) -> std::result::Result<String, String> {
+        Ok(self.tag(name, value)?.replace('/', "-"))
     }
 
     fn fill(&self, fields: &[Field], text: &str) -> std::result::Result<String, String> {
@@ -427,6 +527,23 @@ impl Subject<'_> {
                     if let Some(folder) = self.entry.path.parent().and_then(Path::file_name) {
                         filled.push_str(&folder.to_string_lossy());
                     }
+                }
+                Field::Taken => {
+                    let date = self.taken()?;
+                    filled.push_str(&date.format("%Y-%m-%d").to_string());
+                }
+                Field::Title => {
+                    filled.push_str(&self.words("title", |song| song.title.as_ref())?);
+                }
+                Field::Artist => {
+                    filled.push_str(&self.words("artist", |song| song.artist.as_ref())?);
+                }
+                Field::Album => {
+                    filled.push_str(&self.words("album", |song| song.album.as_ref())?);
+                }
+                Field::Track(width) => {
+                    let track = self.tag("track number", |song| song.track)?;
+                    filled.push_str(&padded(track.into(), *width));
                 }
             }
         }
@@ -499,9 +616,10 @@ fn rewrite(
     steps: &[Step<'_>],
     part: Part,
     now: DateTime<Local>,
-) -> std::result::Result<String, String> {
+    found: &Found,
+) -> std::result::Result<(String, Option<Note>), String> {
     if entry.is_dir() && part == Part::Extension {
-        return Ok(old.to_string());
+        return Ok((old.to_string(), None));
     }
     let (stem, extension) = split(entry, old);
     let subject = Subject {
@@ -511,6 +629,8 @@ fn rewrite(
         stem,
         extension,
         now,
+        found,
+        note: Cell::default(),
     };
     let start = match part {
         Part::Name => stem,
@@ -524,13 +644,14 @@ fn rewrite(
         Part::Name if text.is_empty() => return Err("The name is empty".into()),
         Part::Name => (text.as_str(), extension),
         Part::Extension => (stem, text.as_str()),
-        Part::Both => return Ok(text),
+        Part::Both => return Ok((text, subject.note.get())),
     };
-    Ok(if extension.is_empty() {
+    let new = if extension.is_empty() {
         stem.to_string()
     } else {
         format!("{stem}.{extension}")
-    })
+    };
+    Ok((new, subject.note.get()))
 }
 
 fn name_problem(path: &Path, new: &str) -> Option<String> {
@@ -620,6 +741,19 @@ fn find_problems(previews: &mut [Preview]) {
 }
 
 pub fn preview(entries: &[Entry], rules: &[Rule], part: Part) -> Result<Vec<Preview>> {
+    preview_with(entries, rules, part, &Found::default())
+}
+
+pub fn preview_with(
+    entries: &[Entry],
+    rules: &[Rule],
+    part: Part,
+    found: &Found,
+) -> Result<Vec<Preview>> {
+    let wanted = rules
+        .iter()
+        .map(wanted)
+        .fold(Wanted::default(), Wanted::with);
     let now = Local::now();
     let steps: Vec<Step<'_>> = rules
         .iter()
@@ -630,15 +764,20 @@ pub fn preview(entries: &[Entry], rules: &[Rule], part: Part) -> Result<Vec<Prev
         .enumerate()
         .map(|(index, entry)| {
             let old = entry::display_name(&entry.path);
-            let (new, problem) = match rewrite(entry, &old, index, &steps, part, now) {
-                Ok(new) => (new, None),
-                Err(message) => (old.clone(), Some(Problem::Invalid(message))),
+            let (new, note, problem) = if found.has(&entry.path, wanted) {
+                match rewrite(entry, &old, index, &steps, part, now, found) {
+                    Ok((new, note)) => (new, note, None),
+                    Err(message) => (old.clone(), None, Some(Problem::Invalid(message))),
+                }
+            } else {
+                (old.clone(), Some(Note::Unread), None)
             };
             Preview {
                 path: entry.path.clone(),
                 old,
                 new,
                 problem,
+                note,
             }
         })
         .collect();
@@ -1346,6 +1485,7 @@ mod tests {
                 old: old.to_string(),
                 new: new.to_string(),
                 problem: None,
+                note: None,
             })
             .collect()
     }
@@ -1519,6 +1659,7 @@ mod tests {
                 old: old.into(),
                 new: new.into(),
                 problem: None,
+                note: None,
             })
             .into();
         let changes = apply(&list).unwrap();

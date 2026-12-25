@@ -5,6 +5,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 use zbus::blocking::{Connection, Proxy, fdo::DBusProxy};
+use zestfiles::app::defaults::running;
 use zestfiles::service::{Launch, NAME, PATH, run, serve};
 use zestfiles_core::process::find_program;
 use zestfiles_core::{Error, Result};
@@ -251,4 +252,27 @@ fn the_bus_starts_the_program_from_the_service_file() {
         assert!(answer.is_err());
         assert_eq!(std::fs::read_to_string(&seen).unwrap(), "--service\n");
     });
+}
+
+#[test]
+fn the_program_that_answers_is_found_without_starting_one() {
+    let folder = tempfile::tempdir().unwrap();
+    let seen = folder.path().join("seen");
+    let services = folder.path().join("services");
+    std::fs::create_dir(&services).unwrap();
+    std::fs::write(
+        services.join("any.service"),
+        format!(
+            "[D-BUS Service]\nName={NAME}\nExec=/bin/sh -c \"touch {}\"\n",
+            seen.display()
+        ),
+    )
+    .unwrap();
+    on_a_private_bus(Some((&services, &seen)), || {
+        assert_eq!(running(), None);
+        let service = Service::start(PATIENCE);
+        assert_eq!(running(), std::env::current_exe().ok());
+        assert!(service.is_running());
+    });
+    assert!(!seen.exists());
 }

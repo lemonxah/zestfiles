@@ -4,12 +4,14 @@ use std::path::PathBuf;
 use std::time::Instant;
 use zestfiles_core::Entry;
 use zestfiles_core::actions::Action;
+use zestfiles_core::apps::browser::FileBrowser;
 use zestfiles_core::archive::{Destination, Format};
 use zestfiles_core::devices::{Device, Usage};
 use zestfiles_core::keymap::Command;
 use zestfiles_core::network::{Credentials, Host, Protocol, Server};
 use zestfiles_core::ops::{Conflict, OnFailure, Resolution};
 use zestfiles_core::properties::{Checksums, Totals};
+use zestfiles_core::rename::media::{Found, Wanted};
 use zestfiles_core::rename::{Case, DateSource, Part, Place, Preview, Rule};
 use zestfiles_core::theme::Theme;
 
@@ -217,6 +219,8 @@ pub struct BulkRename {
     pub form: RenameForm,
     pub previews: Vec<Preview>,
     pub problem: Option<String>,
+    pub found: Found,
+    pub asked: Wanted,
 }
 
 impl BulkRename {
@@ -235,7 +239,7 @@ impl BulkRename {
     }
 
     pub fn ready(&self) -> bool {
-        self.problem.is_none() && self.changes() > 0 && self.problems() == 0
+        self.problem.is_none() && self.changes() > 0 && self.problems() == 0 && self.unread() == 0
     }
 }
 
@@ -574,6 +578,7 @@ pub enum DialogMessage {
     ForAll(bool),
     Recover(OnFailure),
     Rename(Box<RenameForm>),
+    Media(Box<Found>),
     CompressFormat(Format),
     CompressLevel(u32),
     CompressPassword(String),
@@ -608,6 +613,8 @@ pub enum DialogMessage {
         icon_themes: Vec<String>,
         fonts: Vec<String>,
     },
+    UseAsDefault,
+    FileBrowser(Box<FileBrowser>),
     ConfigFolder,
     DateFormat(String),
     Record(Option<Command>),

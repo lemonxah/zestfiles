@@ -20,6 +20,7 @@ use zestfiles::app::message::{DragMessage, DropZone, Message};
 use zestfiles::app::{App, Start, ids};
 use zestfiles::shell;
 use zestfiles::ui;
+use zestfiles_core::apps::browser::Sources;
 use zestfiles_core::config::Config;
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
@@ -80,6 +81,15 @@ pub fn test_env(root: &Path) -> Env {
         bookmarks_file: root.join("config/bookmarks"),
         recent_file: root.join("data/recently-used.xbel"),
         mimeapps_file: root.join("config/mimeapps.list"),
+        programs: Sources {
+            data: vec![root.join("data"), root.join("usr")],
+            mimeapps: vec![
+                root.join("config/test-mimeapps.list"),
+                root.join("config/mimeapps.list"),
+            ],
+            desktops: vec!["test".into()],
+            runtime: Some(root.join("run")),
+        },
         thunar_file: root.join("config/uca.xml"),
         templates: home.join("Templates"),
         trash: Trash::with(root.join("trash"), Vec::new()),

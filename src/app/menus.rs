@@ -148,7 +148,7 @@ impl App {
         self.entry_as(command, command.title())
     }
 
-    fn entry_as(&self, command: Command, label: &str) -> MenuEntry {
+    pub(super) fn entry_as(&self, command: Command, label: &str) -> MenuEntry {
         MenuEntry::Item {
             label: label.into(),
             icon: command_icon(command),
@@ -370,7 +370,7 @@ impl App {
         }
     }
 
-    fn new_file_menu(&self, writable: bool) -> MenuEntry {
+    pub(super) fn new_file_menu(&self, writable: bool) -> MenuEntry {
         let templates = places::templates(&self.env.templates);
         if templates.is_empty() || !writable {
             return self.entry_as(Command::NewFile, "New file").when(writable);
@@ -530,15 +530,15 @@ impl App {
             .journal
             .redo_label()
             .map(|label| format!("Redo {label}"));
-        let writable = self.pane().accepts_files();
-        vec![
+        let mut entries = vec![
             self.entry_for(Command::NewTab),
             self.entry_for(Command::NewWindow),
             self.entry_for(Command::ReopenTab)
                 .when(!self.closed.is_empty()),
             MenuEntry::Separator,
-            self.entry_for(Command::NewFolder).when(writable),
-            self.new_file_menu(writable),
+        ];
+        entries.extend(self.open_folder_menu());
+        entries.extend([
             MenuEntry::Separator,
             self.entry_as(Command::Undo, undo.as_deref().unwrap_or("Undo"))
                 .when(undo.is_some()),
@@ -560,12 +560,12 @@ impl App {
             self.view_menu(),
             self.entry_for(Command::SplitView),
             MenuEntry::Separator,
-            self.entry_for(Command::OpenTerminal),
             self.entry_as(Command::ConnectServer, "Connect to server…"),
             MenuEntry::Separator,
             self.entry_as(Command::Shortcuts, "Keyboard shortcuts"),
             self.entry_as(Command::Preferences, "Preferences"),
-        ]
+        ]);
+        entries
     }
 
     pub fn column_menu(&self) -> Vec<MenuEntry> {

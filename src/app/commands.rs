@@ -334,6 +334,7 @@ impl App {
             ..Preferences::default()
         }));
         self.effects.push(Effect::PreferencesLists);
+        self.read_defaults();
     }
 
     pub fn open_properties(&mut self, entries: Vec<Entry>) {
