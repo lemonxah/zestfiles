@@ -3,8 +3,9 @@ use super::dialog::{
     OpenWithDialog, RenameForm, list_row,
 };
 use super::effect::{Effect, JobSpec};
+use super::errands::{Errand, Purpose};
 use super::message::{DropAction, OpenIn, PaneId};
-use super::pane::InlineRename;
+use super::pane::{InlineRename, Status};
 use super::{App, Drag, Thumb, ToastKind, ids};
 use std::path::{Path, PathBuf};
 use zestfiles_core::apps::App as Program;
@@ -37,20 +38,19 @@ pub fn runnable(entry: &Entry) -> bool {
 }
 
 impl App {
-    fn entries_for(&self, paths: &[PathBuf]) -> Vec<Entry> {
+    pub fn open_paths(&mut self, paths: &[PathBuf]) {
         let pane = self.pane();
-        paths
-            .iter()
-            .filter_map(|path| {
-                pane.find(path)
-                    .cloned()
-                    .or_else(|| zestfiles_core::entry::read(path).ok())
-            })
-            .collect()
+        let known: Option<Vec<Entry>> = paths.iter().map(|path| pane.find(path).cloned()).collect();
+        match known {
+            Some(entries) => self.open_entries(entries),
+            None => self.ask(Errand::Read {
+                paths: paths.to_vec(),
+                purpose: Purpose::Open,
+            }),
+        }
     }
 
-    pub fn open_paths(&mut self, paths: &[PathBuf]) {
-        let entries = self.entries_for(paths);
+    pub(super) fn open_entries(&mut self, entries: Vec<Entry>) {
         let (folders, files): (Vec<Entry>, Vec<Entry>) =
             entries.into_iter().partition(Entry::is_dir);
         if files.len() == 1 && folders.is_empty() && runnable(&files[0]) {
@@ -130,7 +130,13 @@ impl App {
                     .push(Effect::SelectText(ids::rename(id), length));
             }
             _ => {
+                let remote = |folder: &Path| self.env.outside.is_remote(folder);
+                let known = self.pane().folder().is_some_and(remote).then(|| {
+                    let entries = self.pane().entries.iter();
+                    entries.map(|entry| entry.path.clone()).collect()
+                });
                 let mut dialog = BulkRename {
+                    known,
                     entries,
                     form: RenameForm::default(),
                     previews: Vec::new(),
@@ -195,11 +201,26 @@ impl App {
     }
 
     pub(super) fn new_item_in(&mut self, parent: PathBuf, kind: NewKind, sources: Vec<PathBuf>) {
-        let name = match kind {
-            NewKind::File => "New file.txt",
-            _ => "New folder",
-        };
-        let name = zestfiles_core::ops::free_name(&parent, name);
+        let pane = self.pane();
+        if pane.folder() == Some(&parent) && pane.status == Status::Ready && pane.search.is_none() {
+            let name = zestfiles_core::ops::free_name_among(kind.suggestion(), &pane.entries);
+            self.name_new_item(parent, kind, sources, name);
+        } else {
+            self.ask(Errand::Name {
+                parent,
+                kind,
+                sources,
+            });
+        }
+    }
+
+    pub(super) fn name_new_item(
+        &mut self,
+        parent: PathBuf,
+        kind: NewKind,
+        sources: Vec<PathBuf>,
+        name: String,
+    ) {
         let length = match kind {
             NewKind::File => name.chars().count() - 4,
             _ => usize::MAX,
@@ -221,7 +242,6 @@ impl App {
             return;
         };
         let name = zestfiles_core::entry::display_name(&template);
-        let name = zestfiles_core::ops::free_name(&parent, &name);
         self.effects.push(Effect::NewFile {
             pane: self.pane().id,
             parent,
@@ -343,16 +363,35 @@ impl App {
         self.pane()
             .selected()
             .into_iter()
-            .filter(|entry| !entry.is_dir() && archive::detect(&entry.path).is_some())
+            .filter(|entry| !entry.is_dir() && self.is_archive(&entry.path))
             .map(|entry| entry.path.clone())
             .collect()
+    }
+
+    fn is_archive(&self, path: &Path) -> bool {
+        if self.env.outside.is_remote(path) {
+            archive::is_named(path)
+        } else {
+            archive::detect(path).is_some()
+        }
+    }
+
+    fn is_file(&self, path: &Path) -> bool {
+        match self.pane().find(path) {
+            Some(entry) => !entry.is_dir(),
+            None => !self.env.outside.is_remote(path) && path.is_file(),
+        }
     }
 
     pub fn extract(&mut self, archives: Vec<PathBuf>, destination: &Destination) {
         let mut first: Vec<PathBuf> = Vec::new();
         for archive in archives {
             let volume = archive::first_volume(&archive);
-            let archive = if volume.is_file() { volume } else { archive };
+            let archive = if self.is_file(&volume) {
+                volume
+            } else {
+                archive
+            };
             if !first.contains(&archive) {
                 first.push(archive);
             }
@@ -374,7 +413,7 @@ impl App {
         let name = match sources.as_slice() {
             [] => return,
             [one] => {
-                if one.is_dir() {
+                if self.pane().find(one).is_some_and(Entry::is_dir) {
                     zestfiles_core::entry::display_name(one)
                 } else {
                     one.file_stem()
@@ -414,7 +453,15 @@ impl App {
         let Some(first) = paths.first() else {
             return;
         };
-        let mime = zestfiles_core::mime::for_path(first).to_string();
+        let mime = if self.env.outside.is_remote(first) {
+            let name = zestfiles_core::entry::display_name(first);
+            let kind = zestfiles_core::entry::Kind::File;
+            let entry = self.pane().find(first).map(|entry| entry.mime.clone());
+            entry.unwrap_or_else(|| zestfiles_core::mime::for_name(&name, kind))
+        } else {
+            zestfiles_core::mime::for_path(first)
+        }
+        .to_string();
         self.dialogs.push(Dialog::OpenWith(OpenWithDialog {
             selected: self.apps.default_for(&mime).map(|app| app.id.clone()),
             paths,
@@ -569,7 +616,7 @@ impl App {
             if !self.config.view.remote_thumbnails
                 && pane
                     .folder()
-                    .is_some_and(zestfiles_core::network::is_remote)
+                    .is_some_and(|folder| self.env.outside.is_remote(folder))
             {
                 continue;
             }
@@ -605,7 +652,7 @@ impl App {
                     && !entry.is_dir()
                     && (1..=limit).contains(&entry.size)
                     && (self.config.view.remote_thumbnails
-                        || !zestfiles_core::network::is_remote(&entry.path))
+                        || !self.env.outside.is_remote(&entry.path))
                     && self.env.thumbnailer.supports(&entry.mime)
                 {
                     wanted.push((entry.clone(), thumbs::Size::Normal));
@@ -630,8 +677,12 @@ impl App {
 }
 
 pub(super) fn refresh_rename(dialog: &mut BulkRename) {
-    match zestfiles_core::rename::preview(&dialog.entries, &[dialog.form.rule()], dialog.form.part)
-    {
+    let (rules, part) = ([dialog.form.rule()], dialog.form.part);
+    let previews = match &dialog.known {
+        Some(known) => zestfiles_core::rename::preview_among(known, &dialog.entries, &rules, part),
+        None => zestfiles_core::rename::preview(&dialog.entries, &rules, part),
+    };
+    match previews {
         Ok(previews) => {
             dialog.previews = previews;
             dialog.problem = None;

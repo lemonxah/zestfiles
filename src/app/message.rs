@@ -1,5 +1,6 @@
 use crate::app::dialog::DialogMessage;
 use crate::app::drives::DriveMessage;
+use crate::app::errands::ErrandMessage;
 use crate::app::menu::MenuMessage;
 use crate::app::pane::SearchForm;
 use crate::app::signin::SecretMessage;
@@ -113,6 +114,7 @@ pub enum Message {
     ToastOther(u64),
     Drives(DriveMessage),
     Secrets(SecretMessage),
+    Errand(ErrandMessage),
     Configure(Box<Config>),
     Loaded(Loaded),
 }
@@ -310,6 +312,7 @@ pub enum Loaded {
     },
     MissingPlaces(HashSet<PathBuf>),
     Devices(Vec<(Device, Option<Usage>)>),
+    Templates(Vec<PathBuf>),
     Shares(Vec<Share>),
     Settled(PathBuf),
     Hosts(Vec<Host>),

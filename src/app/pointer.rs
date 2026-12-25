@@ -1,8 +1,7 @@
 use super::effect::{Effect, JobSpec};
+use super::errands::{Errand, Purpose};
 use super::menu::Menu;
-use super::message::{
-    DragMessage, DropAction, DropZone, Dropped, Message, OpenIn, PaneId, SidebarMessage,
-};
+use super::message::{DragMessage, DropAction, DropZone, Dropped, OpenIn, PaneId};
 use super::pane::{Band, Press};
 use super::{App, Drag, DropTarget, ids};
 use crate::ui::pointer::{Kind, Pointer};
@@ -556,9 +555,26 @@ impl App {
         Some(target)
     }
 
+    fn carries_folder(&self) -> bool {
+        let Some(drag) = &self.drag else {
+            return false;
+        };
+        drag.paths.iter().any(|path| {
+            let known = self.tabs.iter().flat_map(|tab| &tab.panes);
+            match known.filter_map(|pane| pane.find(path)).next() {
+                Some(entry) => entry.is_dir(),
+                None => self.env.outside.is_remote(path) || path.is_dir(),
+            }
+        })
+    }
+
     fn drag_over(&mut self, target: Option<DropTarget>) {
         let modifiers = self.modifiers;
         let now = self.now;
+        let folders = target
+            .as_ref()
+            .is_some_and(|target| target.zone == DropZone::Bookmarks)
+            && self.carries_folder();
         let Some(drag) = &mut self.drag else {
             return;
         };
@@ -575,11 +591,7 @@ impl App {
             DropZone::Bookmarks => match &drag.over {
                 Some(over) if over.zone == DropZone::Bookmarks => drag.action,
                 _ if drag.paths.is_empty() => Some(DropAction::Link),
-                _ => drag
-                    .paths
-                    .iter()
-                    .any(|path| path.is_dir())
-                    .then_some(DropAction::Link),
+                _ => folders.then_some(DropAction::Link),
             },
             _ => {
                 let folder = target.folder.as_deref()?;
@@ -622,9 +634,10 @@ impl App {
                 self.start_job(JobSpec::Trash(paths));
             }
             DropZone::Bookmarks => {
-                for path in paths.into_iter().filter(|path| path.is_dir()) {
-                    self.handle(Message::Sidebar(SidebarMessage::AddBookmark(path)));
-                }
+                self.ask(Errand::Read {
+                    paths,
+                    purpose: Purpose::Bookmarks,
+                });
             }
             _ => {
                 let Some(folder) = target.folder.clone() else {

@@ -3,6 +3,7 @@ pub mod dialog;
 mod dialogs;
 pub mod drives;
 pub mod effect;
+pub mod errands;
 pub mod files;
 pub mod ids;
 pub mod jobs;
@@ -26,6 +27,7 @@ use crate::ui::icons::Icons;
 use crate::ui::style::Style;
 use dialog::Dialog;
 use effect::{Effect, Env, JobSpec, next_id};
+use errands::{Errand, Purpose, Reason, Waiting};
 use iced::keyboard::Modifiers;
 use iced::{Point, Size};
 use jobs::Job;
@@ -33,7 +35,7 @@ use menu::{Menu, MenuMessage};
 use message::{DropAction, DropZone, Failure, Message, PaneId, PaneMessage, SidebarItem};
 use pane::Pane;
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 use zestfiles_core::Control;
@@ -126,6 +128,7 @@ pub struct Sidebar {
     pub devices: Vec<(Device, Option<Usage>)>,
     pub drives: drives::Drives,
     pub vault: Option<bool>,
+    pub templates: Vec<PathBuf>,
     pub shares: Vec<Share>,
     pub hosts: Vec<Host>,
     pub support: Vec<Support>,
@@ -169,6 +172,7 @@ pub struct App {
     preview_control: Control,
     dialog_control: Control,
     saving: Option<Config>,
+    pub errands: Vec<Waiting>,
     pub window: Size,
     pub focused: bool,
     pub modifiers: Modifiers,
@@ -228,6 +232,7 @@ impl App {
             preview_control: Control::default(),
             dialog_control: Control::default(),
             saving: None,
+            errands: Vec::new(),
             focused: true,
             modifiers: Modifiers::empty(),
             cursor: Point::ORIGIN,
@@ -265,12 +270,11 @@ impl App {
             && self.config.behaviour.start_in == StartIn::LastSession;
         if restore {
             let saved = self.session.tabs.clone();
+            let home = self.env.home.clone();
             for tab in saved {
-                let location = self.parse(&tab.location);
-                self.add_tab(location);
+                self.open_text(&tab.location, &home, Reason::Restore, false);
                 if let Some(split) = tab.split {
-                    let location = self.parse(&split);
-                    self.add_pane(location);
+                    self.open_text(&split, &home, Reason::Restore, true);
                     if let Some(tab) = self.tabs.last_mut() {
                         tab.focused = 0;
                     }
@@ -281,10 +285,8 @@ impl App {
         let mut remote = Vec::new();
         for text in &start.locations {
             let current = std::env::current_dir().unwrap_or_else(|_| self.env.home.clone());
-            match nav::parse_input(text, &current, &self.env.home) {
-                Input::Location(location) => {
-                    self.add_tab(location);
-                }
+            match nav::guess(text, &current, &self.env.home) {
+                Input::Location(_) => self.open_text(text, &current, Reason::Start, false),
                 Input::File(path) => self.add_tab_showing(vec![path]),
                 Input::Remote(uri) => remote.push(uri),
                 Input::Missing(path) => {
@@ -315,25 +317,10 @@ impl App {
             self.connect(uri, None, message::OpenIn::Here);
         }
         if start.properties {
-            let entries: Vec<_> = start
-                .select
-                .iter()
-                .filter_map(|path| zestfiles_core::entry::read(path).ok())
-                .collect();
-            if !entries.is_empty() {
-                self.open_properties(entries);
-            }
-        }
-    }
-
-    fn parse(&self, text: &str) -> Location {
-        match nav::parse_input(text, &self.env.home, &self.env.home) {
-            Input::Location(location) => location,
-            Input::File(path) => Location::Path(
-                path.parent()
-                    .map_or_else(|| self.env.home.clone(), Path::to_path_buf),
-            ),
-            _ => Location::Path(self.env.home.clone()),
+            self.ask(Errand::Read {
+                paths: start.select,
+                purpose: Purpose::Properties,
+            });
         }
     }
 
@@ -589,6 +576,7 @@ impl App {
             }
             Message::Drives(message) => self.drive_message(message),
             Message::Secrets(message) => self.secret_message(message),
+            Message::Errand(message) => self.errand_message(message),
             Message::Configure(config) => self.configure(*config, true),
             Message::Loaded(loaded) => self.loaded(loaded),
         }
@@ -776,6 +764,19 @@ impl App {
         if !old.view.thumbnails && config.view.thumbnails {
             self.thumbs
                 .retain(|_, thumb| matches!(thumb, Thumb::Ready(..)));
+        }
+        let reads = |view: &zestfiles_core::config::View| {
+            (view.remote_thumbnails, view.folder_counts, view.git_status)
+        };
+        if reads(&old.view) != reads(&config.view) {
+            let panes: Vec<PaneId> = self
+                .tabs
+                .iter()
+                .flat_map(|tab| tab.panes.iter().map(|pane| pane.id))
+                .collect();
+            for id in panes {
+                self.load(id);
+            }
         }
         self.thumbs_stale = true;
         if save {

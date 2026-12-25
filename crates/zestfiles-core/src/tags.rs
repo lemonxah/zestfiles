@@ -1,3 +1,4 @@
+use crate::network::Reach;
 use crate::properties::is_virtual;
 use crate::{Control, Entry, Error, IoContext, Result, entry};
 use std::fs;
@@ -118,6 +119,7 @@ pub fn toggle(paths: &[&Path], tag: &str) -> Result<bool> {
 
 pub fn find(root: &Path, tag: &str, control: &Control) -> Result<Vec<Entry>> {
     let tag = tag.trim();
+    let reach = Reach::now();
     let mut found = Vec::new();
     let mut folders = vec![root.to_path_buf()];
     while let Some(folder) = folders.pop() {
@@ -131,7 +133,10 @@ pub fn find(root: &Path, tag: &str, control: &Control) -> Result<Vec<Entry>> {
                 continue;
             };
             let path = item.path();
-            if !(kind.is_dir() || kind.is_file()) || is_virtual(&path) {
+            if !(kind.is_dir() || kind.is_file())
+                || is_virtual(&path)
+                || kind.is_dir() && reach.place(&path).is_some()
+            {
                 continue;
             }
             if read(&path).iter().any(|known| known == tag)

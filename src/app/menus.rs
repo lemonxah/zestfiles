@@ -394,7 +394,11 @@ impl App {
     }
 
     fn new_file_menu(&self, writable: bool) -> MenuEntry {
-        let templates = places::templates(&self.env.templates);
+        let templates = if self.env.outside.is_remote(&self.env.templates) {
+            self.sidebar.templates.clone()
+        } else {
+            places::templates(&self.env.templates)
+        };
         if templates.is_empty() || !writable {
             return self.entry_as(Command::NewFile, "New file").when(writable);
         }

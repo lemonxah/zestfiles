@@ -255,7 +255,7 @@ These are the defaults for folders without a remembered view.
 | `details-icon-size` | `24` | Icon size in the details view, from 16 to 256 |
 | `columns` | `["name", "size", "type", "modified"]` | Columns of the details view. Each is a name, or `{ column = "size", width = 90 }` with a width from 40 to 1200. Names: `name`, `size`, `modified`, `created`, `accessed`, `type`, `extension`, `owner`, `group`, `permissions`, `link-target`, `location`, `git-status`. `name` is always shown |
 | `thumbnails` | `true` | Show thumbnails |
-| `remote-thumbnails` | `false` | Also make thumbnails in network folders |
+| `remote-thumbnails` | `false` | Also read thumbnails, item counts, tags and the contents of a selected folder in network folders and automounts |
 | `thumbnail-limit-mb` | `200` | No thumbnails for files larger than this, in MiB |
 | `git-status` | `true` | Show changes in git repositories |
 | `folder-counts` | `true` | Show the number of items of folders as their size |
@@ -452,6 +452,13 @@ Type an address into the location bar, or use "Connect to server" (`Ctrl+K`). Ad
 | PTP (cameras), AFC (iPhone) | the devices in the sidebar | gvfs-gphoto2, gvfs-afc |
 
 On Ubuntu they are all in gvfs-backends and gvfs-fuse, and SFTP needs openssh-client.
+
+A server that does not answer does not stop the window. A folder on it shows "Loading" and can be left, and other commands show "Waiting for" with a button to cancel them. When a folder contains a link to such a server or the place where it is mounted, the folder is listed after a second with an entry without size and date. A drive or server that does not answer shows no free space. Limits:
+
+- A search that comes to such a server keeps running until it is stopped.
+- A job that copies from or to it ends when the server answers again or the system gives up.
+- Files with a tag are not searched on servers.
+- Folders on servers are not watched. Press `F5` to see changes that other programs made.
 
 The network section also lists network entries of `/etc/fstab`, mounted network folders, hosts in `~/.ssh/config`, servers that Avahi finds, and saved servers. Passwords are not written to the settings file.
 

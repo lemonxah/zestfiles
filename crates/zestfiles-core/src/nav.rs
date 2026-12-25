@@ -100,6 +100,16 @@ pub fn parse_input(text: &str, current: &Path, home: &Path) -> Input {
     parse_with(text, current, home, &|name| std::env::var_os(name))
 }
 
+pub fn guess(text: &str, current: &Path, home: &Path) -> Input {
+    let unseen = |path| Input::Location(Location::Path(path));
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return unseen(normalise(current));
+    }
+    special(trimmed, &unseen)
+        .unwrap_or_else(|| unseen(normalise(&current.join(in_home(trimmed, home)))))
+}
+
 type Variables<'a> = &'a dyn Fn(&str) -> Option<OsString>;
 
 fn parse_with(text: &str, current: &Path, home: &Path, variables: Variables) -> Input {
@@ -107,7 +117,7 @@ fn parse_with(text: &str, current: &Path, home: &Path, variables: Variables) -> 
     if trimmed.is_empty() {
         return Input::Location(Location::Path(normalise(current)));
     }
-    if let Some(input) = special(trimmed) {
+    if let Some(input) = special(trimmed, &examine) {
         return input;
     }
     let literal = |text: &str| normalise(&current.join(in_home(text, home)));
@@ -134,7 +144,7 @@ fn parse_with(text: &str, current: &Path, home: &Path, variables: Variables) -> 
     Input::Missing(unquoted.map_or_else(|| expanded(trimmed), expanded))
 }
 
-fn special(text: &str) -> Option<Input> {
+fn special(text: &str, examine: &dyn Fn(PathBuf) -> Input) -> Option<Input> {
     let (scheme, rest) = text.split_once(':')?;
     let scheme = scheme.to_ascii_lowercase();
     let location = match scheme.as_str() {
@@ -142,7 +152,7 @@ fn special(text: &str) -> Option<Input> {
         "trash" if is_root(rest) => Location::Trash,
         "recent" if is_root(rest) => Location::Recent,
         "network" if is_root(rest) => Location::Network,
-        "file" if rest.starts_with('/') => return Some(file_uri(text, rest)),
+        "file" if rest.starts_with('/') => return Some(file_uri(text, rest, examine)),
         remote if REMOTE_SCHEMES.contains(&remote) && rest.starts_with("//") => {
             return Some(Input::Remote(text.to_string()));
         }
@@ -155,7 +165,7 @@ fn is_root(rest: &str) -> bool {
     rest.is_empty() || rest.starts_with('/')
 }
 
-fn file_uri(text: &str, rest: &str) -> Input {
+fn file_uri(text: &str, rest: &str, examine: &dyn Fn(PathBuf) -> Input) -> Input {
     let path = match rest.strip_prefix("//") {
         Some(rest) => {
             let (host, _) = rest.split_once('/').unwrap_or((rest, ""));
@@ -271,7 +281,7 @@ fn complete_with(text: &str, current: &Path, home: &Path, variables: Variables) 
     if text == "~" {
         return vec!["~/".into()];
     }
-    if text.is_empty() || special(text).is_some() {
+    if text.is_empty() || special(text, &Input::File).is_some() {
         return Vec::new();
     }
     let (folder, typed) = text.split_at(text.rfind('/').map_or(0, |slash| slash + 1));
@@ -409,6 +419,31 @@ mod tests {
         home: PathBuf,
     }
 
+    #[test]
+    fn a_guess_does_not_look_at_the_disk() {
+        let fixture = fixture();
+        let home = &fixture.home;
+        let place = |path: PathBuf| Input::Location(Location::Path(path));
+        for (text, path) in [
+            ("", home.join("Documents")),
+            ("work", home.join("Documents/work")),
+            ("nowhere/../x", home.join("Documents/x")),
+            ("~/nowhere", home.join("nowhere")),
+            ("~", home.clone()),
+            ("/nas/gone", "/nas/gone".into()),
+            ("file:///nas/a%20b", "/nas/a b".into()),
+            ("//nas/share", "/nas/share".into()),
+        ] {
+            assert_eq!(fixture.guess(text), place(path), "{text}");
+        }
+        assert_eq!(fixture.guess("trash:///"), Input::Location(Location::Trash));
+        assert_eq!(
+            fixture.guess("smb://nas/x"),
+            Input::Remote("smb://nas/x".into())
+        );
+        assert!(matches!(fixture.guess("file://other/x"), Input::Missing(_)));
+    }
+
     fn fixture() -> Fixture {
         let temporary = tempdir().unwrap();
         let root = temporary.path().canonicalize().unwrap();
@@ -440,6 +475,10 @@ mod tests {
                 _ => None,
             };
             parse_with(text, &self.home, &self.home, &variables)
+        }
+
+        fn guess(&self, text: &str) -> Input {
+            guess(text, &self.home.join("Documents"), &self.home)
         }
 
         fn complete(&self, text: &str) -> Vec<String> {

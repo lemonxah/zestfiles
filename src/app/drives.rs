@@ -3,12 +3,14 @@ use super::message::{Failure, FailureKind, Message, OpenIn, SidebarItem, Sidebar
 use super::{App, ToastKind};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 use zestfiles_core::Control;
 use zestfiles_core::config::OnConnect;
 use zestfiles_core::devices::{self, Device, Usage};
 use zestfiles_core::format::count;
 use zestfiles_core::nav::Location;
+use zestfiles_core::network::{PATIENCE, within};
 
 const TURN: Duration = Duration::from_millis(400);
 const SETTLING: Duration = Duration::from_secs(10);
@@ -64,6 +66,24 @@ fn names(volumes: &[Device]) -> Option<(String, &'static str)> {
     } else {
         let more = count(rest.len(), "more volume", "more volumes");
         (format!("{} and {more}", first.label), "are")
+    })
+}
+
+pub(super) fn usages(devices: &[Device]) -> Vec<Option<Usage>> {
+    let ask = |device: &Device| {
+        let mount = device.mount.clone()?;
+        let place = mount.clone();
+        within(&place, PATIENCE, move || devices::usage(&mount).ok()).flatten()
+    };
+    thread::scope(|scope| {
+        let asked: Vec<_> = devices
+            .iter()
+            .map(|device| scope.spawn(move || ask(device)))
+            .collect();
+        asked
+            .into_iter()
+            .map(|usage| usage.join().ok().flatten())
+            .collect()
     })
 }
 

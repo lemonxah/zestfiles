@@ -1,4 +1,5 @@
 use crate::app::message::{DropAction, Failure, JobId, PaneId};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Instant;
 use zestfiles_core::Entry;
@@ -62,6 +63,15 @@ impl ChooseFolder {
 pub struct Folders {
     pub list: Vec<(PathBuf, String)>,
     pub writable: bool,
+}
+
+impl NewKind {
+    pub fn suggestion(self) -> &'static str {
+        match self {
+            Self::File => "New file.txt",
+            _ => "New folder",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,6 +223,7 @@ impl RenameForm {
 #[derive(Clone, Debug, PartialEq)]
 pub struct BulkRename {
     pub entries: Vec<Entry>,
+    pub known: Option<HashSet<PathBuf>>,
     pub form: RenameForm,
     pub previews: Vec<Preview>,
     pub problem: Option<String>,

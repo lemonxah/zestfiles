@@ -573,7 +573,11 @@ fn is_other_spelling(source: &Path, target: &Path) -> bool {
     identity(source).is_some_and(|own| identity(target) == Some(own)) && !is_listed(target)
 }
 
-fn find_problems(previews: &mut [Preview]) {
+fn blocks(source: &Path, target: &Path) -> bool {
+    fs::symlink_metadata(target).is_ok() && !is_other_spelling(source, target)
+}
+
+fn find_problems(previews: &mut [Preview], in_the_way: &dyn Fn(&Path, &Path) -> bool) {
     for preview in previews.iter_mut() {
         if preview.problem.is_none() && preview.changed() {
             preview.problem = name_problem(&preview.path, &preview.new).map(Problem::Invalid);
@@ -609,17 +613,31 @@ fn find_problems(previews: &mut [Preview]) {
         let repeated = changed && sources.get(&preview.path).is_some_and(|count| *count > 1);
         if clashes || repeated {
             preview.problem = Some(Problem::Duplicate);
-        } else if changed
-            && !leaving.contains(target)
-            && fs::symlink_metadata(target).is_ok()
-            && !is_other_spelling(&preview.path, target)
-        {
+        } else if changed && !leaving.contains(target) && in_the_way(&preview.path, target) {
             preview.problem = Some(Problem::Exists);
         }
     }
 }
 
 pub fn preview(entries: &[Entry], rules: &[Rule], part: Part) -> Result<Vec<Preview>> {
+    preview_with(entries, rules, part, &blocks)
+}
+
+pub fn preview_among(
+    known: &HashSet<PathBuf>,
+    entries: &[Entry],
+    rules: &[Rule],
+    part: Part,
+) -> Result<Vec<Preview>> {
+    preview_with(entries, rules, part, &|_, target| known.contains(target))
+}
+
+fn preview_with(
+    entries: &[Entry],
+    rules: &[Rule],
+    part: Part,
+    in_the_way: &dyn Fn(&Path, &Path) -> bool,
+) -> Result<Vec<Preview>> {
     let now = Local::now();
     let steps: Vec<Step<'_>> = rules
         .iter()
@@ -642,7 +660,7 @@ pub fn preview(entries: &[Entry], rules: &[Rule], part: Part) -> Result<Vec<Prev
             }
         })
         .collect();
-    find_problems(&mut previews);
+    find_problems(&mut previews, in_the_way);
     Ok(previews)
 }
 
@@ -756,7 +774,7 @@ impl Moves {
 
 pub fn apply(previews: &[Preview]) -> Result<Vec<Change>> {
     let mut checked = previews.to_vec();
-    find_problems(&mut checked);
+    find_problems(&mut checked, &blocks);
     for preview in &checked {
         match &preview.problem {
             None => {}
@@ -826,6 +844,26 @@ mod tests {
     fn previews(names: &[&str], rules: &[Rule], part: Part) -> Vec<Preview> {
         let entries: Vec<_> = names.iter().map(|name| sample(name, Kind::File)).collect();
         preview(&entries, rules, part).unwrap()
+    }
+
+    #[test]
+    fn names_that_are_known_to_be_taken_are_not_looked_up() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("unseen.txt"), "").unwrap();
+        let at = |name: &str| Entry {
+            path: folder.path().join(name),
+            ..sample(name, Kind::File)
+        };
+        let known = HashSet::from([folder.path().join("a.txt"), folder.path().join("b.txt")]);
+        let problem = |with: &str| {
+            let rules = [replace("a", with, false, true)];
+            preview_among(&known, &[at("a.txt")], &rules, Part::Name).unwrap()[0]
+                .problem
+                .clone()
+        };
+        assert_eq!(problem("b"), Some(Problem::Exists));
+        assert_eq!(problem("c"), None);
+        assert_eq!(problem("unseen"), None);
     }
 
     fn renamed(names: &[&str], rules: &[Rule], part: Part) -> Vec<String> {

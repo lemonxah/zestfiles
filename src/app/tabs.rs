@@ -26,7 +26,7 @@ impl App {
         )
     }
 
-    fn new_pane(&mut self, location: Location) -> Pane {
+    pub(super) fn new_pane(&mut self, location: Location) -> Pane {
         let mut pane = Pane::new(next_id(), location, &self.config, self.estimated_viewport());
         pane.apply_view(&self.session, &self.config);
         pane
@@ -34,6 +34,10 @@ impl App {
 
     pub fn add_tab(&mut self, location: Location) -> PaneId {
         let pane = self.new_pane(location);
+        self.insert_tab(pane)
+    }
+
+    pub(super) fn insert_tab(&mut self, pane: Pane) -> PaneId {
         let id = pane.id;
         let tab = super::Tab {
             id: next_id(),
@@ -73,6 +77,10 @@ impl App {
             return;
         }
         let pane = self.new_pane(location);
+        self.insert_pane(pane);
+    }
+
+    pub(super) fn insert_pane(&mut self, pane: Pane) {
         let id = pane.id;
         let tab = self.tab_mut();
         tab.panes.push(pane);

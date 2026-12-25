@@ -1,3 +1,6 @@
+mod far;
+pub mod server;
+
 use crate::support::{Screen, plain, sample, write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};

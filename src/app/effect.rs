@@ -1,5 +1,6 @@
 use crate::app::dialog::{DialogMessage, Facts, Folders, ModeChange};
 use crate::app::drives::{self, DriveTask};
+use crate::app::errands::{self, Errand};
 use crate::app::message::{
     DropAction, DropZone, Dropped, Failure, Generation, JobDone, JobId, JobMessage, Listing,
     Loaded, Message, OpenIn, PaneId, PaneMessage,
@@ -8,7 +9,7 @@ use crate::app::outside::{Outside, System};
 use crate::app::signin::{self, SecretTask};
 use iced::Point;
 use iced::widget::Id;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Command as Process;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -127,12 +128,14 @@ pub enum Effect {
         pane: PaneId,
         generation: Generation,
         folders: Vec<PathBuf>,
+        remote: bool,
         control: Control,
     },
     Tags {
         pane: PaneId,
         generation: Generation,
         paths: Vec<PathBuf>,
+        remote: bool,
         control: Control,
     },
     Search {
@@ -240,6 +243,7 @@ pub enum Effect {
     },
     Drives(DriveTask),
     Secrets(SecretTask),
+    Errand(u64, Errand),
 }
 
 #[derive(Clone, Debug)]
@@ -363,6 +367,7 @@ pub struct Runtime {
     pending: Arc<(Mutex<usize>, Condvar)>,
     watcher: Arc<Mutex<Option<Watcher>>>,
     thumbs: Arc<ThumbQueue>,
+    far_thumbs: Arc<ThumbQueue>,
     saver: Arc<Saver>,
     saves: Arc<Queue>,
     watches: Arc<Watches>,
@@ -379,6 +384,7 @@ impl Drop for Pending {
 }
 
 const THUMB_WORKERS: usize = 6;
+const FAR_THUMB_WORKERS: usize = 3;
 const SAVE_DELAY: Duration = Duration::from_millis(400);
 pub const MOUNTS: &str = "/proc/self/mountinfo";
 pub const DISKS: &str = "/dev/disk/by-uuid";
@@ -409,6 +415,7 @@ impl Runtime {
             pending: Arc::default(),
             watcher: Arc::new(Mutex::new(watcher)),
             thumbs: Arc::default(),
+            far_thumbs: Arc::default(),
             saver: Arc::default(),
             saves: Arc::default(),
             watches: Arc::default(),
@@ -458,12 +465,13 @@ impl Runtime {
             Effect::Watch(paths) => {
                 let watcher = self.watcher.clone();
                 let watches = self.watches.clone();
+                let env = self.env.clone();
                 *lock(&watches.waiting) = Some(paths);
                 self.background(move || {
                     let _turn = lock(&watches.turn);
                     let newest = lock(&watches.waiting).take();
                     if let Some(paths) = newest {
-                        watch(&watcher, &paths);
+                        watch(&watcher, paths, env.outside.as_ref());
                     }
                 });
             }
@@ -517,11 +525,22 @@ impl Runtime {
     }
 
     fn thumbnails(&self, wanted: Vec<(Entry, thumbs::Size)>) {
-        let mut waiting = self
-            .thumbs
-            .waiting
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let paths = wanted.iter().map(|(entry, _)| entry.path.clone()).collect();
+        let near: HashSet<PathBuf> = self.env.outside.near(paths).into_iter().collect();
+        let (near, far) = wanted
+            .into_iter()
+            .partition(|(entry, _)| near.contains(&entry.path));
+        self.thumbnails_from(&self.thumbs, near, THUMB_WORKERS);
+        self.thumbnails_from(&self.far_thumbs, far, FAR_THUMB_WORKERS);
+    }
+
+    fn thumbnails_from(
+        &self,
+        queue: &Arc<ThumbQueue>,
+        wanted: Vec<(Entry, thumbs::Size)>,
+        workers: usize,
+    ) {
+        let mut waiting = queue.waiting.lock().unwrap_or_else(PoisonError::into_inner);
         let dropped: Vec<PathBuf> = waiting
             .0
             .drain(..)
@@ -529,7 +548,7 @@ impl Runtime {
             .filter(|path| !wanted.iter().any(|(entry, _)| entry.path == *path))
             .collect();
         waiting.0.extend(wanted);
-        let missing = THUMB_WORKERS.min(waiting.0.len()).saturating_sub(waiting.1);
+        let missing = workers.min(waiting.0.len()).saturating_sub(waiting.1);
         waiting.1 += missing;
         drop(waiting);
         for path in dropped {
@@ -539,7 +558,7 @@ impl Runtime {
             }));
         }
         for _ in 0..missing {
-            let queue = self.thumbs.clone();
+            let queue = queue.clone();
             let env = self.env.clone();
             let emit = self.emit.clone();
             self.background(move || {
@@ -556,6 +575,7 @@ impl Runtime {
                     let Some((entry, size)) = next else {
                         return;
                     };
+                    env.outside.visit(&entry.path);
                     let thumbnail = env.thumbnailer.cached(&entry, size).or_else(|| {
                         env.thumbnailer
                             .create(&entry, size, &Control::default())
@@ -571,12 +591,8 @@ impl Runtime {
     }
 }
 
-fn watch(watcher: &Mutex<Option<Watcher>>, paths: &[PathBuf]) {
-    let local: Vec<PathBuf> = paths
-        .iter()
-        .filter(|path| !network::is_remote(path))
-        .cloned()
-        .collect();
+fn watch(watcher: &Mutex<Option<Watcher>>, paths: Vec<PathBuf>, outside: &dyn Outside) {
+    let local = outside.near(paths);
     if let Some(watcher) = watcher
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -858,11 +874,12 @@ fn list(location: &Location, control: &Control, env: &Env) -> Result<Listing, Er
     };
     match location {
         Location::Path(path) => {
+            env.outside.visit(path);
             let entries = entry::list(path, control)?;
             Ok(Listing {
                 entries,
                 trashed: Vec::new(),
-                usage: devices::usage(path).ok(),
+                usage: network::usage(path),
                 writable: zestfiles_core::common::is_writable(path),
             })
         }
@@ -927,8 +944,18 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
             control,
             watch: watched,
         } => {
-            watch(watcher, &watched);
+            let asleep = location
+                .path()
+                .is_some_and(|path| env.outside.is_remote(path));
+            watch(watcher, watched.clone(), env.outside.as_ref());
             let result = list(&location, &control, env);
+            if asleep
+                && !location
+                    .path()
+                    .is_some_and(|path| env.outside.is_remote(path))
+            {
+                watch(watcher, watched, env.outside.as_ref());
+            }
             if !control.is_cancelled() {
                 emit(Message::Pane(
                     pane,
@@ -942,7 +969,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
             folder,
             control,
         } => {
-            let repository = if network::is_remote(&folder) {
+            let repository = if env.outside.is_remote(&folder) {
                 None
             } else {
                 vcs::read(&folder, &control)
@@ -956,14 +983,21 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
             pane,
             generation,
             folders,
+            remote,
             control,
         } => {
+            let folders = if remote {
+                folders
+            } else {
+                env.outside.near(folders)
+            };
             for batch in folders.chunks(64) {
                 let mut counts = Vec::with_capacity(batch.len());
                 for folder in batch {
                     if control.is_cancelled() {
                         return;
                     }
+                    env.outside.visit(folder);
                     if let Ok(items) = std::fs::read_dir(folder) {
                         counts.push((folder.clone(), items.count()));
                     }
@@ -975,13 +1009,20 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
             pane,
             generation,
             paths,
+            remote,
             control,
         } => {
             let mut found = Vec::new();
+            let paths = if remote {
+                paths
+            } else {
+                env.outside.near(paths)
+            };
             for path in paths {
                 if control.is_cancelled() {
                     return;
                 }
+                env.outside.visit(&path);
                 let tags = tags::read(&path);
                 if !tags.is_empty() {
                     found.push((path, tags));
@@ -1018,6 +1059,11 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
             }
         }
         Effect::Complete { pane, text, folder } => {
+            if let nav::Input::Location(Location::Path(path)) =
+                nav::guess(&text, &folder, &env.home)
+            {
+                env.outside.visit(&path);
+            }
             let completions = nav::complete(&text, &folder, &env.home);
             emit(Message::Pane(
                 pane,
@@ -1074,7 +1120,13 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
             rename: false,
             result: match contents {
                 Some(contents) => ops::write_new_file(&parent, &name, &contents),
-                None => ops::create_file(&parent, &name, template.as_deref()),
+                None => {
+                    let name = match &template {
+                        Some(_) => ops::free_name(&parent, &name),
+                        None => name,
+                    };
+                    ops::create_file(&parent, &name, template.as_deref())
+                }
             }
             .map_err(Failure::from),
         }),
@@ -1235,6 +1287,9 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
                 .flatten()
                 .filter_map(Bookmark::path)
                 .collect();
+            if env.outside.is_remote(&env.templates) {
+                loaded(Loaded::Templates(places::templates(&env.templates)));
+            }
             loaded(Loaded::Places {
                 bookmarks,
                 trash_empty: env.trash.is_empty(),
@@ -1242,7 +1297,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
             loaded(Loaded::MissingPlaces(
                 folders
                     .into_iter()
-                    .filter(|folder| !network::is_remote(folder) && !folder.is_dir())
+                    .filter(|folder| !env.outside.is_remote(folder) && !folder.is_dir())
                     .collect(),
             ));
         }
@@ -1251,18 +1306,8 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
                 let Ok(devices) = devices::list(&Control::default()) else {
                     return;
                 };
-                loaded(Loaded::Devices(
-                    devices
-                        .into_iter()
-                        .map(|device| {
-                            let usage = device
-                                .mount
-                                .as_deref()
-                                .and_then(|mount| devices::usage(mount).ok());
-                            (device, usage)
-                        })
-                        .collect(),
-                ));
+                let usages = drives::usages(&devices);
+                loaded(Loaded::Devices(devices.into_iter().zip(usages).collect()));
             }
         }
         Effect::LoadShares => {
@@ -1290,6 +1335,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         Effect::SaveSession(session) => saved(session::save(&env.session_file, &session)),
         Effect::ClearRecent => saved(places::clear_recent(&env.recent_file)),
         Effect::Tree(folder, hidden) => {
+            env.outside.visit(&folder);
             let folders = subfolders(&folder, hidden).unwrap_or_default();
             loaded(Loaded::Tree(folder, folders));
         }
@@ -1390,6 +1436,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
             }
         }
         Effect::ListFolders(folder, hidden) => {
+            env.outside.visit(&folder);
             let folders = subfolders(&folder, hidden)
                 .map(|list| Folders {
                     writable: zestfiles_core::common::is_writable(&folder),
@@ -1418,7 +1465,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
             let Some(first) = entries.first() else {
                 return;
             };
-            let facts = facts(&entries, first);
+            let facts = facts(&entries, first, env.outside.is_remote(&first.path));
             if !control.is_cancelled() {
                 emit(Message::Dialog(DialogMessage::Facts(
                     first.path.clone(),
@@ -1470,6 +1517,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         }
         Effect::Drives(task) => drives::work(task, env, emit),
         Effect::Secrets(task) => signin::work(task, env, emit),
+        Effect::Errand(id, errand) => errands::work(id, &errand, env, emit),
         Effect::Notify { title, text } => {
             if env.system {
                 let _ = process::spawn_detached(
@@ -1483,7 +1531,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
     }
 }
 
-fn facts(entries: &[Entry], first: &Entry) -> Facts {
+fn facts(entries: &[Entry], first: &Entry, remote: bool) -> Facts {
     let same = |id: fn(&Entry) -> u32| entries.iter().all(|entry| id(entry) == id(first));
     let place = if first.kind == Kind::BrokenLink {
         first.path.parent()
@@ -1493,8 +1541,8 @@ fn facts(entries: &[Entry], first: &Entry) -> Facts {
     Facts {
         owner: same(|entry| entry.uid).then(|| properties::user_name(first.uid)),
         group: same(|entry| entry.gid).then(|| properties::group_name(first.gid)),
-        usage: place.and_then(|path| devices::usage(path).ok()),
-        mime: (entries.len() == 1 && first.kind == Kind::File)
+        usage: place.and_then(network::usage),
+        mime: (entries.len() == 1 && first.kind == Kind::File && !remote)
             .then(|| zestfiles_core::mime::for_path(&first.path).to_string()),
     }
 }

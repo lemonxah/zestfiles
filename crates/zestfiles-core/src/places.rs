@@ -459,12 +459,18 @@ pub fn read_recent(file: &Path, limit: usize) -> Result<Vec<Entry>> {
     }
     items.sort_by_key(|item| std::cmp::Reverse(item.used));
     let mut seen = HashSet::new();
+    let reach = network::Reach::now();
     Ok(items
         .into_iter()
         .filter(|item| !item.private)
         .filter_map(|item| uri_to_path(&item.uri))
         .filter(|path| seen.insert(path.clone()))
-        .filter_map(|path| entry::read(path).ok())
+        .filter_map(|path| match reach.root(&path) {
+            None => entry::read(path).ok(),
+            Some(root) => {
+                network::within(&root, network::PATIENCE, move || entry::read(path).ok())?
+            }
+        })
         .filter(|entry| !matches!(entry.kind, Kind::Directory | Kind::BrokenLink))
         .take(limit)
         .collect())

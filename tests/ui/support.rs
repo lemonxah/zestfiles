@@ -1,3 +1,4 @@
+use crate::drives::server::Network;
 use iced::advanced::widget::operation;
 use iced::keyboard::key::{NativeCode, Physical};
 use iced::keyboard::{Key, Location as KeyLocation, Modifiers, key::Named};
@@ -17,7 +18,6 @@ use tempfile::TempDir;
 use zestfiles::app::effect::{Effect, Emit, Env, Runtime};
 use zestfiles::app::menu::MenuMessage;
 use zestfiles::app::message::{DragMessage, DropZone, Message};
-use zestfiles::app::outside::Alone;
 use zestfiles::app::{App, Start, ids};
 use zestfiles::shell;
 use zestfiles::ui;
@@ -37,6 +37,7 @@ pub struct Screen {
     pub performed: Vec<Effect>,
     pub cursor: Point,
     pub exited: bool,
+    pub network: Arc<Network>,
     runtime: Runtime,
     receiver: Receiver<Message>,
     renderer: iced::Renderer,
@@ -90,7 +91,7 @@ pub fn test_env(root: &Path) -> Env {
             programs: Vec::new(),
         }),
         arrivals: Arrivals::within(&root.join("devices")),
-        outside: Arc::new(Alone),
+        outside: Arc::new(Network::default()),
         system: false,
         clipboard: Arc::new(Mutex::new(None)),
         home,
@@ -132,13 +133,26 @@ impl Screen {
         change: impl FnOnce(&mut Env),
         start: impl FnOnce(&Path) -> Start,
     ) -> Self {
+        Self::start_on(Arc::default(), config, |_| session, files, change, start)
+    }
+
+    pub fn start_on(
+        network: Arc<Network>,
+        config: Config,
+        session: impl FnOnce(&Path) -> Session,
+        files: impl FnOnce(&Path),
+        change: impl FnOnce(&mut Env),
+        start: impl FnOnce(&Path) -> Start,
+    ) -> Self {
         let folder = TempDir::with_prefix("zestfiles-ui-").unwrap();
         let root = std::fs::canonicalize(folder.path()).unwrap();
         let mut env = test_env(&root);
+        env.outside = network.clone();
         change(&mut env);
         let env = Arc::new(env);
         files(&env.home);
         let start = start(&env.home);
+        let session = session(&env.home);
         let (sender, receiver) = channel();
         let sender = Mutex::new(sender);
         let emit: Emit = Arc::new(move |message| {
@@ -160,6 +174,7 @@ impl Screen {
             performed: Vec::new(),
             cursor: Point::new(-1.0, -1.0),
             exited: false,
+            network,
             runtime,
             receiver,
             renderer,
@@ -312,7 +327,8 @@ impl Screen {
                 .jobs
                 .iter()
                 .filter(|job| job.waiting || job.paused)
-                .count();
+                .count()
+                + self.network.held();
             let busy = self.runtime.pending() > waiting;
             let mut quiet = true;
             while let Ok(message) = self.receiver.try_recv() {

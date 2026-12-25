@@ -1,4 +1,5 @@
 mod address;
+mod reach;
 mod session;
 
 use crate::{Control, Error, Result, devices, places, process};
@@ -15,6 +16,7 @@ use std::thread;
 use std::time::Duration;
 
 pub(crate) use address::escape_path;
+pub use reach::{PATIENCE, Reach, usage, within};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Protocol {
@@ -1677,10 +1679,9 @@ fn mount_share_failure(share: &Share, message: &str, timed_out: bool) -> Result<
     }))
 }
 
-fn remote_in(mountinfo: &[u8], fstab: &[u8], path: &Path) -> bool {
-    let table = mount_table(mountinfo);
+fn remote_mount<'a>(table: &'a [Mount], path: &Path) -> Option<&'a Mount> {
     let mut best: Option<&Mount> = None;
-    for mount in &table {
+    for mount in table {
         if path.starts_with(&mount.path)
             && best.is_none_or(|found| {
                 mount.path.components().count() >= found.path.components().count()
@@ -1689,23 +1690,11 @@ fn remote_in(mountinfo: &[u8], fstab: &[u8], path: &Path) -> bool {
             best = Some(mount);
         }
     }
-    let Some(mount) = best else {
-        return false;
-    };
-    match mount.kind.as_str() {
+    best.filter(|mount| match mount.kind.as_str() {
         "fuse.gvfsd-fuse" => path != mount.path,
-        "autofs" => {
-            let entry = fstab_lines(fstab).find(|fields| fstab_path(fields[1]) == mount.path);
-            match entry {
-                Some(fields) => {
-                    let kind = String::from_utf8_lossy(fields[2]).into_owned();
-                    network_type(&kind, &octal_unescape(fields[0])).is_some()
-                }
-                None => !mount.source.starts_with(b"systemd-"),
-            }
-        }
+        "autofs" => true,
         kind => network_type(kind, &mount.source).is_some(),
-    }
+    })
 }
 
 fn plain_path(path: &Path) -> PathBuf {
@@ -1724,7 +1713,7 @@ fn plain_path(path: &Path) -> PathBuf {
 }
 
 pub fn is_remote(path: &Path) -> bool {
-    remote_in(&mountinfo(), &fstab(), &plain_path(path))
+    Reach::now().is_far(path)
 }
 
 #[cfg(test)]
@@ -1952,8 +1941,8 @@ broken line
 
     #[test]
     fn remote_paths_follow_the_longest_mount() {
-        let remote =
-            |path: &str| remote_in(MOUNTINFO.as_bytes(), FSTAB.as_bytes(), Path::new(path));
+        let far = |mounts: &[u8], path: &str| Reach::of(mounts).is_far(Path::new(path));
+        let remote = |path: &str| far(MOUNTINFO.as_bytes(), path);
         for path in [
             "/home/me/shared",
             "/home/me/shared/deep/file",
@@ -1978,25 +1967,21 @@ broken line
             assert!(!remote(path), "{path}");
         }
         let idle = b"1 0 8:1 / / rw - ext4 /dev/sda1 rw\n2 1 0:1 / /home/me/shared rw - autofs systemd-1 rw\n3 1 0:2 / /boot rw - autofs systemd-1 rw\n";
-        let path = Path::new("/home/me/shared/x");
-        assert!(remote_in(idle, FSTAB.as_bytes(), path));
-        assert!(!remote_in(idle, b"", path));
-        assert!(!remote_in(
-            idle,
-            b"UUID=1 /boot vfat x-systemd.automount\n",
-            Path::new("/boot/x")
-        ));
-        assert!(!remote_in(b"", b"", path));
+        assert!(far(idle, "/home/me/shared/x"));
+        assert!(far(idle, "/boot/x"));
+        assert!(!far(idle, "/home/me"));
+        assert!(!far(b"", "/home/me/shared/x"));
     }
 
     #[test]
-    fn a_local_mount_inside_a_share_is_local() {
+    fn a_mount_inside_a_share_is_reached_through_it_and_one_above_hides_it() {
         let text = b"1 0 0:1 / /mnt/nas rw - nfs nas:/ rw\n2 1 8:1 / /mnt/nas/usb rw - ext4 /dev/sdb1 rw\n";
-        assert!(remote_in(text, b"", Path::new("/mnt/nas/x")));
-        assert!(!remote_in(text, b"", Path::new("/mnt/nas/usb/x")));
+        let far = |mounts: &[u8], path: &str| Reach::of(mounts).is_far(Path::new(path));
+        assert!(far(text, "/mnt/nas/x"));
+        assert!(far(text, "/mnt/nas/usb/x"));
         let stacked =
             b"1 0 0:1 / /mnt/a rw - nfs nas:/ rw\n2 1 8:1 / /mnt/a rw - ext4 /dev/sdb1 rw\n";
-        assert!(!remote_in(stacked, b"", Path::new("/mnt/a/x")));
+        assert!(!far(stacked, "/mnt/a/x"));
     }
 
     #[test]

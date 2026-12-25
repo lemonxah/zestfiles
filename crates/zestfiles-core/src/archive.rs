@@ -109,6 +109,10 @@ pub fn detect(path: &Path) -> Option<Format> {
     names::detect(path)
 }
 
+pub fn is_named(path: &Path) -> bool {
+    names::by_name(path).is_some()
+}
+
 pub fn stem(path: &Path) -> String {
     names::stem(path).to_string_lossy().into_owned()
 }

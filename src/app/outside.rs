@@ -1,12 +1,18 @@
 use crate::secrets::{SecretService, Vault};
 use std::fmt;
-use std::path::Path;
-use zestfiles_core::network::{self, Attempt, Credentials, Host};
+use std::path::{Path, PathBuf};
+use zestfiles_core::network::{self, Attempt, Credentials, Host, Reach};
 use zestfiles_core::{Control, Result};
 
 pub trait Outside: Send + Sync + fmt::Debug {
     fn is_remote(&self, path: &Path) -> bool {
         network::is_remote(path)
+    }
+
+    fn near(&self, paths: Vec<PathBuf>) -> Vec<PathBuf> {
+        let mut paths = paths;
+        paths.retain(|path| !self.is_remote(path));
+        paths
     }
 
     fn visit(&self, _path: &Path) {}
@@ -45,6 +51,12 @@ pub struct System {
 }
 
 impl Outside for System {
+    fn near(&self, mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
+        let reach = Reach::now();
+        paths.retain(|path| !reach.is_far(path));
+        paths
+    }
+
     fn is_connected(&self, uri: &str) -> bool {
         network::is_connected(uri)
     }

@@ -336,10 +336,40 @@ pub fn free_name(folder: &Path, name: &str) -> String {
     names::free_text(folder, name)
 }
 
+pub fn free_name_among(name: &str, entries: &[crate::entry::Entry]) -> String {
+    let find = |name: &OsStr| {
+        entries
+            .iter()
+            .find(|entry| entry.path.file_name() == Some(name))
+    };
+    let is_folder = find(OsStr::new(name)).is_some_and(|entry| entry.is_dir());
+    names::free_among(OsStr::new(name), is_folder, &|name| find(name).is_some())
+        .to_string_lossy()
+        .into_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::files::Method;
     use super::*;
+
+    #[test]
+    fn a_free_name_among_known_entries_is_the_one_on_the_disk() {
+        let folder = tempdir().unwrap();
+        for name in ["New folder", "New folder (2)", "b"] {
+            fs::create_dir(folder.path().join(name)).unwrap();
+        }
+        fs::write(folder.path().join("New file.txt"), "").unwrap();
+        let entries = crate::entry::list(folder.path(), &Control::default()).unwrap();
+        for name in ["New folder", "New file.txt", "c", "b"] {
+            assert_eq!(
+                free_name_among(name, &entries),
+                free_name(folder.path(), name)
+            );
+        }
+        assert_eq!(free_name_among("New folder", &entries), "New folder (3)");
+        assert_eq!(free_name_among("New folder", &[]), "New folder");
+    }
     use rustix::fs::{AtFlags, CWD, Timespec, Timestamps};
     use std::cell::{Cell, RefCell};
     use std::collections::VecDeque;

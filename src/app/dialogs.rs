@@ -3,6 +3,7 @@ use super::dialog::{
     Preferences, Properties, PropertiesPage, RunChoice, conflict_name,
 };
 use super::effect::{Answer, Effect, JobSpec};
+use super::errands::{Errand, Purpose, Reason};
 use super::files::refresh_rename;
 use super::message::{DropAction, JobId, JobMessage, Message, OpenIn};
 use super::{App, ToastKind, ids, keys};
@@ -14,7 +15,7 @@ use zestfiles_core::Control;
 use zestfiles_core::archive::{Compression, Destination};
 use zestfiles_core::format::DateStyle;
 use zestfiles_core::keymap::Command;
-use zestfiles_core::nav::{self, Input, Location};
+use zestfiles_core::nav::Location;
 use zestfiles_core::network::{Credentials, Server};
 use zestfiles_core::ops::{Conflict, Decision, OnFailure, Resolution};
 
@@ -34,6 +35,7 @@ impl App {
                 self.answer(job, Answer::Recovery(OnFailure::Cancel));
             }
             Some(Dialog::Properties(_) | Dialog::Connect(_)) => self.dialog_control.cancel(),
+            Some(Dialog::Choose(_)) => self.stop_choosing(),
             Some(Dialog::Preferences(mut preferences)) => {
                 if preferences.recording.take().is_some()
                     || preferences.action.take().is_some()
@@ -249,7 +251,9 @@ impl App {
                         RunChoice::Run => Effect::Execute(path, None),
                         RunChoice::RunInTerminal => Effect::Execute(path, Some(terminal)),
                         RunChoice::Open => {
-                            let mime = zestfiles_core::mime::for_path(&path).to_string();
+                            let name = zestfiles_core::entry::display_name(&path);
+                            let kind = zestfiles_core::entry::Kind::File;
+                            let mime = zestfiles_core::mime::for_name(&name, kind).to_string();
                             Effect::Open(vec![(path, mime)], self.apps.clone(), terminal)
                         }
                     });
@@ -289,6 +293,7 @@ impl App {
                 return;
             }
             DialogMessage::ChooseFolder(folder) => {
+                self.stop_choosing();
                 let hidden = self.config.view.show_hidden;
                 if let Some(Dialog::Choose(choose)) = self.dialogs.last_mut() {
                     *choose = ChooseFolder::new(choose.purpose.clone(), folder.clone());
@@ -849,19 +854,11 @@ impl App {
     }
 
     fn choose_address(&mut self, address: &str, folder: &Path) {
-        let problem = match nav::parse_input(address, folder, &self.env.home) {
-            Input::Location(Location::Path(path)) => {
-                self.dialog_message(DialogMessage::ChooseFolder(path));
-                return;
-            }
-            Input::Location(_) => format!("{address} is not a folder"),
-            Input::File(path) => format!("{} is not a folder", path.display()),
-            Input::Missing(path) => format!("{} does not exist", path.display()),
-            Input::Remote(uri) => format!("{uri} is not connected"),
-        };
-        if let Some(Dialog::Choose(open)) = self.dialogs.last_mut() {
-            open.problem = Some(problem);
-        }
+        self.ask(Errand::Find {
+            text: address.to_string(),
+            folder: folder.to_path_buf(),
+            reason: Reason::Choose,
+        });
     }
 
     pub fn can_merge(&self, job: JobId, conflict: &Conflict) -> bool {
@@ -1025,11 +1022,11 @@ impl App {
     }
 
     pub fn go_to_archive_result(&mut self, targets: &[PathBuf]) {
-        if let [target] = targets
-            && target.is_dir()
-        {
-            let id = self.pane().id;
-            self.navigate(id, Location::Path(target.clone()));
+        if let [target] = targets {
+            self.ask(Errand::Read {
+                paths: vec![target.clone()],
+                purpose: Purpose::Enter(self.pane().id),
+            });
         }
     }
 }

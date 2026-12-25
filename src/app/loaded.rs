@@ -324,6 +324,7 @@ impl App {
             }
             Loaded::MissingPlaces(missing) => self.sidebar.missing = missing,
             Loaded::Devices(devices) => self.devices_loaded(devices),
+            Loaded::Templates(templates) => self.sidebar.templates = templates,
             Loaded::Shares(shares) => self.sidebar.shares = shares,
             Loaded::Hosts(hosts) => {
                 self.sidebar.hosts = hosts;

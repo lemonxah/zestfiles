@@ -1,4 +1,5 @@
 use super::effect::Effect;
+use super::errands::{Errand, Reason};
 use super::menu::Menu;
 use super::message::{Message, OpenIn, PaneId, PaneMessage};
 use super::pane::{LocationEdit, SearchForm, SearchState, Status, default_zoom, zoom_step};
@@ -8,13 +9,16 @@ use std::time::{Duration, SystemTime};
 use zestfiles_core::Control;
 use zestfiles_core::config::{ColumnWidth, ViewMode};
 use zestfiles_core::format::parse_size;
-use zestfiles_core::nav::{Input, Location, parse_input};
+use zestfiles_core::nav::{Input, Location, guess};
 use zestfiles_core::search::Query;
 use zestfiles_core::session::FolderView;
 use zestfiles_core::view::SortKey;
 
 impl App {
     pub fn load(&mut self, id: PaneId) {
+        if self.is_held(id) {
+            return;
+        }
         self.follow_in_tree();
         let watch = self.watched();
         let Some(pane) = self.find_pane_mut(id) else {
@@ -77,6 +81,7 @@ impl App {
     }
 
     fn leave(&mut self, id: PaneId) {
+        self.drop_errands(id);
         if let Some(pane) = self.find_pane_mut(id) {
             let at = (pane.offset, pane.selection.cursor().map(Path::to_path_buf));
             let location = pane.location().clone();
@@ -143,7 +148,18 @@ impl App {
             .find_pane(id)
             .and_then(|pane| pane.folder())
             .map_or_else(|| self.env.home.clone(), Path::to_path_buf);
-        match parse_input(text, &current, &self.env.home) {
+        match guess(text, &current, &self.env.home) {
+            Input::Location(Location::Path(_)) => self.ask(Errand::Find {
+                text: text.to_string(),
+                folder: current,
+                reason: Reason::Go(id),
+            }),
+            known => self.go_found(id, known),
+        }
+    }
+
+    pub(super) fn go_found(&mut self, id: PaneId, found: Input) {
+        match found {
             Input::Location(location) => self.navigate(id, location),
             Input::File(path) => {
                 if let Some(parent) = path.parent() {
@@ -514,6 +530,7 @@ impl App {
                 self.edit_location();
             }
             PaneMessage::LocationEdited(text) => {
+                self.stop_going(id);
                 let folder = self
                     .find_pane(id)
                     .and_then(|pane| pane.folder())
@@ -543,6 +560,7 @@ impl App {
                 }
             }
             PaneMessage::LocationClosed => {
+                self.stop_going(id);
                 if let Some(pane) = self.find_pane_mut(id) {
                     pane.location_edit = None;
                 }
@@ -758,6 +776,7 @@ impl App {
                     pane: id,
                     generation,
                     folders,
+                    remote: config.view.remote_thumbnails,
                     control: control.clone(),
                 });
             }
@@ -771,6 +790,7 @@ impl App {
                     .iter()
                     .map(|entry| entry.path.clone())
                     .collect(),
+                remote: config.view.remote_thumbnails,
                 control,
             });
         }

@@ -7,6 +7,7 @@ pub mod common;
 pub mod config;
 pub mod devices;
 pub mod entry;
+mod far;
 pub mod format;
 pub mod icons;
 pub mod keymap;
