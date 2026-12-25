@@ -1,4 +1,5 @@
 use crate::app::message::Message;
+use crate::ui::clean::visible;
 use crate::ui::kit::Element;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::text::paragraph::Plain;
@@ -27,11 +28,7 @@ struct State {
 
 pub fn short<'a>(content: &str, size: f32, font: Font, colour: Option<Color>) -> Element<'a> {
     iced::Element::new(Short {
-        content: content
-            .chars()
-            .take(LONGEST)
-            .map(|letter| if letter.is_control() { ' ' } else { letter })
-            .collect(),
+        content: content.chars().take(LONGEST).map(visible).collect(),
         size,
         font,
         colour,

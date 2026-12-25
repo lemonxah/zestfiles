@@ -2,6 +2,7 @@ pub mod anchor;
 pub mod area;
 mod choice;
 pub mod chooser;
+pub mod clean;
 pub mod dialogs;
 pub mod drag;
 pub mod dropdown;

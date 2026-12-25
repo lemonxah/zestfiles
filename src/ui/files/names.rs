@@ -1,5 +1,6 @@
 use crate::app::App;
 use crate::app::pane::Pane;
+use crate::ui::clean::turns;
 use std::borrow::Cow;
 use std::path::Path;
 use zestfiles_core::Entry;
@@ -9,10 +10,8 @@ use zestfiles_core::search::Scope;
 fn stand_in(letter: char) -> Option<char> {
     match letter {
         '\n' => Some('↵'),
-        '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{2028}' | '\u{2029}' => {
-            Some(char::REPLACEMENT_CHARACTER)
-        }
-        letter if letter.is_control() => Some(char::REPLACEMENT_CHARACTER),
+        '\u{2028}' | '\u{2029}' => Some(char::REPLACEMENT_CHARACTER),
+        letter if letter.is_control() || turns(letter) => Some(char::REPLACEMENT_CHARACTER),
         _ => None,
     }
 }

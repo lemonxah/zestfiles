@@ -3,6 +3,7 @@ use super::spinner::spinner;
 use super::{PADDING, ids};
 use crate::app::App;
 use crate::app::message::{DropZone, Message, OpenIn, SidebarItem, SidebarMessage};
+use crate::ui::clean::visible;
 use crate::ui::focus;
 use crate::ui::icons::Icon;
 use crate::ui::keyed::{Reply, Stroke, press};
@@ -48,9 +49,7 @@ pub fn is_over(app: &App, zone: &DropZone) -> bool {
 }
 
 pub fn path_text(path: &Path) -> String {
-    path.display()
-        .to_string()
-        .replace(|letter: char| letter.is_control(), " ")
+    path.display().to_string().chars().map(visible).collect()
 }
 
 impl<'a> Row<'a> {

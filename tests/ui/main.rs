@@ -9,6 +9,7 @@ mod details;
 mod dialogs;
 mod drives;
 mod files;
+mod hostile;
 mod jobs;
 mod keys;
 mod menus;
