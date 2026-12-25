@@ -1874,3 +1874,52 @@ fn home_is_listed_once() {
         .count();
     assert_eq!(homes, 1);
 }
+
+#[test]
+fn an_old_reading_of_the_bookmarks_does_not_undo_a_change() {
+    let mut screen = bare(Section::Bookmarks);
+    let folder = screen.path("Music");
+    let added = Bookmark::for_path(&folder);
+    let old = screen.app.sidebar.bookmark_saves;
+    screen.send(Message::Sidebar(SidebarMessage::AddBookmark(folder)));
+    let shown = |screen: &Screen| screen.app.sidebar.bookmarks.clone();
+    assert_eq!(shown(&screen), std::slice::from_ref(&added));
+    let read = |saves, bookmarks: Vec<Bookmark>| {
+        Message::Loaded(Loaded::Places {
+            bookmarks: Ok(bookmarks),
+            saves,
+            trash_empty: true,
+        })
+    };
+    screen.send(read(old, Vec::new()));
+    assert_eq!(shown(&screen), std::slice::from_ref(&added));
+    let newer = Bookmark::for_path(&screen.path("Pictures"));
+    let now = screen.app.sidebar.bookmark_saves;
+    screen.send(read(now, vec![added.clone(), newer.clone()]));
+    assert_eq!(shown(&screen), [added, newer]);
+}
+
+#[test]
+fn reading_the_bookmarks_waits_for_changes_that_are_being_saved() {
+    let mut screen = bare(Section::Bookmarks);
+    let folder = |number: usize| PathBuf::from(format!("/{number}"));
+    for number in 1..=40 {
+        let bookmark = Bookmark::for_path(&folder(number));
+        screen.runtime.run(Effect::SaveBookmarks(vec![bookmark]));
+        screen.runtime.run(Effect::LoadPlaces);
+    }
+    let mut readings = 0;
+    while readings < 40 {
+        let message = screen.receiver.recv_timeout(PATIENCE).unwrap();
+        let Message::Loaded(Loaded::Places {
+            bookmarks, saves, ..
+        }) = message
+        else {
+            continue;
+        };
+        readings += 1;
+        let path = bookmarks.unwrap()[0].path().unwrap();
+        let found: usize = path.to_str().unwrap()[1..].parse().unwrap();
+        assert!(found >= saves && saves > 0, "{found} after {saves}");
+    }
+}

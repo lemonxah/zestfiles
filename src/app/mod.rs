@@ -122,6 +122,7 @@ pub struct Sidebar {
     pub places: Vec<Place>,
     pub bookmarks: Vec<Bookmark>,
     pub bookmarks_problem: Option<String>,
+    pub bookmark_saves: usize,
     pub trash_empty: bool,
     pub trash_items: Option<usize>,
     pub devices: Vec<(Device, Option<Usage>)>,

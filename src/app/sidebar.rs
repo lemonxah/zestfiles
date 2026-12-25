@@ -52,6 +52,7 @@ impl App {
             return;
         }
         self.sidebar.bookmarks.clone_from(&bookmarks);
+        self.sidebar.bookmark_saves += 1;
         self.effects.push(Effect::SaveBookmarks(bookmarks));
     }
 

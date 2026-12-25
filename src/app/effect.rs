@@ -361,6 +361,28 @@ struct Watches {
 struct Queue {
     waiting: Mutex<VecDeque<Effect>>,
     turn: Mutex<()>,
+    bookmarks: AtomicUsize,
+}
+
+impl Queue {
+    fn push(&self, save: Effect) {
+        let counts = matches!(save, Effect::SaveBookmarks(_));
+        let mut waiting = lock(&self.waiting);
+        waiting.push_back(save);
+        if counts {
+            self.bookmarks.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    fn drain(&self, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>) {
+        loop {
+            let next = lock(&self.waiting).pop_front();
+            let Some(save) = next else {
+                break;
+            };
+            work(save, env, emit, watcher);
+        }
+    }
 }
 
 pub struct Runtime {
@@ -449,13 +471,7 @@ impl Runtime {
 
     fn finish_saves(&self) {
         let _turn = lock(&self.saves.turn);
-        loop {
-            let next = lock(&self.saves.waiting).pop_front();
-            let Some(save) = next else {
-                break;
-            };
-            work(save, &self.env, &self.emit, &self.watcher);
-        }
+        self.saves.drain(&self.env, &self.emit, &self.watcher);
     }
 
     pub fn run(&self, effect: Effect) {
@@ -478,13 +494,27 @@ impl Runtime {
                 let emit = self.emit.clone();
                 let watcher = self.watcher.clone();
                 let saves = self.saves.clone();
-                lock(&saves.waiting).push_back(save);
+                saves.push(save);
                 self.background(move || {
                     let _turn = lock(&saves.turn);
                     let next = lock(&saves.waiting).pop_front();
                     if let Some(save) = next {
                         work(save, &env, &emit, &watcher);
                     }
+                });
+            }
+            Effect::LoadPlaces => {
+                let env = self.env.clone();
+                let emit = self.emit.clone();
+                let watcher = self.watcher.clone();
+                let saves = self.saves.clone();
+                self.background(move || {
+                    let turn = lock(&saves.turn);
+                    let count = saves.bookmarks.load(Ordering::SeqCst);
+                    saves.drain(&env, &emit, &watcher);
+                    let bookmarks = places::read_bookmarks(&env.bookmarks_file);
+                    drop(turn);
+                    load_places(bookmarks.map_err(Failure::from), count, &env, &emit);
                 });
             }
             Effect::SaveConfig(config) => self.save_config(config),
@@ -916,6 +946,37 @@ fn subfolders(folder: &Path, hidden: bool) -> Result<Vec<(PathBuf, String)>, Err
     Ok(folders)
 }
 
+fn load_places(bookmarks: Result<Vec<Bookmark>, Failure>, saves: usize, env: &Env, emit: &Emit) {
+    let loaded = |message| emit(Message::Loaded(message));
+    let folders: Vec<PathBuf> = bookmarks
+        .iter()
+        .flatten()
+        .filter_map(Bookmark::path)
+        .collect();
+    loaded(Loaded::Places {
+        bookmarks,
+        saves,
+        trash_empty: env.trash.is_empty(),
+    });
+    loaded(Loaded::MissingPlaces(
+        folders
+            .into_iter()
+            .filter(|folder| !network::is_remote(folder) && !folder.is_dir())
+            .collect(),
+    ));
+    let mut hosts = Vec::new();
+    if env.system {
+        match network::discover(&Control::default()) {
+            Ok(found) => hosts = found,
+            Err(error) => loaded(Loaded::Saved(Err(Failure::from(error)))),
+        }
+        if let Ok(text) = std::fs::read_to_string(env.home.join(".ssh/config")) {
+            hosts.extend(network::ssh_hosts(&text));
+        }
+    }
+    loaded(Loaded::Hosts(hosts));
+}
+
 fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>) {
     let loaded = |message| emit(Message::Loaded(message));
     let launched = |result: Result<(), Error>| {
@@ -942,6 +1003,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         | Effect::Watch(_)
         | Effect::Thumbnails(_)
         | Effect::LoadConfig
+        | Effect::LoadPlaces
         | Effect::SaveConfig(_) => {}
         Effect::List {
             pane,
@@ -1255,24 +1317,6 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
             if env.system {
                 loaded(Loaded::Apps(Arc::new(Apps::system())));
             }
-        }
-        Effect::LoadPlaces => {
-            let bookmarks = places::read_bookmarks(&env.bookmarks_file).map_err(Failure::from);
-            let folders: Vec<PathBuf> = bookmarks
-                .iter()
-                .flatten()
-                .filter_map(Bookmark::path)
-                .collect();
-            loaded(Loaded::Places {
-                bookmarks,
-                trash_empty: env.trash.is_empty(),
-            });
-            loaded(Loaded::MissingPlaces(
-                folders
-                    .into_iter()
-                    .filter(|folder| !network::is_remote(folder) && !folder.is_dir())
-                    .collect(),
-            ));
         }
         Effect::LoadDevices => {
             if env.system {

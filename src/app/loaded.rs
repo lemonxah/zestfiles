@@ -313,9 +313,11 @@ impl App {
             }
             Loaded::Places {
                 bookmarks,
+                saves,
                 trash_empty,
             } => {
                 match bookmarks {
+                    _ if saves != self.sidebar.bookmark_saves => {}
                     Ok(bookmarks) => {
                         self.sidebar.bookmarks = bookmarks;
                         self.sidebar.bookmarks_problem = None;

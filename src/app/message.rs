@@ -302,6 +302,7 @@ pub enum Loaded {
     Apps(Arc<Apps>),
     Places {
         bookmarks: Result<Vec<Bookmark>, Failure>,
+        saves: usize,
         trash_empty: bool,
     },
     MissingPlaces(HashSet<PathBuf>),

@@ -639,6 +639,7 @@ fn with_bookmark(screen: &mut Screen, path: &Path) -> String {
     let uri = bookmark.uri.clone();
     screen.send(Message::Loaded(Loaded::Places {
         bookmarks: Ok(vec![bookmark]),
+        saves: screen.app.sidebar.bookmark_saves,
         trash_empty: true,
     }));
     uri
