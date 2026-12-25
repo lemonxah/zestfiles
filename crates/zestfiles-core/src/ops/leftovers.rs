@@ -1,6 +1,6 @@
 use super::engine::Engine;
-use super::files::{OLD, PART, lstat, relocated};
-use super::names::{NAME_LIMIT, exists};
+use super::files::{OLD, PART, RENAMED, lstat, relocated};
+use super::names::{NAME_LIMIT, exists, free, name_of};
 use super::{Observer, Outcome, Transfer};
 use crate::archive::STAGING_PREFIX;
 use crate::{Control, Error, IoContext, Result};
@@ -112,6 +112,9 @@ fn named(path: &Path) -> Option<Leftover> {
     if let Some(original) = original(PART) {
         return known(Some(original), false);
     }
+    if let Some(original) = original(RENAMED) {
+        return known(Some(original), true);
+    }
     let original = original(OLD)?;
     let must_return = !exists(&original);
     let other = without_number(original.file_name()?.as_bytes());
@@ -169,6 +172,9 @@ pub fn put_back(path: &Path) -> Result<PathBuf> {
         .original
         .filter(|_| found.must_return)
         .ok_or_else(|| Error::Invalid("There is nothing to put back".into()))?;
+    let folder = original.parent().unwrap_or(Path::new("/"));
+    let is_folder = lstat(path).at(path)?.is_dir();
+    let original = folder.join(free(folder, name_of(&original)?, is_folder));
     relocated(path, &original)?;
     Ok(original)
 }

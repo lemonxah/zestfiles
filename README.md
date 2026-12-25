@@ -151,7 +151,7 @@ At the end of copying, extracting or compressing to a removable or network drive
 
 A folder copy that is cancelled after 100 items or 32 MiB can be kept. "Continue" then copies what is missing. Copying the folder again and choosing Merge does the same, because files with the same size and modification time are not copied again. "Retry" repeats items that failed.
 
-Unfinished copies have hidden names that end in `.zestfiles-part`, and folders that are being replaced have names that end in `.zestfiles-old`. If the program was killed, they are offered for removal when their folder is opened, and a replaced folder without a replacement is offered for restoring.
+Unfinished copies have hidden names that end in `.zestfiles-part`, and folders that are being replaced have names that end in `.zestfiles-old`. If the program was killed, they are offered for removal when their folder is opened, and a replaced folder without a replacement is offered for restoring. Items that swap their names in a bulk rename have names that end in `.zestfiles-renamed` for a moment. They are offered for restoring too, never for removal.
 
 When the window is closed while tasks run, they can be stopped or go on in a small window. The small window closes when all tasks are finished, and "Show files" makes it a normal window again. Folders from other programs do not open in it. Extracting items to open, copy or drag them stops with the window without a question, because the extracted copies are removed then. The file chooser has no small window, see [File chooser](#file-chooser).
 

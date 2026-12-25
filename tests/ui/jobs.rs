@@ -956,7 +956,7 @@ fn a_replaced_folder_without_its_replacement_comes_back() {
     screen.go(screen.path("Music"));
     assert_eq!(
         screen.toasts(),
-        ["“Album” is missing, a task that replaced it was stopped"]
+        ["“Album” is missing, a task that replaced or renamed it was stopped"]
     );
     screen.click("Restore");
     assert_eq!(text(screen.path("Music/Album/song")), "only copy");

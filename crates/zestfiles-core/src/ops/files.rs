@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 pub(crate) const PART: &str = ".zestfiles-part";
 pub(crate) const OLD: &str = ".zestfiles-old";
+pub(crate) const RENAMED: &str = ".zestfiles-renamed";
 const SPAN: u64 = 4 * 1024 * 1024;
 const BUFFER: u64 = 1024 * 1024;
 
