@@ -1,3 +1,4 @@
+pub mod areas;
 pub mod commands;
 pub mod dialog;
 mod dialogs;

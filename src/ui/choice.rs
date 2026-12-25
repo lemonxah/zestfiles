@@ -12,10 +12,12 @@ use iced::alignment::Vertical;
 use iced::border::{self, Border};
 use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key, Modifiers};
-use iced::{Color, Event, Length, Pixels, Point, Rectangle, Shadow, Size, Theme, Vector, touch};
+use iced::{
+    Color, Event, Length, Padding, Pixels, Point, Rectangle, Shadow, Size, Theme, Vector, touch,
+};
 
 const INSET: f32 = 10.0;
-const PADDING: f32 = 12.0;
+const AROUND: f32 = 12.0;
 const PAGE: usize = 8;
 
 type Pick<'a> = Box<dyn Fn(usize) -> Option<Message> + 'a>;
@@ -338,7 +340,13 @@ impl Widget<Message, Theme, iced::Renderer> for Choice<'_> {
             );
         }
         if state.focus.focused {
-            draw_ring(renderer, self.style, layout.bounds(), 3.0, viewport);
+            draw_ring(
+                renderer,
+                self.style,
+                layout.bounds(),
+                Padding::new(3.0),
+                viewport,
+            );
         }
     }
 
@@ -483,7 +491,7 @@ impl Overlay<Message, Theme, iced::Renderer> for List<'_> {
 }
 
 fn row_height(style: Style) -> f32 {
-    f32::from(LineHeight::default().to_absolute(Pixels(style.size))) + PADDING
+    f32::from(LineHeight::default().to_absolute(Pixels(style.size))) + AROUND
 }
 
 struct Rows<'b> {

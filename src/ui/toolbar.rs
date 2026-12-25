@@ -3,11 +3,14 @@ use crate::app::message::Message;
 use crate::app::toolbar::{Tool, commands};
 use crate::app::{App, TOOLBAR_HEIGHT, ids};
 use crate::ui::anchor::anchor;
+use crate::ui::keyed::{Press, Reply, is_press, keyed, press};
 use crate::ui::kit::{
     Element, Look, button_style, fade, filled, hint, nothing, symbol, symbol_button,
 };
 use crate::ui::style::Style;
 use crate::ui::{fit, pathbar};
+use iced::keyboard::Key;
+use iced::keyboard::key::Named;
 use iced::widget::{button, container, responsive, row, text, tooltip};
 use iced::{Alignment, Background, Length, Point, Rectangle};
 use zestfiles_core::config::ToolbarItem;
@@ -183,9 +186,9 @@ fn face<'a>(
     labelled: bool,
     on: bool,
     message: Option<Message>,
-) -> Element<'a> {
+) -> Press<'a> {
     if !labelled {
-        return symbol_button(style, name, symbol_size(style), on, message).into();
+        return symbol_button(style, name, symbol_size(style), on, message);
     }
     let colour = match (message.is_some(), on) {
         (false, _) => fade(style.text, 0.35),
@@ -202,9 +205,8 @@ fn face<'a>(
     ]
     .spacing(6)
     .align_y(Alignment::Center);
-    button(container(content).center_y(square(style)))
+    press(style, container(content).center_y(square(style)), message)
         .padding([0, 7])
-        .on_press_maybe(message)
         .style(move |_, status| {
             let mut look = button_style(style, Look::Flat, status);
             if on {
@@ -214,6 +216,20 @@ fn face<'a>(
                 look.background = None;
             }
             look
+        })
+}
+
+pub fn opener<'a>(
+    style: Style,
+    face: Press<'a>,
+    open: impl Fn(Rectangle) -> Message + Clone + 'a,
+) -> Element<'a> {
+    let by_key = open.clone();
+    keyed(style, anchor(face.pointer_only()).on_click(open))
+        .on_key(move |stroke| {
+            (is_press(stroke.modified, stroke.modifiers)
+                || *stroke.key == Key::Named(Named::ArrowDown) && stroke.modifiers.is_empty())
+            .then(|| Reply::Stay(by_key(stroke.bounds)))
         })
         .into()
 }
@@ -235,15 +251,18 @@ fn tool_button<'a>(style: Style, tool: Tool, labelled: bool) -> Element<'a> {
 
 fn menu_button(app: &App, labelled: bool) -> Element<'_> {
     let style = app.style;
-    let content = anchor(face(
+    let content = opener(
         style,
-        "menu",
-        "Menu",
-        labelled,
-        false,
-        Some(Message::Nothing),
-    ))
-    .on_click(|bounds| Message::Menu(MenuMessage::Open(Menu::new(below(bounds), app.main_menu()))));
+        face(
+            style,
+            "menu",
+            "Menu",
+            labelled,
+            false,
+            Some(Message::Nothing),
+        ),
+        |bounds| Message::Menu(MenuMessage::Open(Menu::new(below(bounds), app.main_menu()))),
+    );
     container(named(style, content, "Menu"))
         .id(ids::main_menu())
         .into()
@@ -255,7 +274,9 @@ fn more_button(app: &App, items: Vec<ToolbarItem>) -> Element<'_> {
         .iter()
         .flat_map(|item| commands(*item))
         .any(|command| *command == Command::Search && app.tool(*command).on);
-    let content = anchor(face(style, "more", "", false, on, Some(Message::Nothing))).on_click(
+    let content = opener(
+        style,
+        face(style, "more", "", false, on, Some(Message::Nothing)),
         move |bounds| {
             Message::Menu(MenuMessage::Open(Menu::new(
                 below(bounds),

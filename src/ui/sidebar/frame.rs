@@ -7,7 +7,7 @@ use iced::advanced::widget::operation::{Operation, Scrollable};
 use iced::advanced::widget::{Tree, tree};
 use iced::advanced::{Clipboard, Shell, Widget, mouse, overlay, renderer};
 use iced::widget::Id;
-use iced::{Event, Length, Rectangle, Size, Theme, Vector};
+use iced::{Event, Length, Point, Rectangle, Size, Theme, Vector};
 use std::path::PathBuf;
 
 struct Frame<'a> {
@@ -153,7 +153,29 @@ impl Widget<Message, Theme, iced::Renderer> for Frame<'_> {
         self.content.as_widget_mut().update(
             content, event, layout, cursor, renderer, clipboard, &mut inner, viewport,
         );
+        if inner.is_empty() {
+            shell.merge(inner, |message| message);
+            return;
+        }
+        let typed = matches!(event, Event::Keyboard(_));
+        let mut find = Find::default();
+        if typed {
+            self.content
+                .as_widget_mut()
+                .operate(content, layout, renderer, &mut find);
+        }
+        let shown = |inside: Point| {
+            let (view, translation) = find.view.unwrap_or((layout.bounds(), Vector::ZERO));
+            let point = inside - translation;
+            Point::new(
+                point.x,
+                point.y.clamp(view.y, view.y + view.height.max(0.0)),
+            )
+        };
         shell.merge(inner, |message| match (message, cursor.position()) {
+            (Message::Sidebar(SidebarMessage::Menu(item, inside)), _) if typed => {
+                Message::Sidebar(SidebarMessage::Menu(item, shown(inside)))
+            }
             (Message::Sidebar(SidebarMessage::Menu(item, _)), Some(point)) => {
                 Message::Sidebar(SidebarMessage::Menu(item, point))
             }

@@ -2,16 +2,21 @@ use super::short::short;
 use super::spinner::spinner;
 use super::{PADDING, ids};
 use crate::app::App;
-use crate::app::message::{DropZone, Message, SidebarItem, SidebarMessage};
+use crate::app::message::{DropZone, Message, OpenIn, SidebarItem, SidebarMessage};
+use crate::ui::focus;
 use crate::ui::icons::Icon;
+use crate::ui::keyed::{Reply, Stroke, press};
 use crate::ui::kit::{self, Element, Look, nothing};
 use crate::ui::style::Style;
 use iced::border::Border;
+use iced::keyboard::Key;
+use iced::keyboard::key::Named;
 use iced::widget::{
     button, column, container, image, mouse_area, row, space, svg, tooltip::Position,
 };
 use iced::{Alignment, Background, Color, ContentFit, Length, Padding, Point};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
 
 const FADED: f32 = 0.45;
@@ -30,6 +35,7 @@ pub struct Row<'a> {
     current: bool,
     faded: bool,
     followed: bool,
+    branch: Option<(PathBuf, bool)>,
     lead: Element<'a>,
     below: Element<'a>,
     end: Element<'a>,
@@ -49,10 +55,7 @@ pub fn path_text(path: &Path) -> String {
 
 impl<'a> Row<'a> {
     pub fn new(app: &'a App, name: impl Into<String>, item: SidebarItem) -> Self {
-        let press = Message::Sidebar(SidebarMessage::Open(
-            crate::app::message::OpenIn::Here,
-            item.clone(),
-        ));
+        let press = Message::Sidebar(SidebarMessage::Open(OpenIn::Here, item.clone()));
         Self {
             current: app.is_current_place(&item),
             item: Some(item),
@@ -74,6 +77,7 @@ impl<'a> Row<'a> {
             current: false,
             faded: false,
             followed: false,
+            branch: None,
             lead: nothing(),
             below: nothing(),
             end: nothing(),
@@ -117,6 +121,11 @@ impl<'a> Row<'a> {
 
     pub fn followed(mut self, followed: bool) -> Self {
         self.followed = followed;
+        self
+    }
+
+    pub fn branch(mut self, folder: &Path, open: bool) -> Self {
+        self.branch = Some((folder.to_path_buf(), open));
         self
     }
 
@@ -194,10 +203,14 @@ impl<'a> Row<'a> {
         ]
         .align_y(Alignment::Center);
 
-        let press = button(content)
+        let app = self.app;
+        let (item, branch) = (self.item.clone(), self.branch);
+        let mut press = press(style, content, Some(self.press))
             .width(Length::Fill)
             .padding([4.0, PADDING])
-            .on_press(self.press)
+            .leaves()
+            .ring_inside()
+            .on_key(move |stroke| by_key(app, item.as_ref(), branch.as_ref(), stroke))
             .style(move |_, status| {
                 let look = if current { Look::Selected } else { Look::Flat };
                 let plain = kit::button_style(style, look, status);
@@ -215,6 +228,9 @@ impl<'a> Row<'a> {
                     plain
                 }
             });
+        if current {
+            press = press.id(focus::here());
+        }
         let press = match self.item {
             Some(item) => mouse_area(press)
                 .on_middle_press(Message::Sidebar(SidebarMessage::OpenBehind(item.clone())))
@@ -235,6 +251,55 @@ impl<'a> Row<'a> {
             outer = outer.id(crate::app::ids::zone(zone));
         }
         outer.width(Length::Fill).into()
+    }
+}
+
+fn by_key(
+    app: &App,
+    item: Option<&SidebarItem>,
+    branch: Option<&(PathBuf, bool)>,
+    stroke: &Stroke<'_>,
+) -> Option<Reply> {
+    let arrow = match stroke.key {
+        Key::Named(Named::ArrowRight) => Some(true),
+        Key::Named(Named::ArrowLeft) => Some(false),
+        _ => None,
+    };
+    if let (Some(opens), Some((folder, open)), true) = (arrow, branch, stroke.modifiers.is_empty())
+    {
+        return (opens != *open)
+            .then(|| Reply::Stay(Message::Sidebar(SidebarMessage::TreeToggle(folder.clone()))));
+    }
+    let item = item?;
+    let open = |way| {
+        Some(Reply::Leave(Message::Sidebar(SidebarMessage::Open(
+            way,
+            item.clone(),
+        ))))
+    };
+    match app.bound(stroke.key, stroke.modified, stroke.modifiers)? {
+        Command::OpenInNewTab => open(OpenIn::NewTab),
+        Command::OpenInNewWindow => open(OpenIn::NewWindow),
+        Command::OpenInOtherPane => open(OpenIn::OtherPane),
+        Command::Mount => Some(Reply::Stay(
+            app.drive_message(item)
+                .map_or(Message::Nothing, Message::Sidebar),
+        )),
+        Command::Rename => match item {
+            SidebarItem::Bookmark(bookmark) => Some(Reply::Stay(Message::Sidebar(
+                SidebarMessage::RenameBookmark(bookmark.uri.clone()),
+            ))),
+            _ => None,
+        },
+        Command::Menu => {
+            let row = stroke.bounds;
+            let below = Point::new(row.x + PADDING * 2.0, row.y + row.height);
+            Some(Reply::Stay(Message::Sidebar(SidebarMessage::Menu(
+                item.clone(),
+                below,
+            ))))
+        }
+        _ => None,
     }
 }
 
@@ -280,10 +345,10 @@ pub fn busy<'a>(app: &App) -> Element<'a> {
 pub fn tool<'a>(app: &App, symbol: &str, message: SidebarMessage) -> Element<'a> {
     let style = app.style;
     let content = kit::symbol(symbol, small_size(app), style.text);
-    button(boxed(app, content))
+    press(style, boxed(app, content), Some(Message::Sidebar(message)))
         .padding(0)
-        .on_press(Message::Sidebar(message))
         .style(move |_, status| tool_style(style, status))
+        .pointer_only()
         .into()
 }
 

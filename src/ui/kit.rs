@@ -2,7 +2,7 @@ use crate::app::App;
 use crate::app::message::Message;
 use crate::ui::choice::Choice;
 use crate::ui::icons::Icon;
-use crate::ui::keyed::{self, Press, Stroke, keyed, press};
+use crate::ui::keyed::{self, Press, Reply, keyed, press};
 use crate::ui::style::Style;
 use crate::ui::symbols;
 use iced::border::{Border, Radius};
@@ -587,14 +587,15 @@ pub fn range<'a>(
             },
         });
     keyed(style, slider)
-        .on_key(move |stroke: Stroke<'_>| {
+        .on_key(move |stroke| {
             let moved = keyed::slide(stroke.key, &range, value, step)?;
-            Some(if (moved - value).abs() > f32::EPSILON {
+            Some(Reply::Stay(if (moved - value).abs() > f32::EPSILON {
                 change(moved)
             } else {
                 Message::Nothing
-            })
+            }))
         })
+        .sealed()
         .into()
 }
 

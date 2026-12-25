@@ -5,11 +5,17 @@ use iced::keyboard::{self, Key, Location, Modifiers};
 use iced::mouse::Button;
 use iced_test::selector::Candidate;
 use std::fs;
+use std::path::{Path, PathBuf};
+use zestfiles::app::ToastKind;
 use zestfiles::app::dialog::{ChooseFor, Dialog, DialogMessage};
-use zestfiles::app::effect::JobSpec;
+use zestfiles::app::effect::{Effect, JobSpec};
 use zestfiles::app::ids;
-use zestfiles::app::message::{DropAction, Message};
+use zestfiles::app::menu::MenuEntry;
+use zestfiles::app::message::{DropAction, Loaded, Message, SidebarMessage};
+use zestfiles::ui::focus::Part;
 use zestfiles_core::archive::Format;
+use zestfiles_core::config::Section;
+use zestfiles_core::devices::{Device, DeviceKind};
 use zestfiles_core::keymap::Command;
 
 fn stop(screen: &mut Screen) -> Option<Rectangle> {
@@ -529,4 +535,377 @@ fn the_folder_chooser_is_walked_by_key() {
     assert_eq!(folder(&screen), screen.path("Music/Jazz"));
     screen.send(Message::Dialog(DialogMessage::Close));
     assert!(screen.app.dialogs.is_empty());
+}
+
+fn drive(name: &str, mount: Option<PathBuf>, ejectable: bool) -> Device {
+    Device {
+        node: PathBuf::from("/dev").join(name),
+        parent: None,
+        label: name.into(),
+        file_system: "ext4".into(),
+        size: 1_000_000,
+        mount,
+        kind: DeviceKind::Removable,
+        ejectable,
+        locked: false,
+        system: false,
+    }
+}
+
+fn with_sections(sections: &[Section]) -> Screen {
+    let mut config = plain();
+    config.interface.sections = sections.to_vec();
+    let mut screen = Screen::with(config, sample);
+    let music = screen.path("Music");
+    screen.send(Message::Loaded(Loaded::Devices(vec![
+        (drive("loose", None, false), None),
+        (drive("stick", Some(music), true), None),
+    ])));
+    screen
+}
+
+fn focused_in(screen: &mut Screen, part: Part) -> bool {
+    let area = screen.bounds(part.id());
+    stop(screen).is_some_and(|stop| area.contains(stop.center()))
+}
+
+fn enter(screen: &mut Screen, part: Part) {
+    for _ in 0..8 {
+        screen.key("f8");
+        if focused_in(screen, part) && innermost(screen, part) {
+            return;
+        }
+    }
+    panic!("F8 does not reach {part:?}");
+}
+
+fn innermost(screen: &mut Screen, part: Part) -> bool {
+    part != Part::Toolbar || !focused_in(screen, Part::Path)
+}
+
+fn walk(screen: &mut Screen, key: &str, text: &str) {
+    for _ in 0..60 {
+        if stop_text(screen).is_some_and(|shown| shown.contains(text)) {
+            return;
+        }
+        screen.key(key);
+    }
+    panic!("{key} does not reach {text}");
+}
+
+fn labels(screen: &Screen) -> Vec<String> {
+    let Some(menu) = &screen.app.menu else {
+        return Vec::new();
+    };
+    menu.entries
+        .iter()
+        .filter_map(|entry| match entry {
+            MenuEntry::Item { label, .. } => Some(label.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn shown_folder(screen: &Screen) -> PathBuf {
+    screen.app.pane().folder().unwrap().to_path_buf()
+}
+
+#[test]
+fn f8_goes_round_the_areas_of_the_window() {
+    let mut screen = Screen::new();
+    screen.command(Command::NewTab);
+    screen.command(Command::Filter);
+    screen.write("a");
+    screen.app.toast(ToastKind::Info, "Hello");
+    screen.send(Message::Nothing);
+    screen.command(Command::PreviousArea);
+    let mut order = vec![
+        Part::Sidebar,
+        Part::Toolbar,
+        Part::Path,
+        Part::Tabs,
+        Part::Search,
+        Part::Notices,
+    ];
+    screen.key("escape");
+    assert_eq!(stop(&mut screen), None);
+    for part in &order {
+        screen.key("f8");
+        assert!(focused_in(&mut screen, *part), "{part:?}");
+        assert!(innermost(&mut screen, *part), "{part:?}");
+    }
+    screen.key("f8");
+    assert_eq!(stop(&mut screen), None);
+    order.reverse();
+    for part in &order {
+        screen.key("shift+f8");
+        assert!(focused_in(&mut screen, *part), "{part:?}");
+    }
+    screen.key("shift+f8");
+    assert_eq!(stop(&mut screen), None);
+}
+
+#[test]
+fn a_hidden_area_is_left_out() {
+    let mut screen = Screen::new();
+    screen.key("f9");
+    screen.key("f8");
+    assert!(focused_in(&mut screen, Part::Toolbar));
+    screen.key("shift+f8");
+    assert_eq!(stop(&mut screen), None);
+}
+
+#[test]
+fn the_sidebar_is_walked_and_opened_by_key() {
+    let mut screen = Screen::new();
+    screen.key("f8");
+    assert_eq!(stop_text(&mut screen).as_deref(), Some("Home"));
+    screen.key("up");
+    assert_eq!(stop_text(&mut screen).as_deref(), Some("Places"));
+    screen.key("up");
+    assert_eq!(stop_text(&mut screen).as_deref(), Some("Places"));
+    walk(&mut screen, "down", "File system");
+    screen.key("enter");
+    assert_eq!(shown_folder(&screen), Path::new("/"));
+    assert_eq!(stop(&mut screen), None);
+}
+
+#[test]
+fn a_sidebar_place_opens_in_a_tab_by_key() {
+    let mut screen = Screen::new();
+    screen.key("f8");
+    walk(&mut screen, "down", "File system");
+    screen.key("ctrl+enter");
+    assert_eq!(screen.app.tabs.len(), 2);
+    assert_eq!(shown_folder(&screen), Path::new("/"));
+}
+
+#[test]
+fn keys_for_files_do_nothing_in_the_sidebar() {
+    let mut screen = Screen::new();
+    screen.select(&["alpha.txt"]);
+    screen.key("f8");
+    for key in [
+        "delete",
+        "shift+delete",
+        "f2",
+        "ctrl+x",
+        "ctrl+c",
+        "alt+enter",
+    ] {
+        screen.key(key);
+        assert!(screen.app.dialogs.is_empty(), "{key}");
+        assert!(screen.app.clipboard.is_none(), "{key}");
+        assert!(screen.app.pane().rename.is_none(), "{key}");
+    }
+    screen.write("b");
+    assert!(screen.path("alpha.txt").exists());
+    assert_eq!(screen.selected(), ["alpha.txt"]);
+    screen.key("escape");
+    assert_eq!(stop(&mut screen), None);
+    assert_eq!(screen.selected(), ["alpha.txt"]);
+    screen.key("right");
+    assert_ne!(screen.selected(), ["alpha.txt"]);
+}
+
+#[test]
+fn a_click_on_the_files_takes_the_focus_from_the_sidebar() {
+    let mut screen = Screen::new();
+    screen.key("f8");
+    assert!(stop(&mut screen).is_some());
+    screen.click_file("beta.txt");
+    assert_eq!(stop(&mut screen), None);
+    assert_eq!(screen.selected(), ["beta.txt"]);
+}
+
+#[test]
+fn the_menu_of_a_sidebar_row_opens_below_it() {
+    let mut screen = Screen::with(plain(), sample);
+    screen.resize(700.0, 260.0);
+    screen.key("f8");
+    screen.key("end");
+    let row = stop(&mut screen).unwrap();
+    let title = stop_text(&mut screen).unwrap();
+    screen.key("menu");
+    let menu = screen.app.menu.as_ref().expect("a menu");
+    assert!(
+        row.x < menu.position.x && menu.position.x < row.x + row.width,
+        "{title}"
+    );
+    assert!(
+        (menu.position.y - row.y - row.height).abs() < 2.0,
+        "{title}"
+    );
+    screen.key("escape");
+    assert!(screen.app.menu.is_none());
+    assert_eq!(stop_text(&mut screen), Some(title));
+}
+
+#[test]
+fn a_bookmark_is_renamed_by_key() {
+    let mut screen = with_sections(&[Section::Bookmarks]);
+    let folder = screen.path("Music");
+    screen.send(Message::Sidebar(SidebarMessage::AddBookmark(folder)));
+    screen.key("f8");
+    walk(&mut screen, "down", "Music");
+    screen.key("menu");
+    assert!(labels(&screen).contains(&"Remove bookmark".to_string()));
+    screen.key("escape");
+    screen.key("f2");
+    assert!(matches!(
+        screen.app.dialogs.last(),
+        Some(Dialog::BookmarkName { .. })
+    ));
+}
+
+#[test]
+fn drives_are_mounted_and_ejected_by_key() {
+    let mut screen = with_sections(&[Section::Devices]);
+    screen.key("f8");
+    walk(&mut screen, "down", "loose");
+    screen.key("ctrl+m");
+    assert!(
+        screen.did(|effect| matches!(effect, Effect::Mount(device, _) if device.label == "loose"))
+    );
+    walk(&mut screen, "down", "stick");
+    screen.key("ctrl+m");
+    assert!(
+        screen.did(|effect| matches!(effect, Effect::Eject(device) if device.label == "stick"))
+    );
+    let count = screen.performed.len();
+    screen.key("ctrl+m");
+    assert!(
+        !screen.performed[count..]
+            .iter()
+            .any(|effect| matches!(effect, Effect::Eject(_))),
+        "a drive that is being ejected is ejected again"
+    );
+}
+
+#[test]
+fn the_drive_of_the_shown_folder_is_ejected_by_key() {
+    let mut screen = with_sections(&[Section::Devices]);
+    screen.key("ctrl+m");
+    assert_eq!(screen.toasts().len(), 1);
+    assert!(!screen.did(|effect| matches!(effect, Effect::Eject(_) | Effect::Unmount(_))));
+    screen.go(screen.path("Music"));
+    screen.key("ctrl+m");
+    assert!(
+        screen.did(|effect| matches!(effect, Effect::Eject(device) if device.label == "stick"))
+    );
+}
+
+#[test]
+fn tree_folders_open_and_close_with_right_and_left() {
+    let mut config = plain();
+    config.interface.tree = true;
+    let mut screen = Screen::with(config, |home| {
+        sample(home);
+        write(home.join("Music/Jazz/one.txt"), "");
+    });
+    screen.key("f8");
+    let home = screen.home();
+    if !screen.app.sidebar.tree_open.contains(&home) {
+        screen.key("right");
+    }
+    assert!(screen.app.sidebar.tree_open.contains(&home));
+    walk(&mut screen, "down", "Music");
+    let music = screen.path("Music");
+    screen.key("right");
+    assert!(screen.app.sidebar.tree_open.contains(&music));
+    screen.key("down");
+    assert_eq!(stop_text(&mut screen).as_deref(), Some("Jazz"));
+    screen.key("up");
+    screen.key("left");
+    assert!(!screen.app.sidebar.tree_open.contains(&music));
+    assert_eq!(stop_text(&mut screen).as_deref(), Some("Music"));
+}
+
+#[test]
+fn a_section_folds_with_left_and_right() {
+    let mut screen = Screen::new();
+    screen.key("f8");
+    screen.key("up");
+    screen.key("left");
+    assert!(screen.app.sidebar.collapsed.contains(&Section::Places));
+    screen.key("left");
+    assert!(screen.app.sidebar.collapsed.contains(&Section::Places));
+    screen.key("right");
+    assert!(!screen.app.sidebar.collapsed.contains(&Section::Places));
+}
+
+#[test]
+fn the_toolbar_is_used_by_key() {
+    let mut screen = Screen::new();
+    screen.go(screen.path("Documents"));
+    enter(&mut screen, Part::Toolbar);
+    let back = screen.bounds(ids::tool(Command::Back));
+    assert!(back.contains(stop(&mut screen).unwrap().center()));
+    screen.key("space");
+    assert_eq!(shown_folder(&screen), screen.home());
+    screen.key("right");
+    screen.key("enter");
+    assert_eq!(shown_folder(&screen), screen.path("Documents"));
+    screen.key("end");
+    let menu = screen.bounds(ids::main_menu());
+    assert!(menu.contains(stop(&mut screen).unwrap().center()));
+    screen.key("enter");
+    let at = screen.app.menu.as_ref().expect("the main menu").position;
+    assert!(at.y > menu.y + menu.height && at.x < menu.x + menu.width);
+    screen.key("down");
+    screen.key("escape");
+    assert!(screen.app.menu.is_none());
+    assert!(menu.contains(stop(&mut screen).unwrap().center()));
+}
+
+#[test]
+fn undo_works_from_a_toolbar_button() {
+    let mut screen = Screen::new();
+    screen.select(&["alpha.txt"]);
+    screen.command(Command::Duplicate);
+    let copies = screen.names().len();
+    enter(&mut screen, Part::Toolbar);
+    screen.key("ctrl+z");
+    assert_eq!(screen.names().len(), copies - 1);
+}
+
+#[test]
+fn a_folder_of_the_path_is_opened_by_key() {
+    let mut screen = Screen::with(plain(), |home| {
+        write(home.join("one/two/file.txt"), "");
+    });
+    screen.go(screen.path("one/two"));
+    enter(&mut screen, Part::Path);
+    assert_eq!(stop_text(&mut screen).as_deref(), Some("two"));
+    screen.key("menu");
+    assert!(labels(&screen).contains(&"Open in new tab".to_string()));
+    screen.key("escape");
+    screen.key("left");
+    assert_eq!(stop_text(&mut screen).as_deref(), Some("one"));
+    screen.key("enter");
+    assert_eq!(shown_folder(&screen), screen.path("one"));
+    assert_eq!(stop(&mut screen), None);
+}
+
+#[test]
+fn tabs_are_picked_and_closed_by_key() {
+    let mut screen = Screen::new();
+    screen.go(screen.path("Documents"));
+    screen.command(Command::NewTab);
+    screen.go(screen.path("Music"));
+    enter(&mut screen, Part::Tabs);
+    assert_eq!(stop_text(&mut screen).as_deref(), Some("Music"));
+    screen.key("left");
+    assert_eq!(stop_text(&mut screen).as_deref(), Some("Documents"));
+    screen.key("menu");
+    assert!(labels(&screen).contains(&"Close other tabs".to_string()));
+    screen.key("escape");
+    screen.key("enter");
+    assert_eq!(screen.app.active, 0);
+    assert_eq!(stop(&mut screen), None);
+    enter(&mut screen, Part::Tabs);
+    screen.key("right");
+    screen.key("ctrl+w");
+    assert_eq!(screen.app.tabs.len(), 1);
+    assert_eq!(shown_folder(&screen), screen.path("Documents"));
 }

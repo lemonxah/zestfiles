@@ -1,8 +1,9 @@
 use crate::app::App;
 use crate::app::dialog::Dialog;
 use crate::app::message::Message;
+use crate::app::pane::Pane;
 use crate::ui::dialogs;
-use crate::ui::focus::{self, Arrow, Pick, Reveal, Survey};
+use crate::ui::focus::{self, Arrow, Part, Pick, Reveal, Survey};
 use crate::ui::kit::Element;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Id, Operation, Tree};
@@ -17,6 +18,7 @@ pub struct Area<'a> {
     content: Element<'a>,
     id: Id,
     awake: bool,
+    fields: bool,
     passes: Option<Passes<'a>>,
 }
 
@@ -29,11 +31,29 @@ pub fn dialog<'a>(app: &'a App, dialog: &'a Dialog) -> Area<'a> {
     area(Id::new("dialog-keys"), dialogs::view(app, dialog)).awake(!recording)
 }
 
+pub fn part<'a>(app: &'a App, part: Part, content: impl Into<Element<'a>>) -> Area<'a> {
+    let mut area = area(part.id(), content).awake(app.areas_take_keys());
+    area.fields = part == Part::Search;
+    area.passes = Some(Box::new(|key, modified, modifiers| {
+        app.passes_an_area(key, modified, modifiers)
+    }));
+    area
+}
+
+pub fn search<'a>(app: &'a App, pane: &'a Pane, content: impl Into<Element<'a>>) -> Area<'a> {
+    let mut area = part(app, Part::Search, content);
+    if app.pane().id != pane.id {
+        area.id = Id::new("other-search");
+    }
+    area
+}
+
 pub fn area<'a>(id: Id, content: impl Into<Element<'a>>) -> Area<'a> {
     Area {
         content: content.into(),
         id,
         awake: true,
+        fields: false,
         passes: None,
     }
 }
@@ -41,11 +61,6 @@ pub fn area<'a>(id: Id, content: impl Into<Element<'a>>) -> Area<'a> {
 impl<'a> Area<'a> {
     pub fn awake(mut self, awake: bool) -> Self {
         self.awake = awake;
-        self
-    }
-
-    pub fn only(mut self, passes: impl Fn(&Key, &Key, Modifiers) -> bool + 'a) -> Self {
-        self.passes = Some(Box::new(passes));
         self
     }
 
@@ -163,18 +178,28 @@ impl Widget<Message, Theme, iced::Renderer> for Area<'_> {
         self.content
             .as_widget_mut()
             .operate(tree, layout, renderer, &mut survey);
-        if !survey.has_focus() || survey.is_typing() {
+        let typing = survey.is_typing();
+        if !survey.has_focus() || typing && !self.fields {
             return;
         }
-        if let Some(arrow) = arrow(key, modifiers) {
-            if let Some(target) = survey.towards(arrow) {
-                self.pick(Some(target), tree, layout, renderer);
+        let step = self.passes.is_some()
+            && *key == Key::Named(Named::Tab)
+            && (modifiers - Modifiers::SHIFT).is_empty();
+        let arrow = arrow(key, modifiers).filter(|_| !typing);
+        if step || arrow.is_some() {
+            let target = match arrow {
+                Some(arrow) => survey.towards(arrow),
+                None => survey.next(!modifiers.shift()),
+            };
+            if target.is_some() {
+                self.pick(target, tree, layout, renderer);
+                shell.invalidate_layout();
                 shell.request_redraw();
             }
             shell.capture_event();
             return;
         }
-        let Some(passes) = &self.passes else {
+        let Some(passes) = self.passes.as_ref().filter(|_| !typing) else {
             return;
         };
         if *key == Key::Named(Named::Escape) {

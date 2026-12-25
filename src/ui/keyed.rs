@@ -22,8 +22,13 @@ pub struct Stroke<'a> {
     pub bounds: Rectangle,
 }
 
+pub enum Reply {
+    Stay(Message),
+    Leave(Message),
+}
+
 type Pressed<'a> = Box<dyn Fn() -> Message + 'a>;
-type Answer<'a> = Box<dyn Fn(Stroke<'_>) -> Option<Message> + 'a>;
+type Answer<'a> = Box<dyn Fn(&Stroke<'_>) -> Option<Reply> + 'a>;
 
 pub struct Keyed<'a> {
     content: Element<'a>,
@@ -31,8 +36,10 @@ pub struct Keyed<'a> {
     id: Option<Id>,
     pressed: Option<Pressed<'a>>,
     answer: Option<Answer<'a>>,
-    outside: f32,
+    ring: Padding,
     enabled: bool,
+    leaves: bool,
+    sealed: bool,
 }
 
 pub fn keyed<'a>(style: Style, content: impl Into<Element<'a>>) -> Keyed<'a> {
@@ -42,8 +49,10 @@ pub fn keyed<'a>(style: Style, content: impl Into<Element<'a>>) -> Keyed<'a> {
         id: None,
         pressed: None,
         answer: None,
-        outside: GAP,
+        ring: Padding::new(GAP),
         enabled: true,
+        leaves: false,
+        sealed: false,
     }
 }
 
@@ -58,13 +67,27 @@ impl<'a> Keyed<'a> {
         self
     }
 
-    pub fn on_key(mut self, answer: impl Fn(Stroke<'_>) -> Option<Message> + 'a) -> Self {
+    pub fn on_key(mut self, answer: impl Fn(&Stroke<'_>) -> Option<Reply> + 'a) -> Self {
         self.answer = Some(Box::new(answer));
         self
     }
 
-    pub fn ring_inside(mut self) -> Self {
-        self.outside = 0.0;
+    pub fn ring_inside(self) -> Self {
+        self.ring(Padding::ZERO)
+    }
+
+    pub fn ring(mut self, around: Padding) -> Self {
+        self.ring = around;
+        self
+    }
+
+    pub fn leaves(mut self) -> Self {
+        self.leaves = true;
+        self
+    }
+
+    pub fn sealed(mut self) -> Self {
+        self.sealed = true;
         self
     }
 
@@ -73,17 +96,17 @@ impl<'a> Keyed<'a> {
         self
     }
 
-    fn strike(&self, stroke: Stroke<'_>, repeat: bool) -> Option<Message> {
-        let press = is_press(stroke.modified, stroke.modifiers);
-        if let Some(message) = self.answer.as_ref().and_then(|answer| answer(stroke)) {
-            return Some(message);
+    fn strike(&self, stroke: &Stroke<'_>, repeat: bool) -> Option<Option<Reply>> {
+        if let Some(reply) = self.answer.as_ref().and_then(|answer| answer(stroke)) {
+            return Some(Some(reply));
         }
-        if !press {
-            return None;
-        }
-        Some(match &self.pressed {
-            Some(pressed) if self.enabled && !repeat => pressed(),
-            _ => Message::Nothing,
+        is_press(stroke.modified, stroke.modifiers).then(|| {
+            let message = self.pressed.as_ref().filter(|_| self.enabled && !repeat)?();
+            Some(if self.leaves {
+                Reply::Leave(message)
+            } else {
+                Reply::Stay(message)
+            })
         })
     }
 }
@@ -117,10 +140,15 @@ pub fn draw_ring(
     renderer: &mut iced::Renderer,
     style: Style,
     bounds: Rectangle,
-    outside: f32,
+    around: Padding,
     viewport: &Rectangle,
 ) {
-    let ring = bounds.expand(outside);
+    let ring = Rectangle {
+        x: bounds.x - around.left,
+        y: bounds.y - around.top,
+        width: bounds.width + around.x(),
+        height: bounds.height + around.y(),
+    };
     let Some(clip) = ring.intersection(viewport) else {
         return;
     };
@@ -131,7 +159,7 @@ pub fn draw_ring(
                 border: Border {
                     color: style.accent,
                     width: THICK,
-                    radius: Radius::from(style.radius + outside),
+                    radius: Radius::from(style.radius + around.top.max(0.0)),
                 },
                 ..renderer::Quad::default()
             },
@@ -243,7 +271,22 @@ impl Widget<Message, Theme, iced::Renderer> for Keyed<'_> {
             ..
         }) = event
         {
-            if !state.focused || shell.is_event_captured() {
+            if !state.focused {
+                if !self.sealed {
+                    self.content.as_widget_mut().update(
+                        &mut tree.children[0],
+                        event,
+                        layout,
+                        cursor,
+                        renderer,
+                        clipboard,
+                        shell,
+                        viewport,
+                    );
+                }
+                return;
+            }
+            if shell.is_event_captured() {
                 return;
             }
             let stroke = Stroke {
@@ -252,11 +295,17 @@ impl Widget<Message, Theme, iced::Renderer> for Keyed<'_> {
                 modifiers: *modifiers,
                 bounds: layout.bounds(),
             };
-            if let Some(message) = self.strike(stroke, *repeat) {
-                if !matches!(message, Message::Nothing) {
+            let Some(reply) = self.strike(&stroke, *repeat) else {
+                return;
+            };
+            shell.capture_event();
+            match reply {
+                Some(Reply::Stay(message)) => shell.publish(message),
+                Some(Reply::Leave(message)) => {
+                    state.focused = false;
                     shell.publish(message);
                 }
-                shell.capture_event();
+                None => {}
             }
             return;
         }
@@ -309,13 +358,7 @@ impl Widget<Message, Theme, iced::Renderer> for Keyed<'_> {
             viewport,
         );
         if tree.state.downcast_ref::<State>().focused {
-            draw_ring(
-                renderer,
-                self.style,
-                layout.bounds(),
-                self.outside,
-                viewport,
-            );
+            draw_ring(renderer, self.style, layout.bounds(), self.ring, viewport);
         }
     }
 
@@ -348,7 +391,9 @@ pub struct Press<'a> {
     message: Option<Message>,
     style: Style,
     id: Option<Id>,
+    answer: Option<Answer<'a>>,
     inside: bool,
+    leaves: bool,
     pointer_only: bool,
 }
 
@@ -362,7 +407,9 @@ pub fn press<'a>(
         message,
         style,
         id: None,
+        answer: None,
         inside: false,
+        leaves: false,
         pointer_only: false,
     }
 }
@@ -413,6 +460,16 @@ impl<'a> Press<'a> {
         self
     }
 
+    pub fn on_key(mut self, answer: impl Fn(&Stroke<'_>) -> Option<Reply> + 'a) -> Self {
+        self.answer = Some(Box::new(answer));
+        self
+    }
+
+    pub fn leaves(mut self) -> Self {
+        self.leaves = true;
+        self
+    }
+
     pub fn pointer_only(mut self) -> Self {
         self.pointer_only = true;
         self
@@ -431,6 +488,8 @@ impl<'a> From<Press<'a>> for Element<'a> {
         }
         let mut keyed = keyed(press.style, press.button).enabled(press.message.is_some());
         keyed.id = press.id;
+        keyed.answer = press.answer;
+        keyed.leaves = press.leaves;
         if press.inside {
             keyed = keyed.ring_inside();
         }

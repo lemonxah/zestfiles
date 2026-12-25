@@ -1,11 +1,13 @@
 use crate::app::message::{DropZone, Message, TabMessage};
 use crate::app::{App, TABS_HEIGHT, Tab, ids};
+use crate::ui::focus;
+use crate::ui::keyed::{Reply, keyed};
 use crate::ui::kit::{Element, filled, hint, label, nothing, symbol, symbol_button};
 use crate::ui::pathbar::symbol_for;
 use crate::ui::strip::{self, strip};
 use crate::ui::{fit, toolbar};
 use iced::widget::{container, responsive, row, tooltip};
-use iced::{Alignment, Length, Padding};
+use iced::{Alignment, Length, Padding, Point, Rectangle};
 use zestfiles_core::keymap::Command;
 
 const EDGE: f32 = 6.0;
@@ -94,18 +96,22 @@ fn tab<'a>(app: &'a App, index: usize, tab: &'a Tab, width: f32) -> Element<'a> 
         container(label(style, title).color(colour))
             .width(Length::Fill)
             .clip(true),
-        container(symbol_button(
-            style,
-            "window-close",
-            close,
-            false,
-            Some(Message::Tab(TabMessage::Close(index))),
-        ))
+        container(
+            symbol_button(
+                style,
+                "window-close",
+                close,
+                false,
+                Some(Message::Tab(TabMessage::Close(index))),
+            )
+            .pointer_only()
+        )
         .id(ids::close_tab(index)),
     ]
     .spacing(SPACE)
     .align_y(Alignment::Center);
-    container(hint(
+    let to = |message| Message::Tab(message);
+    let mut face = keyed(
         style,
         container(content)
             .padding(Padding {
@@ -116,11 +122,34 @@ fn tab<'a>(app: &'a App, index: usize, tab: &'a Tab, width: f32) -> Element<'a> 
             })
             .center_y(Length::Fill)
             .width(Length::Fill),
-        about,
-        tooltip::Position::Bottom,
-    ))
-    .id(ids::zone(&DropZone::Tab(index)))
-    .width(width)
-    .height(Length::Fill)
-    .into()
+    )
+    .ring(Padding {
+        top: -strip::GAP / 2.0,
+        bottom: -strip::GAP,
+        left: -strip::GAP / 2.0,
+        right: -strip::GAP / 2.0,
+    })
+    .on_press(move || to(TabMessage::Select(index)))
+    .leaves()
+    .on_key(move |stroke| {
+        Some(
+            match app.bound(stroke.key, stroke.modified, stroke.modifiers)? {
+                Command::CloseTab => Reply::Stay(to(TabMessage::Close(index))),
+                Command::Menu => {
+                    let Rectangle { x, y, height, .. } = stroke.bounds;
+                    let point = Point::new(x.max(0.0) + EDGE, y + height);
+                    Reply::Stay(to(TabMessage::Menu(index, point)))
+                }
+                _ => return None,
+            },
+        )
+    });
+    if active {
+        face = face.id(focus::here());
+    }
+    container(hint(style, face, about, tooltip::Position::Bottom))
+        .id(ids::zone(&DropZone::Tab(index)))
+        .width(width)
+        .height(Length::Fill)
+        .into()
 }

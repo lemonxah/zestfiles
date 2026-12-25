@@ -280,6 +280,20 @@ impl App {
                 let point = self.menu_point();
                 self.menu = Some(Menu::new(point, self.context_menu()));
             }
+            Command::TabOne
+            | Command::TabTwo
+            | Command::TabThree
+            | Command::TabFour
+            | Command::TabFive
+            | Command::TabSix
+            | Command::TabSeven
+            | Command::TabEight
+            | Command::TabNine => self.go_to_tab(command),
+            Command::MoveTabLeft => self.shift_tab(-1),
+            Command::MoveTabRight => self.shift_tab(1),
+            Command::NextArea => self.step_area(true),
+            Command::PreviousArea => self.step_area(false),
+            Command::Mount => self.release_shown_drive(),
             Command::Cancel => self.cancel(),
         }
     }

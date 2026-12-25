@@ -183,6 +183,10 @@ impl Screen {
                     let mut first = ui::focus::step::<()>(forward);
                     self.operate_chain(first.as_mut());
                 }
+                Effect::FocusArea(forward) => {
+                    let mut first = ui::focus::step_part::<()>(forward);
+                    self.operate_chain(first.as_mut());
+                }
                 Effect::UnlessTyping(command) => {
                     if self.find_all(ui::focus::typing()).is_empty() {
                         self.dispatch(Message::Command(command));
@@ -448,6 +452,7 @@ impl Screen {
             "f4" => Some(Named::F4),
             "f5" => Some(Named::F5),
             "f6" => Some(Named::F6),
+            "f8" => Some(Named::F8),
             "f9" => Some(Named::F9),
             "f10" => Some(Named::F10),
             _ => None,
