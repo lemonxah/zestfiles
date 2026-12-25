@@ -162,6 +162,49 @@ fn files_dropped_into_their_own_folder_stay() {
 }
 
 #[test]
+fn two_clicks_that_change_the_selection_open_nothing() {
+    for modifiers in [Modifiers::CTRL, Modifiers::SHIFT] {
+        for name in ["Documents", "alpha.txt"] {
+            let mut screen = Screen::new();
+            let folder = screen.app.pane().location().clone();
+            let point = screen.file_point(name);
+            screen.hold(modifiers);
+            screen.click_at(point, Button::Left);
+            screen.click_at(point, Button::Left);
+            screen.hold(Modifiers::empty());
+            assert_eq!(
+                screen.app.pane().location(),
+                &folder,
+                "{modifiers:?} {name}"
+            );
+            assert!(!screen.did(|effect| matches!(effect, Effect::Open(..))));
+            assert!(screen.app.dialogs.is_empty());
+        }
+    }
+}
+
+#[test]
+fn the_middle_button_opens_folders_only() {
+    let mut screen = Screen::new();
+    for name in ["alpha.txt", "gamma.md"] {
+        let point = screen.file_point(name);
+        screen.move_to(point);
+        screen.press(Button::Middle);
+        screen.release(Button::Middle);
+    }
+    let point = screen.empty_point();
+    screen.move_to(point);
+    screen.press(Button::Middle);
+    screen.release(Button::Middle);
+    assert_eq!(screen.app.tabs.len(), 1);
+    let point = screen.file_point("Documents");
+    screen.move_to(point);
+    screen.press(Button::Middle);
+    screen.release(Button::Middle);
+    assert_eq!(screen.app.tabs.len(), 2);
+}
+
+#[test]
 fn a_drop_on_a_dialog_does_not_reach_the_folder_behind_it() {
     let mut screen = Screen::new();
     let file = outside(&screen);
