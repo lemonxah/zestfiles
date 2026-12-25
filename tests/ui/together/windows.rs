@@ -925,3 +925,17 @@ fn folders_or_archives(screen: &Screen) -> Vec<String> {
 fn the_new_dialogs_fit_into_every_window() {
     dialogs_fit(&NEW);
 }
+
+#[test]
+fn a_file_from_a_browser_can_be_chosen() {
+    let mut screen = open_all(plain(), sample);
+    install_curl(&screen, "cat > /dev/null; printf 'contents'");
+    let point = screen.empty_point();
+    drop_at(&mut screen, point, link(None));
+    screen.click("Save the file");
+    screen.wait("the file", |app| app.jobs.is_empty());
+    assert!(!screen.exited);
+    screen.click_file("report.pdf");
+    screen.key("enter");
+    assert_eq!(chosen(&screen), [screen.path("report.pdf")]);
+}

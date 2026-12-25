@@ -8,7 +8,7 @@ A file browser for Wayland, written in Rust with iced. The interface is small, s
 - Details view with folders that open in the list, sizes of folders, and columns for the details of pictures, audio and video
 - Tabs, split view, folder tree and a preview panel for text, pictures, PDF files, archives and media details
 - Large preview at the size of the window with zoom
-- Tabs can move to a window of their own, and folders from other programs can open as tabs of the open window
+- Tabs that can move to a window of their own, and folders from other programs as tabs of the open window
 - Sidebar with places, bookmarks, devices, network and tags
 - Copy, move, link, duplicate and delete, with progress, pause, conflict questions, undo and redo
 - File commands for folders in the sidebar, the folder tree and the path bar, and for files in Recent, tag lists and search results
@@ -76,8 +76,8 @@ zestfiles starts other programs for some tasks. Without them only that task is m
 | `rsvg-convert` | librsvg | librsvg2-bin | Thumbnails of SVG files |
 | `ffprobe` | ffmpeg | ffmpeg | Details of audio and video, renaming music by its tags |
 | `git` | git | git | Git status |
-| `zesthue`, `swww`, `awww` or `hyprctl` | swww, hyprland | not packaged | Setting the wallpaper |
-| `curl` | curl | curl | Saving the file behind a dropped link |
+| `zesthue`, `awww`, `swww` or `hyprctl` | awww, hyprland with hyprpaper | not packaged | Setting the wallpaper |
+| `curl` | curl | curl | Saving the file of a dropped link |
 | `avahi-browse` | avahi | avahi-utils | Finding servers on the local network |
 | `gsettings` | glib2 | libglib2.0-bin | Name of the system icon theme |
 | `xdg-open` | xdg-utils | xdg-utils | Web links when no default web browser is set |
@@ -120,15 +120,16 @@ The location bar takes the same locations. `Ctrl+L` starts editing it, and it co
 | Drop a folder between two bookmarks | Add a bookmark at that place, or move the bookmark of the folder there |
 | Drag on empty space | Select items inside the frame. In the details view, the part of a row beside the icon and the name counts as empty space when the row is not selected |
 | Click on the arrow before a folder | Show or hide its contents below it in the details view |
-| Drag a column header | Move the column. `Esc` cancels. A click sorts, and dragging the line between two headers changes the width |
+| Drag a column header | Move the column. `Escape` cancels. A click sorts, and dragging the line between two headers changes the width |
 | Rest on a shortened name | Show the whole name. This also works for the values of the columns |
 | `Ctrl` click, `Shift` click | Add one item, add everything up to the item |
 | `Ctrl` and wheel, `Ctrl` and touchpad scrolling | Zoom |
+| Middle click on a tab, drag a tab | Close the tab, put the tabs in another order |
 | Wheel or touchpad scrolling on the tabs | Scroll the tabs when they do not fit |
 | Back and forward buttons | Back and forward |
 | Right click or long press on Back or Forward in the toolbar | List of the visited places. A click opens one and keeps the others |
 
-Dropping files moves them on the same disk and copies them to another disk or the network. Hold `Shift` to move, `Ctrl` to copy, and `Ctrl+Shift` or `Alt` to link. With `ask-on-drop = true`, a menu asks when no key is held.
+Dropping files moves them on the same disk and copies them to another disk or the network. Hold `Shift` to move, `Ctrl` to copy, and `Ctrl+Shift` or `Alt` to link. With `ask-on-drop = true`, a menu asks when no key is held. Holding files over a tab shows it, and resting on a folder for a second opens it.
 
 ### Copying and moving
 
@@ -148,7 +149,7 @@ A folder copy that is cancelled after 100 items or 32 MiB can be kept. "Continue
 
 Unfinished copies have hidden names that end in `.zestfiles-part`, and folders that are being replaced have names that end in `.zestfiles-old`. If the program was killed, they are offered for removal when their folder is opened, and a replaced folder without a replacement is offered for restoring.
 
-When the window is closed while tasks run, they can be stopped or go on in a small window. The small window closes when all tasks are finished. Extracting items to open, copy or drag them stops with the window without a question, because the extracted copies are removed then. The file chooser has no small window, see [File chooser](#file-chooser).
+When the window is closed while tasks run, they can be stopped or go on in a small window. The small window closes when all tasks are finished, and "Show files" makes it a normal window again. Folders from other programs do not open in it. Extracting items to open, copy or drag them stops with the window without a question, because the extracted copies are removed then. The file chooser has no small window, see [File chooser](#file-chooser).
 
 ### Links and pictures from a browser
 
@@ -156,11 +157,13 @@ A link that is dropped on a folder opens a question:
 
 | Answer | Result |
 | --- | --- |
-| Save the file | `curl` downloads the address into the folder. Progress, pause and cancel are at the bottom of the window. Only offered when `curl` is installed |
+| Save the file | `curl` downloads the address into the folder. Only offered when `curl` is installed |
 | Save a link | Writes a `.url` file with the address, see [Opening files](#opening-files) |
 | Cancel | Nothing is written |
 
-A picture that the browser sends as data is written to the folder without a question. Dropped text is written to `Dropped text.txt`.
+A picture of up to 64 MiB that the browser sends as data is written to the folder without a question. Dropped text is written to `Dropped text.txt`. Read-only folders, archives, the trash and lists such as Recent and search results take none of these.
+
+A download is a task like copying, with progress, pause and cancel. It waits for other tasks on the same disk, and the free space and the largest file size of the target are checked when the server tells the size. "Retry" starts a failed download again from the beginning. A server that sends nothing for a minute ends it.
 
 Only `http` and `https` addresses are taken, also after a redirect. The name of the file comes from the server or the address, without folders, control characters and leading dots. A file that exists is not replaced, the new one gets a number. Saved files are not opened and not made executable. `curl` runs without the cookies of the browser and without its own settings file, so a file behind a login cannot be saved this way.
 
@@ -190,7 +193,7 @@ The message that appears after the last two has an "Undo" button.
 | Drag, touchpad scrolling | Move a zoomed picture |
 | `PageUp`, `PageDown`, `Home`, `End` | Scroll text and lists |
 
-Pictures larger than 4096 pixels are scaled down, pages and stills larger than 3072 pixels too. Pictures of more than 512 MiB in memory cannot be shown. The programs are those for [thumbnails](#programs-it-uses). Text stops after 64 KiB, archives after 200 and folders after 100 items.
+Pictures larger than 4096 pixels are scaled down, pages and stills larger than 3072 pixels too. Pictures of more than 512 MiB in memory cannot be shown. The programs are those for [thumbnails](#programs-it-uses). Text stops after 64 KiB, archives after 200 and folders after 100 items. Files on network folders are read also without `remote-thumbnails`. For files in an archive, the sizes under [Archives](#archives) apply.
 
 ### Folders in the details view
 
@@ -218,7 +221,7 @@ New sizes and details change the order of the rows only after the pointer and th
 
 ### Folder icons
 
-"Change icon" in the menu of a folder offers the folder colours of the icon theme, its other folder icons, a filter for all icons of the theme, and an own picture. "Reset" shows the standard icon again.
+"Change icon" in the menu of a folder offers the folder colours of the icon theme, its other folder icons, a filter for all icons of the theme, which lists up to 300, and an own picture. "Reset" shows the standard icon again. Folders in an archive or in the trash cannot get an icon.
 
 The choice belongs to the path. It is kept when zestfiles renames or moves the folder or a folder above it, but not when another program does. Own pictures are copied at up to 512 pixels, so the original can be deleted. An `Icon` entry in the `.directory` file of a folder is shown too when nothing else was chosen. zestfiles does not write these files, and does not read them on network folders unless `remote-thumbnails` is set.
 
@@ -226,7 +229,7 @@ The choice belongs to the path. It is kept when zestfiles renames or moves the f
 
 "Set as wallpaper" in the menu of a picture runs `wallpaper-command`. `{file}` in it is replaced by the path of the picture. Without `{file}` the path is added at the end. The command is not run by a shell, so quotes group words but `|` and `$` have no meaning.
 
-When the setting is empty, these are tried in order until one works: `zesthue set`, `swww img`, `awww img`, and hyprpaper through `hyprctl` for every monitor. hyprpaper must be version 0.8 or newer.
+When the setting is empty, these are tried in order until one works: `zesthue set`, `swww img`, `awww img`, and hyprpaper through `hyprctl` for every monitor. hyprpaper must be version 0.8 or newer. A picture in an archive or in the trash has to be extracted or restored first.
 
 ### Trash
 
@@ -262,7 +265,9 @@ Tags are read with `ffprobe`. A file without the tag is shown as a problem.
 
 Paste into folder is in the menu of a selected folder, of places, bookmarks, mounted drives and shares, and of folders in the tree and the path bar. It is grey when the clipboard is empty or the folder is read-only. The menus of folders in the tree and the path bar also have New folder, Rename folder, Move to trash and Properties. The home folder and the folders above it cannot be renamed or moved to the trash there.
 
-Copy to and Move to list the last 5 folders used there, then bookmarks and mounted removable drives.
+Copy to and Move to list the last 5 folders used there, then the first 12 bookmarks and mounted removable drives.
+
+New file lists the files of the templates folder, which is `~/Templates` when `user-dirs.dirs` does not name another one. The chosen one is copied. Without templates it makes an empty file.
 
 In Recent, tag lists and search results, a command that changes files works when the folder of every selected file is writable. Create link and New folder with selection also need all of them to be in one folder. Compress puts the archive next to the first selected file. Remove from recent and Clear recent files change only the list, which other programs share. The files stay. Web addresses and entries that other programs marked as private are not removed.
 
@@ -293,7 +298,7 @@ Limits:
 - Launchers and web links in an archive are extracted and then ask like others. Programs and scripts in an archive are not run
 - With `archives = "extract"`, archives in the trash are browsed. "Extract here" is grey for them and for archives in a read-only folder
 - Items of up to 256 MiB can be dragged to other programs. For larger ones use "Extract to"
-- Files of up to 8 MiB are previewed. In formats other than zip and ISO, the archive itself can have up to 64 MiB
+- Files of up to 8 MiB are shown in the preview and the large preview. In formats other than zip and ISO, the archive itself can have up to 64 MiB
 - The password of an archive is asked once and forgotten when no tab shows the archive. Dragging to other programs works after it was entered
 - Links that point out of the archive, or to an item that is not extracted with them, are left out and named in a message
 - The last session keeps the folder of an archive that is itself inside an archive, not the place in it
@@ -454,7 +459,7 @@ The current item has a thin outline when it is not selected or when several item
 
 ### Keyboard use without a mouse
 
-- `F8` and `Shift+F8` go to the next and previous area: sidebar, toolbar, path bar, tabs, search and filter bar, running jobs, messages, files. Areas that are not shown are left out. In the small window for running tasks, `Tab` also goes to the buttons
+- `F8` and `Shift+F8` go to the next and previous area: sidebar, toolbar, path bar, tabs, search and filter bar, running tasks, messages, files. Areas that are not shown are left out. In the small window for running tasks, `Tab` also goes to the buttons
 - A ring in the accent colour marks the control that takes the keys. It appears after a key and goes with a click
 - In the sidebar, `Enter` opens a row, and `Ctrl+Enter`, `Shift+Enter`, `Menu` and `Ctrl+M` open it in a tab or window, show its menu, and mount or unmount it. `F2` renames a bookmark, a saved search, a folder of the tree or a tag. A saved search opens in a tab in place of a window
 - In the toolbar, `Menu` on Back or Forward shows the list of visited places
@@ -508,12 +513,16 @@ uri = "smb://media/films"
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `start-in` | `"home"` | What a start without a location opens: `home`, `last-session` or `folder` for the one in `start-folder` |
+| `start-folder` | `""` | Location for `start-in = "folder"`, such as `"~/Work"`. When it is empty or missing, the home folder opens |
+| `open-folders-in` | `"window"` | Where folders from other programs and from the command line open: in a new `window`, or in a `tab` of the window that was used last |
+| `confirm-close-tabs` | `true` | Ask before closing a window with several tabs |
 | `single-click` | `false` | Open with one click |
 | `confirm-trash` | `false` | Ask before moving to the trash |
 | `confirm-delete` | `true` | Ask before deleting permanently |
 | `executables` | `"ask"` | What opening a program or script does: `ask`, `run` or `open`. For launchers and web links, `run` asks as well |
 | `archives` | `"browse"` | What opening an archive does: `browse` shows its contents, `extract` extracts it to a new folder beside it, `open` starts the default application. A `.jar` file always starts its application |
 | `terminal` | `"auto"` | Command of the terminal, such as `"foot"`. `auto` uses `$TERMINAL`, then the first one installed of zestterm, kitty, ghostty, foot, alacritty, wezterm, konsole, gnome-terminal, xfce4-terminal and xterm |
+| `wallpaper-command` | `""` | Command of "Set as wallpaper", such as `"feh --bg-fill {file}"`. See [Wallpaper](#wallpaper) |
 | `remember-folders` | `true` | Remember view, sorting and zoom for each folder |
 | `middle-click-opens-tab` | `true` | Middle click opens a tab. When false, it opens a window |
 | `open-extracted` | `false` | Open the folder after extracting an archive |
@@ -521,12 +530,8 @@ uri = "smb://media/films"
 | `trash-days` | `0` | Remove items from the trash this many days after they were deleted, from 0 to 3650. 0 turns it off. See [Trash](#trash) |
 | `one-at-a-time` | `"auto"` | Whether tasks that write to the same disk wait for each other: `auto` for hard disks and removable drives, `always` or `never` |
 | `keep-awake` | `"computer"` | What stays awake while a task runs: `computer` prevents suspend, `screen` also prevents what happens when the user is idle, such as locking, `no` prevents nothing |
-| `notify-after-seconds` | `10` | Send a notification for jobs that took at least this long when the window has no focus. 0 turns it off |
+| `notify-after-seconds` | `10` | Send a notification for tasks that took at least this long when the window has no focus. 0 turns it off |
 | `on-connect` | `"show"` | What happens with a drive that is connected while a window is open: `nothing`, `show` for a message with buttons to open and mount it, `mount`, or `open` to mount it and open it in a new tab. See [Drives](#drives) |
-| `start-folder` | `""` | Location for `start-in = "folder"`, such as `"~/Work"`. When it is empty or missing, the home folder opens |
-| `open-folders-in` | `"window"` | Where folders from other programs and from the command line open: in a new `window`, or in a `tab` of the window that was used last |
-| `confirm-close-tabs` | `true` | Ask before closing a window with several tabs |
-| `wallpaper-command` | `""` | Command of "Set as wallpaper", such as `"feh --bg-fill {file}"`. See [Wallpaper](#wallpaper) |
 
 ### `[view]`
 
@@ -540,7 +545,7 @@ These are the defaults for folders without a remembered view.
 | `icon-size` | `64` | Icon size in the icon view, from 16 to 256 |
 | `compact-icon-size` | `24` | Icon size in the compact view, from 16 to 256 |
 | `details-icon-size` | `24` | Icon size in the details view, from 16 to 256 |
-| `columns` | `["name", "size", "type", "modified"]` | Columns of the details view. Each is a name, or `{ column = "size", width = 90 }` with a width from 40 to 1200. Names: `name`, `size`, `modified`, `created`, `accessed`, `type`, `extension`, `owner`, `group`, `permissions`, `link-target`, `location`, `git-status`, `dimensions`, `duration`, `taken`, `artist`, `title`, `album`, `deleted`. `name` is always shown. See [Media columns](#media-columns) |
+| `columns` | `["name", "size", "type", "modified"]` | Columns of the details view. Each is a name, or `{ column = "size", width = 90 }` with a width from 40 to 1200. Names: `name`, `size`, `modified`, `created`, `accessed`, `type`, `extension`, `owner`, `group`, `permissions`, `link-target`, `location`, `git-status`, `dimensions`, `duration`, `taken`, `artist`, `title`, `album`, `deleted`. `name` is always shown. A column without a width of its own gets wider with a larger `font-size`. See [Media columns](#media-columns) |
 | `trash-columns` | `["name", "location", "deleted", "size"]` | Columns of the details view in the trash, written like `columns`: a name, or a name with a width from 40 to 1200. Names: `name`, `size`, `modified`, `created`, `accessed`, `type`, `extension`, `owner`, `group`, `permissions`, `link-target`, `location`, `git-status`, `dimensions`, `duration`, `taken`, `artist`, `title`, `album`, `deleted`. There, `location` is the original folder |
 | `thumbnails` | `true` | Show thumbnails |
 | `remote-thumbnails` | `false` | Also read thumbnails, item counts, tags, media columns and the contents of a selected folder in network folders and automounts |
@@ -724,7 +729,7 @@ radius = 8
 | `selection-text` | Text of selected items |
 | `hover` | Background under the pointer |
 | `border` | Lines |
-| `success` | Finished jobs and added files |
+| `success` | Finished tasks and added files |
 | `warning` | Warnings and changed files |
 | `danger` | Errors and deleting |
 | `shadow` | Shadows of menus and dialogs |
@@ -792,7 +797,7 @@ On Ubuntu they are all in gvfs-backends and gvfs-fuse, and SFTP needs openssh-cl
 A server that does not answer does not stop the window. A folder on it shows "Loading" and can be left, and other commands show "Waiting for" with a button to cancel them. When a folder contains a link to such a server or the place where it is mounted, the folder is listed after a second with an entry without size and date. A drive or server that does not answer shows no free space. Limits:
 
 - A search in a folder on such a server keeps running until it is stopped. A search that comes to one from a local folder leaves it out and says so.
-- A job that copies from or to it ends when the server answers again or the system gives up.
+- A task that copies from or to it ends when the server answers again or the system gives up.
 - Files with a tag are not searched on servers.
 - Folders on servers are not watched. Press `F5` to see changes that other programs made.
 
@@ -920,7 +925,7 @@ Additional choices, which can be given more than once:
 
 The line has `uris` with the chosen files as percent-encoded `file://` addresses, `choices` with the ID and value of each choice, and `filter` with the number of the filter or `null`. `--choose` must be the first option.
 
-It is the normal window without tabs, split view and trash, with a bar for the name, filter and choices. Files that do not match the filter are hidden.
+It is the normal window without tabs, split view, trash, preferences, folder icons and wallpaper, with a bar for the name, filter and choices. Files that do not match the filter are hidden.
 
 | Key or action | Result |
 | --- | --- |
@@ -933,9 +938,9 @@ It is the normal window without tabs, split view and trash, with a bar for the n
 - Choosing a folder without a selected one returns the folder that is shown. In results from other folders, a folder has to be selected
 - When the window is closed while tasks run, they can be stopped, or the window waits until they are finished and then returns the result. It stays open when a task fails
 - Saving over an existing file asks first. With `--save-file`, a file whose name is taken gets a number instead
-- Dropping a file from another window selects it. It is not copied or moved
+- Dropping a file from another window selects it. It is not copied or moved. Links, pictures and text from a browser are saved in the folder as in the normal window
 - Only files on this computer and in mounted network folders can be chosen. The contents of an archive can be looked at but not chosen
-- `F8` reaches the bar after the running jobs
+- `F8` reaches the bar after the running tasks
 - A saved search opens in the window. Tags can be set on files, but not made, changed or removed
 - A drive that is connected is shown in the sidebar but not announced or mounted. Entries of the sidebar cannot be hidden
 - Size, last folder, views and targets of Copy to and Move to are kept in their own file. The last session and `config.toml` are not changed, and `trash-days` does nothing
@@ -981,7 +986,8 @@ just test
 - Interface in English only
 - AFP servers cannot be opened
 - Tags need a file system with extended attributes, which FAT and most network addresses do not have. A message says so
-- Undo does not bring back files that were deleted permanently
+- Undo knows the last 100 changes made in the window. It does not bring back files that were deleted permanently
+- Recent lists the last 200 files
 - Launchers show their name in the list, but sorting, search and renaming use the file name. The file name is shown when the name in the launcher looks like that of another type of file. On network folders the file name is always shown
 - An icon file named by a launcher is shown only when it belongs to an installed program
 - Tasks of different windows do not wait for each other
@@ -997,7 +1003,7 @@ just test
 - "Everywhere" leaves out network folders and file systems in memory
 - Results follow changes of other programs in the folders of the results, up to 256 folders. All results are checked when the window gets the focus. Other new files of other programs appear when the search runs again (`F5`)
 - Remembered views are stored when a view changes or a window closes. Of several open windows, the last one that stores them wins
-- A tab that moves to a new window keeps its folder, history, view, filter and selection. A running search does not move
+- A tab that moves to a new window keeps its folder or archive, history, view, filter, selection and opened folders. A search runs again there, and the password of an archive is asked again. A tab that shows an archive inside an archive cannot move
 - The activation token of other programs is passed on. A window that gets new tabs uses it to ask for the focus, new windows do not use it. The compositor decides about the focus
 
 ## Licence
