@@ -1,10 +1,12 @@
 use super::item::{Row, blank, icon_size, line_height, tool_style};
+use super::sort::sort;
 use super::{PADDING, ids, note};
 use crate::app::App;
 use crate::app::message::{DropZone, Message, SidebarItem, SidebarMessage};
 use crate::app::pane::Status;
 use crate::ui::kit::{self, Element};
-use iced::widget::{button, container, row};
+use iced::Length;
+use iced::widget::{button, column, container, row};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use zestfiles_core::config::Section;
@@ -38,6 +40,9 @@ pub fn folder_icon(app: &App, path: &Path) -> (Vec<String>, &'static str) {
         "folder-remote" => "folder-remote",
         _ => "folder",
     };
+    if let Some(own) = app.folder_icons.chosen.get(path) {
+        names.insert(0, own.clone());
+    }
     (names, symbol)
 }
 
@@ -119,16 +124,18 @@ pub fn bookmarks(app: &App) -> Vec<Element<'_>> {
     if app.sidebar.bookmarks.is_empty() {
         return vec![note(app, "Drop folders here to add them")];
     }
-    app.sidebar
+    let rows: Vec<Element<'_>> = app
+        .sidebar
         .bookmarks
         .iter()
-        .map(|bookmark| {
+        .enumerate()
+        .map(|(index, bookmark)| {
             let row = Row::new(
                 app,
                 bookmark.title(),
                 SidebarItem::Bookmark(bookmark.clone()),
             );
-            match bookmark.path() {
+            let row = match bookmark.path() {
                 Some(path) => {
                     let (icons, symbol) = folder_icon(app, &path);
                     row.icon(icons, symbol)
@@ -141,10 +148,23 @@ pub fn bookmarks(app: &App) -> Vec<Element<'_>> {
                         "folder-remote",
                     )
                     .hint(bookmark.uri.clone()),
-            }
-            .view()
+            };
+            container(row.view())
+                .id(crate::app::ids::zone(&DropZone::BookmarkRow(index)))
+                .into()
         })
-        .collect()
+        .collect();
+    let bookmarks = app.sidebar.bookmarks.iter();
+    let uris = bookmarks.map(|bookmark| bookmark.uri.clone()).collect();
+    let gap = app
+        .drag
+        .as_ref()
+        .and_then(|drag| match drag.over.as_ref()?.zone {
+            DropZone::BookmarkGap(gap) => drag.action.map(|_| gap),
+            _ => None,
+        });
+    let rows = column(rows).width(Length::Fill);
+    vec![sort(app.style, rows, uris, gap)]
 }
 
 pub fn followed(app: &App) -> Option<PathBuf> {

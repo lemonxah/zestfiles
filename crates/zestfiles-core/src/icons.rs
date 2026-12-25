@@ -70,7 +70,7 @@ struct Description {
     folders: Vec<Folder>,
 }
 
-fn groups(text: &str) -> HashMap<&str, HashMap<&str, &str>> {
+pub(crate) fn groups(text: &str) -> HashMap<&str, HashMap<&str, &str>> {
     let mut groups: HashMap<&str, HashMap<&str, &str>> = HashMap::new();
     let mut current = None;
     for line in text.lines().map(str::trim) {
@@ -289,10 +289,13 @@ struct Layer {
 }
 
 impl Layer {
-    fn find(&self, name: &str, size: u32) -> Option<PathBuf> {
+    fn names(&self) -> &Names {
         self.names
             .get_or_init(|| Names::read(&self.folders, &self.places))
-            .find(name, size, &self.folders)
+    }
+
+    fn find(&self, name: &str, size: u32) -> Option<PathBuf> {
+        self.names().find(name, size, &self.folders)
     }
 }
 
@@ -350,6 +353,18 @@ impl IconTheme {
             .iter()
             .map(|layer| layer.name.as_str())
             .collect()
+    }
+
+    pub fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .layers
+            .iter()
+            .flat_map(|layer| layer.names().spots.keys())
+            .map(|name| name.to_string())
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
     }
 
     pub fn find(&self, names: &[&str], size: u32) -> Option<PathBuf> {

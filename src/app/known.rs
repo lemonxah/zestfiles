@@ -204,6 +204,7 @@ impl App {
                 pane: id,
                 generation: pane.generation,
                 folders,
+                remote: self.config.view.remote_thumbnails,
                 control: pane.control.clone(),
             });
         }

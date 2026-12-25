@@ -43,6 +43,7 @@ fn leaves_the_files_alone(command: Command) -> bool {
             | Command::PreviousTab
             | Command::MoveTabLeft
             | Command::MoveTabRight
+            | Command::MoveTabToWindow
             | Command::NewWindow
             | Command::CloseWindow
             | Command::SplitView
@@ -71,7 +72,7 @@ fn leaves_the_files_alone(command: Command) -> bool {
 
 impl App {
     pub fn areas_take_keys(&self) -> bool {
-        self.menu.is_none() && self.dialogs.is_empty()
+        self.menu.is_none() && self.dialogs.is_empty() && self.quick_look.is_none()
     }
 
     pub fn bound(&self, key: &Key, modified: &Key, modifiers: Modifiers) -> Option<Command> {
@@ -145,7 +146,7 @@ impl App {
         }
     }
 
-    pub fn drive_message(&self, item: &SidebarItem) -> Option<SidebarMessage> {
+    pub fn mount_message(&self, item: &SidebarItem) -> Option<SidebarMessage> {
         match item {
             SidebarItem::Device(device) if self.sidebar.busy.contains(&device.node) => None,
             SidebarItem::Device(device) if device.mount.is_none() => {
@@ -176,7 +177,7 @@ impl App {
         let message = self
             .real_folder(self.pane())
             .and_then(|folder| self.drive_of(&folder))
-            .and_then(|item| self.drive_message(&item));
+            .and_then(|item| self.mount_message(&item));
         match message {
             Some(message) => self.sidebar_message(message),
             None => self.toast(

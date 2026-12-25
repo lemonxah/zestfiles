@@ -3,6 +3,7 @@ use super::dialog::{
     Properties, PropertiesPage,
 };
 use super::effect::{Effect, JobSpec};
+use super::lookups::{Lookup, Purpose};
 use super::menu::{Menu, MenuKey, MenuMessage};
 use super::message::{DropAction, Message, OpenIn, SidebarMessage};
 use super::{App, ToastKind, ids, keys};
@@ -16,6 +17,7 @@ use zestfiles_core::archive::Destination;
 use zestfiles_core::config::{Section, ViewMode};
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
+use zestfiles_core::preview::{Content, Preview};
 use zestfiles_core::properties::Totals;
 use zestfiles_core::{Control, Entry, Kind, thumbs};
 
@@ -59,6 +61,10 @@ impl App {
                     self.config.behaviour.terminal.clone(),
                 ));
             }
+            Command::QuickLook => self.toggle_quick_look(),
+            Command::ChangeIcon => self.change_icon(),
+            Command::SetWallpaper => self.set_wallpaper(),
+            Command::MoveTabToWindow => self.move_to_window(self.active),
             Command::Back => self.step_history(id, false),
             Command::Forward => self.step_history(id, true),
             Command::Up => self.go_up(id),
@@ -217,11 +223,14 @@ impl App {
             }
             Command::Compress => self.open_compress(),
             Command::Properties => {
-                let mut entries: Vec<Entry> = self.pane().selected().into_iter().cloned().collect();
+                let entries: Vec<Entry> = self.pane().selected().into_iter().cloned().collect();
                 if entries.is_empty()
                     && let Some(folder) = self.pane().folder()
                 {
-                    entries.extend(zestfiles_core::entry::read(folder).ok());
+                    self.look_up(Lookup::Read {
+                        paths: vec![folder.to_path_buf()],
+                        purpose: Purpose::Properties,
+                    });
                 }
                 if !entries.is_empty() {
                     self.open_properties(entries);
@@ -277,6 +286,7 @@ impl App {
             Command::ConnectServer => {
                 self.dialogs.push(Dialog::Connect(Connect::default()));
                 self.effects.push(Effect::LoadSupport);
+                self.look_for_vault();
                 self.effects.push(Effect::Focus(ids::dialog()));
             }
             Command::Preferences => self.open_preferences(PreferencesPage::Appearance),
@@ -387,6 +397,8 @@ impl App {
             totals: Totals::default(),
             counting: true,
             recursive: false,
+            new_group: None,
+            group_inside: false,
             checksums: None,
             checksum_progress: None,
             expected: String::new(),
@@ -435,6 +447,7 @@ impl App {
         }
         let pane = self.pane_mut();
         if pane.rename.take().is_some() || pane.location_edit.take().is_some() {
+            self.stop_going(id);
             return;
         }
         if pane.filter.is_some() {
@@ -509,6 +522,10 @@ impl App {
                 }
                 _ => {}
             }
+            return;
+        }
+        if self.quick_look.is_some() {
+            self.quick_look_key(key, modified, modifiers, text);
             return;
         }
         if self.pane().location_edit.is_some()
@@ -651,6 +668,17 @@ impl App {
         }
         self.preview_of = wanted;
         if let Some(entry) = entry {
+            let remote = self.config.view.remote_thumbnails;
+            if entry.is_dir() && !remote && self.env.outside.is_remote(&entry.path) {
+                self.preview = Some((
+                    entry.path,
+                    Preview {
+                        content: Content::None,
+                        details: vec![("Contents".into(), "Not read in network folders".into())],
+                    },
+                ));
+                return;
+            }
             let picture = self.preview_size(&entry);
             self.effects.push(Effect::Preview(
                 Box::new(entry),
@@ -673,7 +701,7 @@ impl App {
     fn preview_size(&self, entry: &Entry) -> Option<thumbs::Size> {
         let view = &self.config.view;
         let fits = entry.size > 0 && entry.size <= view.thumbnail_limit_mb.saturating_mul(1 << 20);
-        let near = view.remote_thumbnails || !zestfiles_core::network::is_remote(&entry.path);
+        let near = view.remote_thumbnails || !self.env.outside.is_remote(&entry.path);
         (fits && near && !entry.is_dir() && self.env.thumbnailer.supports(&entry.mime)).then(|| {
             let width = self.panels().preview * self.config.appearance.scale;
             thumbs::Size::for_pixels(width.ceil() as u32)

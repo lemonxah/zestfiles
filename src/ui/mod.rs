@@ -19,10 +19,12 @@ pub mod menu;
 pub mod pathbar;
 pub mod pointer;
 pub mod preview;
+pub mod quick_look;
 pub mod searchbar;
 pub mod searchnotes;
 pub mod shorten;
 pub mod sidebar;
+mod small;
 pub mod spinner;
 pub mod splitter;
 pub mod statusbar;
@@ -91,14 +93,19 @@ pub fn view(app: &App) -> Element<'_> {
         nothing()
     };
 
-    let main = column![
-        area::part(app, Part::Toolbar, toolbar::view(app)),
-        area::part(app, Part::Tabs, tabs::view(app)),
-        row![sidebar, sidebar_edge, panes(app), preview_edge, preview].height(Length::Fill),
-        area::part(app, Part::Jobs, jobs::view(app)),
-        status,
-        area::part(app, Part::Chooser, chooser::view(app)),
-    ];
+    let main: Element<'_> = if app.leaving.small {
+        area::part(app, Part::Jobs, small::view(app)).into()
+    } else {
+        column![
+            area::part(app, Part::Toolbar, toolbar::view(app)),
+            area::part(app, Part::Tabs, tabs::view(app)),
+            row![sidebar, sidebar_edge, panes(app), preview_edge, preview].height(Length::Fill),
+            area::part(app, Part::Jobs, jobs::view(app)),
+            status,
+            area::part(app, Part::Chooser, chooser::view(app)),
+        ]
+        .into()
+    };
 
     stack![
         container(main)
@@ -108,6 +115,9 @@ pub fn view(app: &App) -> Element<'_> {
         app.drag
             .as_ref()
             .map_or_else(nothing, |state| drag::view(app, state)),
+        app.quick_look
+            .as_ref()
+            .map_or_else(nothing, |look| quick_look::view(app, look)),
         app.dialogs.last().map_or_else(nothing, |dialog| {
             opaque(
                 stack![

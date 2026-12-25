@@ -1,8 +1,17 @@
+mod checks;
+mod flush;
+mod resume;
+mod trashing;
+
 use super::files::{self, Method, OLD, PART, Part, explain, explain_new, found, lstat};
 use super::names::{self, exists, hidden, label, name_of};
+use super::windows;
 use super::{Conflict, Decision, Observer, OnFailure, Outcome, Resolution, Transfer};
+use crate::drives::Drives;
 use crate::undo::Change;
 use crate::{Control, Error, IoContext, Progress, Result, entry};
+use checks::{Checks, Naming, forbidden};
+use resume::Resume;
 use rustix::fs::{Access, AtFlags, CWD, FileType, Mode, OFlags};
 use rustix::io::Errno;
 use std::collections::HashMap;
@@ -85,9 +94,16 @@ impl Stamp {
 
 struct Node {
     name: OsString,
+    placed: OsString,
     stamp: Stamp,
     children: Option<Vec<Node>>,
     whole: bool,
+}
+
+enum Swept {
+    Gone,
+    Renamed(Vec<Change>),
+    Left(Vec<Change>),
 }
 
 pub(crate) struct Engine<'a> {
@@ -111,6 +127,9 @@ pub(crate) struct Engine<'a> {
     every: Duration,
     links: HashMap<(u64, u64), PathBuf>,
     building: Option<(u64, u64)>,
+    drives: Drives,
+    checks: Checks,
+    resume: Resume,
     pub(crate) outcome: Outcome,
 }
 
@@ -137,8 +156,16 @@ impl<'a> Engine<'a> {
             every: REPORT_EVERY,
             links: HashMap::new(),
             building: None,
+            drives: Drives::none(),
+            checks: Checks::default(),
+            resume: Resume::default(),
             outcome: Outcome::default(),
         }
+    }
+
+    pub(crate) fn on(mut self, drives: &Drives) -> Self {
+        self.drives = drives.clone();
+        self
     }
 
     pub(crate) fn strict(kind: Transfer, control: &'a Control) -> Self {
@@ -209,6 +236,7 @@ impl<'a> Engine<'a> {
             };
             if metadata.is_file() {
                 weight.bytes += metadata.len();
+                self.count_room(&path, &metadata);
             } else if metadata.is_dir()
                 && let Ok(items) = fs::read_dir(&path)
             {
@@ -232,6 +260,8 @@ impl<'a> Engine<'a> {
         if rename || refused || self.kind == Transfer::Link {
             return Ok(light);
         }
+        let known = self.known_target(source);
+        self.checks.compare_with(source, folder, known);
         self.measure(source)
     }
 
@@ -246,6 +276,7 @@ impl<'a> Engine<'a> {
         match result {
             Err(Error::Cancelled) if !self.strict => {
                 self.outcome.cancelled = true;
+                self.note_rest(paths);
                 Ok(())
             }
             result => result,
@@ -266,12 +297,17 @@ impl<'a> Engine<'a> {
             weights.push(weight);
         }
         self.send(true);
-        for (path, weight) in paths.iter().zip(weights) {
+        self.check_drive()?;
+        for (at, (path, weight)) in paths.iter().zip(weights).enumerate() {
+            self.resume.at = at;
+            self.resume.landing = None;
             self.control.check()?;
             self.weight = weight;
             self.scanned = weight.items > 1 || weight.bytes > 0;
             self.show(path.file_name().unwrap_or_default());
+            let failures = self.outcome.failed.len();
             self.guard(path, |engine| act(engine, path))?;
+            self.note_failures(path, failures);
             self.base.items += self.weight.items;
             self.base.bytes += self.weight.bytes;
             self.progress.done_items = self.base.items;
@@ -296,6 +332,17 @@ impl<'a> Engine<'a> {
                 }
                 Err(error) => error,
             };
+            match self.settle_name(path, &error)? {
+                Naming::Again => {
+                    (self.progress.done_items, self.progress.done_bytes) = done;
+                    continue;
+                }
+                Naming::Skip => {
+                    self.outcome.skipped.push(path.to_path_buf());
+                    return Ok(None);
+                }
+                Naming::Report => {}
+            }
             let answer = if self.skip_failures {
                 OnFailure::Skip
             } else {
@@ -323,14 +370,23 @@ impl<'a> Engine<'a> {
 
     pub(super) fn transfer(&mut self, sources: &[PathBuf], folder: &Path) -> Result<()> {
         self.remote = files::is_remote(folder, self.moving());
+        self.resume.active = !self.strict && self.kind != Transfer::Link;
+        self.aim(folder);
         self.run(
             sources,
             |engine, source| engine.weigh_transfer(source, folder),
             |engine, source| engine.place(source, folder, false, true).map(drop),
-        )
+        )?;
+        self.finish_writing(folder);
+        Ok(())
     }
 
     pub(super) fn duplicate(&mut self, sources: &[PathBuf]) -> Result<()> {
+        let folder = sources
+            .first()
+            .and_then(|source| source.parent())
+            .unwrap_or(Path::new("/"));
+        self.aim(folder);
         self.run(
             sources,
             |engine, source| engine.measure(source),
@@ -339,7 +395,9 @@ impl<'a> Engine<'a> {
                 engine.remote = files::is_remote(folder, false);
                 engine.place(source, folder, true, true).map(drop)
             },
-        )
+        )?;
+        self.finish_writing(folder);
+        Ok(())
     }
 
     fn verb(&self) -> &'static str {
@@ -361,6 +419,10 @@ impl<'a> Engine<'a> {
         let metadata = lstat(source).at(source)?;
         let name = name_of(source)?;
         self.show(name);
+        if self.checks.leaves_out(&metadata) {
+            self.leave_out(source, &metadata);
+            return Ok(false);
+        }
         if self.moving() {
             let home = std::env::home_dir().filter(|_| top);
             files::protect(source, home.as_deref(), "moved")?;
@@ -369,8 +431,12 @@ impl<'a> Engine<'a> {
         if is_folder && files::is_inside(folder, source) {
             return Err(self.itself_error(source));
         }
-        let mut wanted = name.to_owned();
+        if is_folder && let Some(target) = self.known_target(source).filter(|_| top) {
+            return self.merge(source, &metadata, &target, true);
+        }
+        let mut wanted = self.target_name(source)?;
         loop {
+            self.check_target_name(source, &metadata, &wanted)?;
             if automatic {
                 wanted = names::free(folder, &wanted, metadata.is_dir());
             }
@@ -394,6 +460,10 @@ impl<'a> Engine<'a> {
                     }
                     automatic = true;
                     continue;
+                }
+                if self.is_there((source, &metadata), (&target, &existing)) {
+                    self.advance(1, metadata.len());
+                    return Ok(false);
                 }
                 match self.decide(source, &metadata, &target, &existing)? {
                     Choice::Skip => {
@@ -420,11 +490,14 @@ impl<'a> Engine<'a> {
                     }
                 }
             }
-            let gone = match self.deliver(source, &metadata, &target, replace) {
+            let delivered = self.deliver(source, &metadata, &target, replace);
+            self.resume.held = None;
+            let gone = match delivered {
                 Err(Error::Exists(_)) if automatic => continue,
                 result => result?,
             };
             if top {
+                self.resume.landing = is_folder.then(|| target.clone());
                 self.outcome.targets.push(target);
             }
             if self.stopping {
@@ -560,12 +633,16 @@ impl<'a> Engine<'a> {
         }
         if top {
             self.outcome.targets.push(target.to_path_buf());
+            self.resume.landing = Some(target.to_path_buf());
         }
         self.merging += 1;
         let result = self.merge_children(source, target, &names);
         self.merging -= 1;
         let emptied = result?;
         self.advance(1, 0);
+        if self.was_begun(target) {
+            files::copy_attributes(source, metadata, target, self.moving());
+        }
         if !self.moving() || !emptied {
             return Ok(false);
         }
@@ -602,7 +679,12 @@ impl<'a> Engine<'a> {
                 Ok(false)
             }
             Transfer::Copy => {
-                let (part, _) = self.build_part(source, target)?;
+                self.begin(source, metadata, target, !replace);
+                let built = self.build_part(source, target);
+                if Self::is_stopped(&built) {
+                    self.keep_stopped(source, target);
+                }
+                let (part, _) = built?;
                 self.install(&part.path, target, replace)?;
                 part.keep();
                 self.outcome.changes.push(Change::Copied {
@@ -680,21 +762,27 @@ impl<'a> Engine<'a> {
             let openable = metadata.is_dir() || metadata.is_file();
             openable.then(|| File::open(&part.path).ok()).flatten()
         });
-        if let Some(disk) = disk {
-            rustix::fs::syncfs(&disk).map_err(|error| explain(source, error.into()))?;
+        if let Some(disk) = disk
+            && !self.flush(disk, source)?
+        {
+            return Err(Error::Cancelled);
         }
         self.control.check()?;
         self.install(&part.path, target, replace)?;
         part.keep();
         match self.sweep(&node, source, target)? {
-            None => {
+            Swept::Gone => {
                 self.outcome.changes.push(Change::Moved {
                     from: source.to_path_buf(),
                     to: target.to_path_buf(),
                 });
                 Ok(true)
             }
-            Some(changes) => {
+            Swept::Renamed(changes) => {
+                self.outcome.changes.extend(changes);
+                Ok(true)
+            }
+            Swept::Left(changes) => {
                 self.outcome.changes.extend(changes);
                 Ok(false)
             }
@@ -717,6 +805,7 @@ impl<'a> Engine<'a> {
         }
         let folder = target.parent().unwrap_or(Path::new("/"));
         let aside = hidden(folder, name_of(target)?, OLD);
+        let _lock = super::hold(target);
         files::relocated(target, &aside)?;
         if let Err(error) = files::relocated(fresh, target) {
             if files::relocate(&aside, target).is_err() {
@@ -738,9 +827,11 @@ impl<'a> Engine<'a> {
         self.building = None;
         let folder = target.parent().unwrap_or(Path::new("/"));
         let name = name_of(target)?;
+        name.clone_into(&mut self.checks.wanted);
         let mut attempts = 0;
         loop {
             let path = hidden(folder, name, PART);
+            self.resume.part = Some(path.clone());
             match self.build(source, &path, folder) {
                 Err(Error::Exists(taken)) if taken == path && attempts < 20 => attempts += 1,
                 result => return result.map(|node| (Part::own(path), node)),
@@ -760,6 +851,11 @@ impl<'a> Engine<'a> {
                 label(source)
             )))
         };
+        let placed = if target.parent() == Some(folder) {
+            self.checks.wanted.clone()
+        } else {
+            name_of(target)?.to_owned()
+        };
         let creation = |error: io::Error| match error.kind() {
             io::ErrorKind::AlreadyExists if target.parent() == Some(folder) => {
                 Error::Exists(target.to_path_buf())
@@ -768,6 +864,12 @@ impl<'a> Engine<'a> {
                 "{} has the same name as another item on the target file system",
                 label(source)
             )),
+            _ if error.raw_os_error() == Some(Errno::INVAL.raw_os_error()) => {
+                match windows::problem(&placed) {
+                    Some(reason) => forbidden(source, &placed, reason),
+                    None => explain_new(folder, &label(source), error),
+                }
+            }
             _ => explain_new(folder, &label(source), error),
         };
         let mut children = None;
@@ -789,13 +891,31 @@ impl<'a> Engine<'a> {
                 .map_err(creation)?;
             let part = Part::own(target.to_path_buf());
             if self.building.is_none() {
+                self.resume.held = super::hold(target);
                 let made = lstat(target).at(target)?;
                 self.building = Some((made.dev(), made.ino()));
             }
             let mut nodes = Vec::new();
             for name in names {
-                let (child, copy) = (source.join(&name), target.join(&name));
-                match self.guard(&child, |engine| engine.build(&child, &copy, folder))? {
+                let child = source.join(&name);
+                if let Ok(found) = lstat(&child)
+                    && self.checks.leaves_out(&found)
+                {
+                    self.leave_out(&child, &found);
+                    whole = false;
+                    continue;
+                }
+                let built = self.guard(&child, |engine| {
+                    let name = engine.target_name(&child)?;
+                    let found = lstat(&child).at(&child)?;
+                    engine.check_target_name(&child, &found, &name)?;
+                    engine.build(&child, &target.join(&name), folder)
+                });
+                if Self::is_stopped(&built) {
+                    self.stop_folder(part, source, &metadata, target);
+                    return Err(Error::Cancelled);
+                }
+                match built? {
                     Some(node) if self.moving() => nodes.push(node),
                     Some(_) => {}
                     None => whole = false,
@@ -820,6 +940,7 @@ impl<'a> Engine<'a> {
         self.advance(1, 0);
         Ok(Node {
             name: name.to_owned(),
+            placed,
             stamp: Stamp::of(&metadata),
             children,
             whole,
@@ -848,6 +969,9 @@ impl<'a> Engine<'a> {
             .mode(0o600)
             .open(target)
             .map_err(creation)?;
+        if self.building.is_none() {
+            self.resume.held = super::hold(target);
+        }
         let part = Part::own(target.to_path_buf());
         files::copy_data(
             &input,
@@ -867,9 +991,14 @@ impl<'a> Engine<'a> {
         Ok(metadata)
     }
 
-    fn sweep(&mut self, node: &Node, source: &Path, target: &Path) -> Result<Option<Vec<Change>>> {
+    fn leave_out(&mut self, source: &Path, metadata: &Metadata) {
+        self.outcome.skipped.push(source.to_path_buf());
+        self.advance(1, metadata.len());
+    }
+
+    fn sweep(&mut self, node: &Node, source: &Path, target: &Path) -> Result<Swept> {
         let copied = || {
-            Some(vec![Change::Copied {
+            Swept::Left(vec![Change::Copied {
                 from: source.to_path_buf(),
                 to: target.to_path_buf(),
             }])
@@ -885,7 +1014,7 @@ impl<'a> Engine<'a> {
                 }
                 fs::remove_file(source).at(source)
             })?;
-            return Ok(if gone { None } else { copied() });
+            return Ok(if gone { Swept::Gone } else { copied() });
         };
         let mode = lstat(source).map_or(0o700, |now| now.mode() & 0o7777);
         let locked = mode & 0o300 != 0o300;
@@ -893,13 +1022,21 @@ impl<'a> Engine<'a> {
             let _ = fs::set_permissions(source, Permissions::from_mode(mode | 0o300));
         }
         let mut gone = node.whole;
+        let mut renamed = false;
         let mut changes = vec![Change::Created(target.to_path_buf())];
         for child in children {
             let from = source.join(&child.name);
-            let to = target.join(&child.name);
+            let to = target.join(&child.placed);
             match self.sweep(child, &from, &to)? {
-                None => changes.push(Change::Moved { from, to }),
-                Some(rest) => {
+                Swept::Gone => {
+                    renamed |= child.placed != child.name;
+                    changes.push(Change::Moved { from, to });
+                }
+                Swept::Renamed(rest) => {
+                    renamed = true;
+                    changes.extend(rest);
+                }
+                Swept::Left(rest) => {
                     gone = false;
                     changes.extend(rest);
                 }
@@ -908,13 +1045,20 @@ impl<'a> Engine<'a> {
         if gone {
             gone = self.persist(source, |_| fs::remove_dir(source).at(source))?;
         }
+        if gone && renamed {
+            changes.push(Change::Removed {
+                path: source.to_path_buf(),
+                mode,
+            });
+            return Ok(Swept::Renamed(changes));
+        }
         if gone {
-            return Ok(None);
+            return Ok(Swept::Gone);
         }
         if locked {
             let _ = fs::set_permissions(source, Permissions::from_mode(mode));
         }
-        Ok(Some(changes))
+        Ok(Swept::Left(changes))
     }
 
     fn persist(&mut self, path: &Path, act: impl FnMut(&mut Self) -> Result<()>) -> Result<bool> {
@@ -942,6 +1086,21 @@ impl<'a> Engine<'a> {
             },
             |engine, path| {
                 files::protect(path, home, "deleted")?;
+                engine.remove(path).map(drop)
+            },
+        )
+    }
+
+    pub(super) fn delete_with<T>(
+        &mut self,
+        paths: &[PathBuf],
+        claim: impl Fn(&Path) -> Result<T>,
+    ) -> Result<()> {
+        self.run(
+            paths,
+            |engine, path| engine.measure(path),
+            |engine, path| {
+                let _claim = claim(path)?;
                 engine.remove(path).map(drop)
             },
         )

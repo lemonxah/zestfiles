@@ -3,6 +3,7 @@ use super::dialog::{
 };
 use super::effect::Effect;
 use super::errands::Errand;
+use super::lookups::{Origin, Purpose};
 use super::menu::MenuEntry;
 use super::message::{Failure, FailureKind, OpenIn, PaneId};
 use super::{App, ToastKind};
@@ -113,10 +114,8 @@ impl App {
     pub(super) fn open_agreed(&mut self, opening: Opening) {
         match opening.how {
             OpenHow::Default => {
-                let entries = self.entries_for(&opening.paths);
-                if let Some(entries) = self.before_opening(entries, true) {
-                    self.open_entries(entries);
-                }
+                let from = Origin::pane(self.pane());
+                self.read_entries(&opening.paths, Purpose::Open { from, agreed: true });
             }
             OpenHow::In(open) => {
                 for path in opening.paths {

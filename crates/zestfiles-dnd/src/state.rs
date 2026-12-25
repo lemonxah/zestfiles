@@ -17,6 +17,7 @@ use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
 use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1;
 use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection_device_v1::ZwpPrimarySelectionDeviceV1;
 use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1;
+use wayland_protocols::xdg::activation::v1::client::xdg_activation_v1::XdgActivationV1;
 
 use crate::incoming::{Drag, Dropped};
 use crate::outgoing::Outgoing;
@@ -36,6 +37,7 @@ pub struct State {
     pub shm: Option<WlShm>,
     pub manager: Option<WlDataDeviceManager>,
     pub primary_manager: Option<ZwpPrimarySelectionDeviceManagerV1>,
+    pub activation: Option<XdgActivationV1>,
     pub seats: Vec<Seat>,
     pub windows: Vec<Window>,
     pub outgoing: Vec<Outgoing>,
@@ -210,6 +212,7 @@ impl State {
             shm: None,
             manager: None,
             primary_manager: None,
+            activation: None,
             seats: Vec::new(),
             windows: Vec::new(),
             outgoing: Vec::new(),
@@ -268,6 +271,14 @@ impl State {
                 let _ = reply.send(self.start_drag(id, request));
             }
             Command::SetTarget { id, accept } => self.set_target(id, accept),
+            Command::Activate { id, token } => {
+                let window = self.windows.iter().find(|window| window.id == id);
+                if let (Some(activation), Some(window)) = (&self.activation, window)
+                    && !token.contains('\0')
+                {
+                    activation.activate(token, &window.surface);
+                }
+            }
             Command::Store { primary, text } => self.store(primary, text),
             Command::Load { primary, reply } => self.load(primary, reply),
             Command::Exit => {}
@@ -348,6 +359,9 @@ impl State {
         if let Some(manager) = self.primary_manager.take() {
             manager.destroy();
         }
+        if let Some(activation) = self.activation.take() {
+            activation.destroy();
+        }
         self.windows.clear();
     }
 
@@ -361,6 +375,8 @@ impl State {
             self.manager = Some(registry.bind(name, version.min(3), queue, ()));
         } else if interface == ZwpPrimarySelectionDeviceManagerV1::interface().name {
             self.primary_manager = Some(registry.bind(name, 1, queue, ()));
+        } else if interface == XdgActivationV1::interface().name {
+            self.activation = Some(registry.bind(name, 1, queue, ()));
         } else if interface == WlSeat::interface().name {
             let seat = registry.bind(name, version.min(5), queue, name);
             self.seats.push(Seat::new(name, seat));
@@ -537,6 +553,7 @@ impl Dispatch<WlKeyboard, u32> for State {
 wayland_client::delegate_noop!(State: WlCompositor);
 wayland_client::delegate_noop!(State: WlDataDeviceManager);
 wayland_client::delegate_noop!(State: ZwpPrimarySelectionDeviceManagerV1);
+wayland_client::delegate_noop!(State: XdgActivationV1);
 wayland_client::delegate_noop!(State: ignore WlShm);
 wayland_client::delegate_noop!(State: ignore WlSurface);
 wayland_client::delegate_noop!(State: wayland_client::protocol::wl_shm_pool::WlShmPool);

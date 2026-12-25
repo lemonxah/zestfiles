@@ -1,6 +1,7 @@
 use super::browse::{Catalog, Stamp};
-use super::pick::{Choice, take_out};
-use super::{Format, Skipped, names, stage};
+use super::pick::{Choice, take_out_on};
+use super::{Format, Skipped, Task, names, stage};
+use crate::drives::Drives;
 use crate::ops::Observer;
 use crate::{Control, Error, IoContext, Result};
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
@@ -266,6 +267,13 @@ impl Visits {
         visit.catalog.clone()
     }
 
+    pub fn current(&self, file: &Path) -> Option<Arc<Catalog>> {
+        let stamp = Stamp::of(file).ok()?;
+        let state = self.state();
+        let visit = state.visits.iter().find(|visit| visit.file == file)?;
+        visit.catalog.clone().filter(|_| visit.stamp == Some(stamp))
+    }
+
     pub fn password(&self, file: &Path) -> Option<String> {
         let state = self.state();
         let visit = state.visits.iter().find(|visit| visit.file == file)?;
@@ -338,6 +346,21 @@ impl Visits {
         control: &Control,
         observer: &dyn Observer,
     ) -> Result<(Vec<PathBuf>, Vec<Skipped>)> {
+        let task = Task {
+            drives: &Drives::none(),
+            control,
+            observer,
+        };
+        self.fetch_on(&task, choice, read_only, password)
+    }
+
+    pub fn fetch_on(
+        &self,
+        task: &Task<'_>,
+        choice: &Choice,
+        read_only: bool,
+        password: Option<&str>,
+    ) -> Result<(Vec<PathBuf>, Vec<Skipped>)> {
         let stamp = Stamp::of(&choice.archive)?;
         let wanted: Vec<PathBuf> = choice
             .names
@@ -368,7 +391,7 @@ impl Visits {
             return Ok((known, Vec::new()));
         }
         let place = self.place()?;
-        let result = take_out(choice, &place, password, control, observer).and_then(|unpacked| {
+        let result = take_out_on(task, choice, &place, password, None).and_then(|unpacked| {
             if unpacked.outcome.cancelled {
                 return Err(Error::Cancelled);
             }

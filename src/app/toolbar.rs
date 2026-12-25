@@ -81,7 +81,7 @@ impl App {
             super::TOOLBAR_HEIGHT
         };
         let tabs = if self.shows_tabs() {
-            super::TABS_HEIGHT
+            super::tabs_height(self.style.size)
         } else {
             0.0
         };

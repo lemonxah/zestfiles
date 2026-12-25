@@ -1,4 +1,5 @@
 use crate::ops::{Engine, Transfer, exists, explain, found, label, rename_entry, transfer_exact};
+use crate::ownership::put_back;
 use crate::trash::{Trash, TrashItem};
 use crate::{Control, Error, IoContext, Result};
 use std::fs::{self, DirBuilder, OpenOptions, Permissions};
@@ -30,6 +31,11 @@ pub enum Change {
         old: u32,
         new: u32,
     },
+    Group {
+        path: PathBuf,
+        old: u32,
+        new: u32,
+    },
     Made {
         path: PathBuf,
         folder: bool,
@@ -45,7 +51,7 @@ impl Change {
     fn is_nothing(&self) -> bool {
         match self {
             Self::Moved { from, to } => from == to,
-            Self::Mode { old, new, .. } => old == new,
+            Self::Mode { old, new, .. } | Self::Group { old, new, .. } => old == new,
             _ => false,
         }
     }
@@ -123,6 +129,18 @@ enum Way {
 struct Step {
     change: Change,
     touched: Vec<PathBuf>,
+}
+
+pub fn moves(changes: &[Change], back: bool) -> Vec<(PathBuf, PathBuf)> {
+    let moved = changes.iter().filter_map(|change| match change {
+        Change::Moved { from, to } => Some((from.clone(), to.clone())),
+        _ => None,
+    });
+    if back {
+        moved.rev().map(|(from, to)| (to, from)).collect()
+    } else {
+        moved.collect()
+    }
 }
 
 pub fn undo(record: Record, control: &Control) -> Result<Reverted> {
@@ -203,6 +221,7 @@ fn place_of(change: &Change, way: Way) -> PathBuf {
         (
             Change::Created(path)
             | Change::Mode { path, .. }
+            | Change::Group { path, .. }
             | Change::Made { path, .. }
             | Change::Removed { path, .. },
             _,
@@ -356,6 +375,10 @@ fn undo_change(
             set_mode(path, *new, *old)?;
             vec![path.clone()]
         }
+        Change::Group { path, old, new } => {
+            put_back(path, *new, *old)?;
+            vec![path.clone()]
+        }
         Change::Removed { path, mode } => {
             make_folder(path, *mode)?;
             vec![path.clone()]
@@ -437,6 +460,10 @@ fn redo_change(trash: &Trash, change: &Change, control: &Control) -> Result<Step
         Change::Restored(item) => vec![bring_back(trash, item)?],
         Change::Mode { path, old, new } => {
             set_mode(path, *old, *new)?;
+            vec![path.clone()]
+        }
+        Change::Group { path, old, new } => {
+            put_back(path, *old, *new)?;
             vec![path.clone()]
         }
         Change::Removed { path, .. } => {
@@ -1139,5 +1166,29 @@ mod tests {
             ]
         );
         cycle(&place, place.redo(undone.record).record);
+    }
+
+    #[test]
+    fn undone_moves_go_back_in_reverse_order() {
+        let changes = [
+            Change::Moved {
+                from: "/a".into(),
+                to: "/b".into(),
+            },
+            Change::Created("/x".into()),
+            Change::Moved {
+                from: "/b/c".into(),
+                to: "/b/d".into(),
+            },
+        ];
+        let pair = |from: &str, to: &str| (PathBuf::from(from), PathBuf::from(to));
+        assert_eq!(
+            moves(&changes, false),
+            [pair("/a", "/b"), pair("/b/c", "/b/d")]
+        );
+        assert_eq!(
+            moves(&changes, true),
+            [pair("/b/d", "/b/c"), pair("/b", "/a")]
+        );
     }
 }

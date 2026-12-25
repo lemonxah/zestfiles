@@ -283,7 +283,7 @@ fn by_key(
         Command::OpenInNewWindow => open(OpenIn::NewWindow),
         Command::OpenInOtherPane => open(OpenIn::OtherPane),
         Command::Mount => Some(Reply::Stay(
-            app.drive_message(item)
+            app.mount_message(item)
                 .map_or(Message::Nothing, Message::Sidebar),
         )),
         Command::Rename => app.rename_message(item).map(Reply::Stay),

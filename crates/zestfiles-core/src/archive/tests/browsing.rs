@@ -405,14 +405,13 @@ fn only_the_chosen_names_are_asked_for() {
     );
     let out = base.path().join("out");
     fs::create_dir(&out).unwrap();
-    let result = take_out_with(
-        &choice(&zip, "in", &["a*"]),
-        &out,
-        &tools,
-        Some("sesame"),
-        &Control::default(),
-        &skip(),
-    );
+    let task = Task {
+        drives: &Drives::none(),
+        control: &Control::default(),
+        observer: &skip(),
+    };
+    let choice = choice(&zip, "in", &["a*"]);
+    let result = take_out_with(&task, &choice, &out, &tools, Some("sesame"), None);
     assert!(result.is_err());
     assert!(names_in(&out).is_empty());
     let log = fs::read_to_string(log).unwrap();
@@ -654,15 +653,13 @@ fn iso_images_are_browsed() {
     ] {
         let shown = listing::inspect(&image, &tools, None, &Control::default()).unwrap();
         assert!(paths(&shown.items).contains(&"docs/read me.txt"));
-        take_out_with(
-            &choice(&image, "docs", &["read me.txt"]),
-            &out,
-            &tools,
-            None,
-            &Control::default(),
-            &skip(),
-        )
-        .unwrap();
+        let task = Task {
+            drives: &Drives::none(),
+            control: &Control::default(),
+            observer: &skip(),
+        };
+        let choice = choice(&image, "docs", &["read me.txt"]);
+        take_out_with(&task, &choice, &out, &tools, None, None).unwrap();
         assert_eq!(fs::read(out.join("read me.txt")).unwrap(), b"text");
         fs::remove_file(out.join("read me.txt")).unwrap();
     }

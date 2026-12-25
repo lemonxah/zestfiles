@@ -1,13 +1,25 @@
+#[cfg(test)]
+mod drive_tests;
 mod engine;
 mod files;
+mod leftovers;
 pub(crate) mod names;
+mod question;
+#[cfg(test)]
+mod resume_tests;
+mod windows;
 
 pub(crate) use engine::{Engine, remove_tree, transfer_exact};
 pub(crate) use files::{
     explain, found, lstat, names_in, protect, relocate, relocated, rename_entry,
 };
+pub(crate) use leftovers::hold;
+pub use leftovers::{Leftover, clear_leftovers, is_leftover_name, leftover, put_back};
+pub use question::{Answered, Question, Reply};
+
 pub(crate) use names::{Numbered, exists, fit, free, label, name_of, tidy};
 
+use crate::drives::{Drives, Names};
 use crate::trash::{Trash, TrashItem};
 use crate::undo::Change;
 use crate::{Control, Entry, Error, IoContext, Kind, Progress, Result};
@@ -72,6 +84,10 @@ pub trait Observer {
     fn progress(&self, progress: &Progress);
     fn conflict(&self, conflict: &Conflict) -> Decision;
     fn failure(&self, path: &Path, error: &Error) -> OnFailure;
+
+    fn question(&self, _: &Question) -> Answered {
+        Answered::default()
+    }
 }
 
 #[derive(Debug, Default)]
@@ -81,6 +97,14 @@ pub struct Outcome {
     pub skipped: Vec<PathBuf>,
     pub failed: Vec<(PathBuf, Error)>,
     pub cancelled: bool,
+    pub unwritten: bool,
+    pub again: Vec<Again>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Again {
+    pub source: PathBuf,
+    pub target: Option<PathBuf>,
 }
 
 fn folder_at(path: &Path) -> Result<PathBuf> {
@@ -105,7 +129,19 @@ pub fn transfer(
     control: &Control,
     observer: &dyn Observer,
 ) -> Result<Outcome> {
-    transfer_with(Engine::new(kind, control, observer), kind, sources, folder)
+    transfer_on(&Drives::system(), kind, sources, folder, control, observer)
+}
+
+pub fn transfer_on(
+    drives: &Drives,
+    kind: Transfer,
+    sources: &[PathBuf],
+    folder: &Path,
+    control: &Control,
+    observer: &dyn Observer,
+) -> Result<Outcome> {
+    let engine = Engine::new(kind, control, observer).on(drives);
+    transfer_with(engine, kind, sources, folder)
 }
 
 fn transfer_with(
@@ -126,12 +162,81 @@ fn transfer_with(
     Ok(engine.outcome)
 }
 
+pub fn go_on(
+    drives: &Drives,
+    kind: Transfer,
+    items: &[Again],
+    folder: &Path,
+    control: &Control,
+    observer: &dyn Observer,
+) -> Result<Outcome> {
+    let mut engine = Engine::new(kind, control, observer).on(drives);
+    engine.go_on(items, &folder_at(folder)?)?;
+    Ok(engine.outcome)
+}
+
+pub(crate) fn check_largest(drives: &Drives, folder: &Path, file: &Path, size: u64) -> Result<()> {
+    let limit = drives
+        .place(folder)
+        .and_then(|place| Some((place.largest_file()?, place.title()?)));
+    match limit {
+        Some((limit, title)) if size > limit => Err(Error::Invalid(format!(
+            "{} is too large for {title}, a file there can have 4 GiB at most",
+            label(file)
+        ))),
+        _ => Ok(()),
+    }
+}
+
+pub fn allowed_name(drives: &Drives, folder: &Path, name: &str) -> String {
+    let free = drives
+        .place(folder)
+        .is_none_or(|place| place.names() == Names::Free);
+    if free || name_problem(name).is_none() {
+        return name.to_string();
+    }
+    windows::replacement(OsStr::new(name))
+        .to_string_lossy()
+        .into_owned()
+}
+
+pub(crate) fn check_room(
+    drives: &Drives,
+    folder: &Path,
+    needed: u64,
+    control: &Control,
+    observer: &dyn Observer,
+) -> Result<()> {
+    let mut engine = Engine::new(Transfer::Copy, control, observer).on(drives);
+    engine.check_room(folder, needed)
+}
+
+pub fn write_out(
+    drives: &Drives,
+    folder: &Path,
+    shown: Progress,
+    control: &Control,
+    observer: &dyn Observer,
+) -> Result<bool> {
+    let mut engine = Engine::new(Transfer::Copy, control, observer).on(drives);
+    engine.write_out(folder, shown)
+}
+
 pub fn duplicate(
     sources: &[PathBuf],
     control: &Control,
     observer: &dyn Observer,
 ) -> Result<Outcome> {
-    let mut engine = Engine::new(Transfer::Copy, control, observer);
+    duplicate_on(&Drives::system(), sources, control, observer)
+}
+
+pub fn duplicate_on(
+    drives: &Drives,
+    sources: &[PathBuf],
+    control: &Control,
+    observer: &dyn Observer,
+) -> Result<Outcome> {
+    let mut engine = Engine::new(Transfer::Copy, control, observer).on(drives);
     engine.duplicate(&tidy_all(sources)?)?;
     Ok(engine.outcome)
 }
@@ -162,9 +267,7 @@ pub fn trash_with(
     observer: &dyn Observer,
 ) -> Result<Outcome> {
     let mut engine = Engine::new(Transfer::Move, control, observer);
-    engine.each(&names::outermost(&tidy_all(paths)?), |path| {
-        Ok((Change::Trashed(trash.put(path)?), None))
-    })?;
+    engine.trash(trash, &names::outermost(&tidy_all(paths)?))?;
     Ok(engine.outcome)
 }
 
@@ -260,21 +363,34 @@ fn write_part(
         .mode(mode)
         .open(&hidden)
         .map_err(|error| creation(path, error))?;
-    let part = files::Part::own(hidden);
+    let part = files::Part::claimed(hidden);
     fill(&mut output)?;
     Ok(part)
 }
 
 pub fn write_new_file(parent: &Path, name: &str, contents: &[u8]) -> Result<(PathBuf, Change)> {
-    let wanted = new_path(parent, name)?;
-    let folder = wanted.parent().unwrap_or(Path::new("/"));
-    let part = write_part(&wanted, 0o666, |output| {
+    receive(parent, name, |output, wanted| {
         output
             .write_all(contents)
-            .map_err(|error| explain(&wanted, error))
+            .map_err(|error| explain(wanted, error))?;
+        Ok(name.to_string())
+    })
+}
+
+pub(crate) fn receive(
+    parent: &Path,
+    name: &str,
+    fill: impl FnOnce(&mut fs::File, &Path) -> Result<String>,
+) -> Result<(PathBuf, Change)> {
+    let wanted = new_path(parent, name)?;
+    let folder = wanted.parent().unwrap_or(Path::new("/"));
+    let mut name = String::new();
+    let part = write_part(&wanted, 0o666, |output| {
+        name = fill(output, &wanted)?;
+        check_name(&name)
     })?;
     loop {
-        let path = folder.join(free(folder, OsStr::new(name), false));
+        let path = folder.join(free(folder, OsStr::new(&name), false));
         match relocated(&part.path, &path) {
             Err(Error::Exists(_)) => {}
             Err(error) => return Err(error),
@@ -332,14 +448,48 @@ pub fn check_name(name: &str) -> Result<()> {
     names::check(name)
 }
 
+pub fn name_problem(name: &str) -> Option<String> {
+    windows::problem(std::ffi::OsStr::new(name))
+}
+
 pub fn free_name(folder: &Path, name: &str) -> String {
     names::free_text(folder, name)
+}
+
+pub fn free_name_among(name: &str, entries: &[crate::entry::Entry]) -> String {
+    let find = |name: &OsStr| {
+        entries
+            .iter()
+            .find(|entry| entry.path.file_name() == Some(name))
+    };
+    let is_folder = find(OsStr::new(name)).is_some_and(|entry| entry.is_dir());
+    names::free_among(OsStr::new(name), is_folder, &|name| find(name).is_some())
+        .to_string_lossy()
+        .into_owned()
 }
 
 #[cfg(test)]
 mod tests {
     use super::files::Method;
     use super::*;
+
+    #[test]
+    fn a_free_name_among_known_entries_is_the_one_on_the_disk() {
+        let folder = tempdir().unwrap();
+        for name in ["New folder", "New folder (2)", "b"] {
+            fs::create_dir(folder.path().join(name)).unwrap();
+        }
+        fs::write(folder.path().join("New file.txt"), "").unwrap();
+        let entries = crate::entry::list(folder.path(), &Control::default()).unwrap();
+        for name in ["New folder", "New file.txt", "c", "b"] {
+            assert_eq!(
+                free_name_among(name, &entries),
+                free_name(folder.path(), name)
+            );
+        }
+        assert_eq!(free_name_among("New folder", &entries), "New folder (3)");
+        assert_eq!(free_name_among("New folder", &[]), "New folder");
+    }
     use rustix::fs::{AtFlags, CWD, Timespec, Timestamps};
     use std::cell::{Cell, RefCell};
     use std::collections::VecDeque;

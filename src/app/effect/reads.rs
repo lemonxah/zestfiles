@@ -1,20 +1,21 @@
-use super::{Runtime, lock};
+use super::{Env, Runtime, lock};
 use crate::app::archives;
 use crate::app::inside::MOST;
 use crate::app::message::{Loaded, Message, PaneId};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 use zestfiles_core::preview::media::{self, Media};
-use zestfiles_core::{Control, Entry, Error, measure, network, pictures};
+use zestfiles_core::{Control, Entry, Error, measure, pictures};
 
 pub type Stamp = (Option<SystemTime>, u64);
 pub type Reading = (PathBuf, Stamp, Found);
 
 const SIZE_WORKERS: usize = 2;
 const MEDIA_WORKERS: usize = 4;
+const FAR_MEDIA_WORKERS: usize = 2;
 const FRESH: Duration = Duration::from_secs(60);
 const KNOWN_LIMIT: usize = 20_000;
 
@@ -89,7 +90,6 @@ impl<T> Line<T> {
 struct Picture {
     pane: PaneId,
     entry: Entry,
-    remote: bool,
     control: Control,
 }
 
@@ -103,6 +103,7 @@ struct Measured {
 pub struct Reads {
     sizes: Mutex<Line<(Folder, Control)>>,
     media: Mutex<Line<Picture>>,
+    far_media: Mutex<Line<Picture>>,
     measured: Mutex<HashMap<PathBuf, Measured>>,
     seen: Mutex<HashMap<PathBuf, (Stamp, Media)>>,
     told: AtomicBool,
@@ -153,29 +154,28 @@ impl Reads {
         Some((folder.path, folder.stamp, Found::Size(size)))
     }
 
-    fn read(&self, picture: Picture) -> Option<Reading> {
-        let Picture {
-            entry,
-            remote,
-            control,
-            ..
-        } = picture;
+    fn read(&self, picture: Picture, env: &Env) -> Option<Reading> {
+        let Picture { entry, control, .. } = picture;
         if control.is_cancelled() {
             return None;
         }
+        env.outside.visit(&entry.path);
         let stamp = stamp(&entry);
-        let media = if remote || !network::is_remote(&entry.path) {
-            let media = match media::read(&entry, &control) {
-                Err(Error::Cancelled) => return None,
-                found => found.unwrap_or_default(),
-            };
-            keep(&self.seen, &entry.path, (stamp, media.clone()));
-            media
-        } else {
-            Media::default()
+        let media = match media::read(&entry, &control) {
+            Err(Error::Cancelled) => return None,
+            found => found.unwrap_or_default(),
         };
+        keep(&self.seen, &entry.path, (stamp, media.clone()));
         Some((entry.path, stamp, Found::Media(Box::new(media))))
     }
+}
+
+fn parted(entries: Vec<Entry>, env: &Env) -> (Vec<Entry>, Vec<Entry>) {
+    let paths = entries.iter().map(|entry| entry.path.clone()).collect();
+    let near: HashSet<PathBuf> = env.outside.near(paths).into_iter().collect();
+    entries
+        .into_iter()
+        .partition(|entry| near.contains(&entry.path))
 }
 
 impl Runtime {
@@ -211,6 +211,9 @@ impl Runtime {
                                     let size = Found::Size(Some(totals.bytes));
                                     Some((folder.path, folder.stamp, size))
                                 }
+                                None if env.outside.is_remote(&folder.path) => {
+                                    Some((folder.path, folder.stamp, Found::Size(None)))
+                                }
                                 None => reads.measure(folder, &control),
                             };
                             if let Some(found) = found {
@@ -230,14 +233,19 @@ impl Runtime {
                     let fits = |entry: &Entry| {
                         (1..=limit).contains(&entry.size) && env.thumbnailer.supports(&entry.mime)
                     };
-                    for folder in folders {
+                    let tell = |folder: Entry, found| {
+                        let stamp = stamp(&folder);
+                        let found = (folder.path, stamp, Found::Inside(found));
+                        emit(Message::Loaded(Loaded::Read(vec![found])));
+                    };
+                    let (near, far) = parted(folders, &env);
+                    far.into_iter().for_each(|folder| tell(folder, Vec::new()));
+                    for folder in near {
                         let found = pictures::inside(&folder.path, MOST, fits, &control);
                         if control.is_cancelled() {
                             return;
                         }
-                        let stamp = stamp(&folder);
-                        let found = (folder.path, stamp, Found::Inside(found));
-                        emit(Message::Loaded(Loaded::Read(vec![found])));
+                        tell(folder, found);
                     }
                 });
             }
@@ -257,43 +265,64 @@ impl Runtime {
                                 let media = Found::Media(Box::new(media.clone()));
                                 known.push((entry.path, stamp, media));
                             }
-                            None => left.push(Picture {
-                                pane,
-                                entry,
-                                remote,
-                                control: control.clone(),
-                            }),
+                            None => left.push(entry),
                         }
                     }
                 }
-                self.tell(known);
-                let missing = {
-                    let mut line = lock(&self.reads.media);
-                    line.waiting
-                        .retain(|picture| picture.pane != pane && !picture.control.is_cancelled());
-                    line.waiting.extend(left);
-                    line.missing(MEDIA_WORKERS)
-                };
-                for _ in 0..missing {
-                    let (reads, emit) = (self.reads.clone(), self.emit.clone());
-                    self.background(move || {
-                        while let Some(picture) = Line::next(&reads.media) {
-                            if media::needs_program(&picture.entry)
-                                && !reads.told.swap(true, Ordering::Relaxed)
-                            {
-                                emit(Message::Loaded(Loaded::Notice(
-                                    "Install ffprobe, part of FFmpeg, to see the details of \
-                                     audio and video"
-                                        .into(),
-                                )));
-                            }
-                            if let Some(found) = reads.read(picture) {
-                                emit(Message::Loaded(Loaded::Read(vec![found])));
-                            }
-                        }
-                    });
+                let (near, mut far) = parted(left, &self.env);
+                if !remote {
+                    known.extend(far.drain(..).map(|entry| {
+                        let stamp = stamp(&entry);
+                        (entry.path, stamp, Found::Media(Box::default()))
+                    }));
                 }
+                self.tell(known);
+                let picture = |entry| Picture {
+                    pane,
+                    entry,
+                    control: control.clone(),
+                };
+                let near = near.into_iter().map(picture).collect();
+                let far = far.into_iter().map(picture).collect();
+                self.read_media(|reads| &reads.media, pane, near, MEDIA_WORKERS);
+                self.read_media(|reads| &reads.far_media, pane, far, FAR_MEDIA_WORKERS);
             }
+        }
+    }
+
+    fn read_media(
+        &self,
+        line: fn(&Reads) -> &Mutex<Line<Picture>>,
+        pane: PaneId,
+        pictures: Vec<Picture>,
+        workers: usize,
+    ) {
+        let missing = {
+            let mut line = lock(line(&self.reads));
+            line.waiting
+                .retain(|picture| picture.pane != pane && !picture.control.is_cancelled());
+            line.waiting.extend(pictures);
+            line.missing(workers)
+        };
+        for _ in 0..missing {
+            let (reads, emit) = (self.reads.clone(), self.emit.clone());
+            let env = self.env.clone();
+            self.background(move || {
+                while let Some(picture) = Line::next(line(&reads)) {
+                    if media::needs_program(&picture.entry)
+                        && !reads.told.swap(true, Ordering::Relaxed)
+                    {
+                        emit(Message::Loaded(Loaded::Notice(
+                            "Install ffprobe, part of FFmpeg, to see the details of audio and \
+                             video"
+                                .into(),
+                        )));
+                    }
+                    if let Some(found) = reads.read(picture, &env) {
+                        emit(Message::Loaded(Loaded::Read(vec![found])));
+                    }
+                }
+            });
         }
     }
 

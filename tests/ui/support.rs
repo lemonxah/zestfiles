@@ -1,3 +1,4 @@
+use crate::drives::server::Network;
 use iced::advanced::widget::operation;
 use iced::keyboard::key::{NativeCode, Physical};
 use iced::keyboard::{Key, Location as KeyLocation, Modifiers, key::Named};
@@ -18,11 +19,14 @@ use zestfiles::app::effect::{Effect, Emit, Env, Runtime};
 use zestfiles::app::menu::MenuMessage;
 use zestfiles::app::message::{DragMessage, DropZone, Message};
 use zestfiles::app::{App, Start, ids};
+use zestfiles::bus::Buses;
 use zestfiles::shell;
 use zestfiles::ui;
 use zestfiles_core::apps::browser::Sources;
 use zestfiles_core::archive::Visits;
+use zestfiles_core::arrivals::Arrivals;
 use zestfiles_core::config::Config;
+use zestfiles_core::drives::Drives;
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
 use zestfiles_core::search::Tools;
@@ -38,6 +42,8 @@ pub struct Screen {
     pub performed: Vec<Effect>,
     pub cursor: Point,
     pub exited: bool,
+    pub network: Arc<Network>,
+    pub impatient: bool,
     pub runtime: Runtime,
     pub receiver: Receiver<Message>,
     renderer: iced::Renderer,
@@ -95,6 +101,7 @@ pub fn test_env(root: &Path) -> Env {
         thunar_file: root.join("config/uca.xml"),
         templates: home.join("Templates"),
         trash: Trash::with(root.join("trash"), Vec::new()),
+        drives: Drives::none(),
         thumbnailer: Arc::new(Thumbnailer {
             cache: root.join("cache/thumbnails"),
             programs: Vec::new(),
@@ -107,7 +114,12 @@ pub fn test_env(root: &Path) -> Env {
             pdftotext: Some(root.join("bin/pdftotext")),
             ..Tools::bare()
         },
+        arrivals: Arrivals::within(&root.join("devices")),
+        outside: Arc::new(Network::default()),
+        folder_icons: zestfiles_core::folder_icons::Store::new(root.join("data/zestfiles")),
+        curl: root.join("bin/curl"),
         system: false,
+        buses: Buses::default(),
         clipboard: Arc::new(Mutex::new(None)),
         home,
     }
@@ -122,18 +134,52 @@ impl Screen {
         Self::start(config, Session::default(), files, |_| Start::default())
     }
 
+    pub fn with_env(
+        config: Config,
+        files: impl FnOnce(&Path),
+        change: impl FnOnce(&mut Env),
+    ) -> Self {
+        Self::start_in(config, Session::default(), files, change, |_| {
+            Start::default()
+        })
+    }
+
     pub fn start(
         config: Config,
         session: Session,
         files: impl FnOnce(&Path),
         start: impl FnOnce(&Path) -> Start,
     ) -> Self {
+        Self::start_in(config, session, files, |_| {}, start)
+    }
+
+    pub fn start_in(
+        config: Config,
+        session: Session,
+        files: impl FnOnce(&Path),
+        change: impl FnOnce(&mut Env),
+        start: impl FnOnce(&Path) -> Start,
+    ) -> Self {
+        Self::start_on(Arc::default(), config, |_| session, files, change, start)
+    }
+
+    pub fn start_on(
+        network: Arc<Network>,
+        config: Config,
+        session: impl FnOnce(&Path) -> Session,
+        files: impl FnOnce(&Path),
+        change: impl FnOnce(&mut Env),
+        start: impl FnOnce(&Path) -> Start,
+    ) -> Self {
         let folder = TempDir::with_prefix("zestfiles-ui-").unwrap();
         let root = std::fs::canonicalize(folder.path()).unwrap();
-        let env = Arc::new(test_env(&root));
+        let mut env = test_env(&root);
+        env.outside = network.clone();
+        change(&mut env);
         files(&env.home);
         let start = start(&env.home);
-        let env = Arc::new(start.env(test_env(&root)));
+        let env = Arc::new(start.env(env));
+        let session = session(&env.home);
         let (sender, receiver) = channel();
         let sender = Mutex::new(sender);
         let emit: Emit = Arc::new(move |message| {
@@ -155,6 +201,8 @@ impl Screen {
             performed: Vec::new(),
             cursor: Point::new(-1.0, -1.0),
             exited: false,
+            network,
+            impatient: false,
             runtime,
             receiver,
             renderer,
@@ -230,6 +278,12 @@ impl Screen {
                         },
                     ));
                 }
+                Effect::ScrollBy(id, by) => {
+                    self.operate(operation::scrollable::scroll_by::<()>(
+                        id,
+                        operation::scrollable::AbsoluteOffset { x: 0.0, y: by },
+                    ));
+                }
                 Effect::SelectText(id, length) => {
                     self.operate(operation::focusable::focus::<()>(id.clone()));
                     if length == usize::MAX {
@@ -260,7 +314,15 @@ impl Screen {
                     }));
                 }
                 Effect::StartDrag(_) | Effect::AcceptDrop(_) => {}
-                Effect::Exit => self.exited = true,
+                Effect::Window { size, .. } => {
+                    self.size = size;
+                    self.cache = None;
+                    self.dispatch(Message::Resized(size));
+                }
+                Effect::Exit => {
+                    self.runtime.finish();
+                    self.exited = true;
+                }
                 effect => self.runtime.run(effect),
             }
             waiting.extend(self.app.take_effects());
@@ -312,14 +374,19 @@ impl Screen {
     }
 
     pub fn settle(&mut self) {
+        if self.impatient {
+            self.pump();
+            return;
+        }
         let started = Instant::now();
         loop {
             let waiting = self
                 .app
                 .jobs
                 .iter()
-                .filter(|job| job.waiting || job.paused)
-                .count();
+                .filter(|job| job.waiting || job.paused || job.queued)
+                .count()
+                + self.network.held();
             let busy = self.runtime.pending() > waiting;
             let mut quiet = true;
             while let Ok(message) = self.receiver.try_recv() {
@@ -337,6 +404,14 @@ impl Screen {
             if quiet {
                 std::thread::sleep(Duration::from_millis(1));
             }
+        }
+    }
+
+    pub fn pump(&mut self) {
+        self.app.now = Instant::now();
+        self.perform();
+        while let Ok(message) = self.receiver.try_recv() {
+            self.dispatch(message);
         }
     }
 

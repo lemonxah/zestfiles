@@ -47,7 +47,7 @@ fn weighty(home: &Path) {
     write(home.join("file.txt"), "x");
 }
 
-fn picture(path: &Path, width: u32, height: u32) {
+pub fn picture(path: &Path, width: u32, height: u32) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     image::RgbImage::from_pixel(width, height, image::Rgb([200, 40, 40]))
         .save(path)

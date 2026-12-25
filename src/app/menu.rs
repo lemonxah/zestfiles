@@ -1,5 +1,6 @@
 use crate::app::App;
 use crate::app::message::Message;
+use crate::app::wheel::Steps;
 use crate::ui::measure;
 use crate::ui::pointer::{Kind, Pointer};
 use iced::mouse::Button;
@@ -62,6 +63,7 @@ pub struct Menu {
     pub pointer: Point,
     pub moved: bool,
     pub check: Option<u64>,
+    pub wheel: Steps,
 }
 
 #[derive(Clone, Debug)]
@@ -143,6 +145,7 @@ impl Menu {
             pointer: position,
             moved: false,
             check: None,
+            wheel: Steps::default(),
         }
     }
 

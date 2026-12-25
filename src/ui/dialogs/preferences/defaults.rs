@@ -67,9 +67,9 @@ fn part<'a>(
     }
 }
 
-pub fn view(page: Page<'_>) -> Element<'_> {
+pub fn rows(page: Page<'_>) -> Vec<Element<'_>> {
     let Some(browser) = &page.app.file_browser else {
-        return page.group("Desktop", vec![nothing(), nothing()]);
+        return vec![nothing(), nothing()];
     };
     let mut lines = vec![opens(browser)];
     if let Some(file) = &browser.overruled {
@@ -99,19 +99,16 @@ pub fn view(page: Page<'_>) -> Element<'_> {
         Some(Message::CopyText(command.into())),
     ))
     .id(ids::setting("defaults.show"));
-    page.group(
-        "Desktop",
-        vec![
-            part(page, "Default file browser", lines, set.into()),
-            part(
-                page,
-                "\"Show in folder\" of other programs",
-                vec![
-                    shows(browser),
-                    format!("To {does}, run \"{command}\" and log in again"),
-                ],
-                copy.into(),
-            ),
-        ],
-    )
+    vec![
+        part(page, "Default file browser", lines, set.into()),
+        part(
+            page,
+            "\"Show in folder\" of other programs",
+            vec![
+                shows(browser),
+                format!("To {does}, run \"{command}\" and log in again"),
+            ],
+            copy.into(),
+        ),
+    ]
 }

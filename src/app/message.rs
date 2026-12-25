@@ -1,10 +1,22 @@
+use crate::app::again::GoOn;
+use crate::app::bookmarks::Place;
 use crate::app::chooser::ChooserMessage;
 use crate::app::dialog::DialogMessage;
+use crate::app::drives::DriveMessage;
 use crate::app::errands::Report;
 use crate::app::finder::FinderMessage;
+use crate::app::folder_icon::FolderIconMessage;
 use crate::app::folders::FolderMessage;
+use crate::app::hidden::HiddenMessage;
+use crate::app::leftovers::LeftoverMessage;
+use crate::app::lookups::LookupMessage;
 use crate::app::menu::MenuMessage;
 use crate::app::pane::SearchForm;
+use crate::app::quick_look::QuickLookMessage;
+use crate::app::signin::SecretMessage;
+use crate::app::views::ViewsMessage;
+use crate::app::web_drop::WebDropMessage;
+use crate::app::windows::WindowMessage;
 use crate::ui::pointer::Pointer;
 use iced::keyboard::{Key, Modifiers};
 use iced::{Point, Rectangle, Size};
@@ -19,7 +31,7 @@ use zestfiles_core::icons::IconTheme;
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
 use zestfiles_core::network::{Host, Share, Support};
-use zestfiles_core::ops::{Conflict, Decision, OnFailure};
+use zestfiles_core::ops::{Again, Conflict, Decision, OnFailure, Question};
 use zestfiles_core::places::Bookmark;
 use zestfiles_core::preview::Preview;
 use zestfiles_core::search::{Hit, Outcome, Query, SavedSearch};
@@ -87,7 +99,10 @@ pub enum Message {
     CloseRequested,
     ListClosed,
     Opened(iced::window::Id),
+    From(iced::window::Id, Box<Message>),
     CloseNow,
+    KeepRunning,
+    ShowFiles,
     Tick,
     Go(OpenIn, Location),
     MountImage(PathBuf),
@@ -109,6 +124,11 @@ pub enum Message {
     Folder(FolderMessage),
     Pane(PaneId, PaneMessage),
     Tab(TabMessage),
+    Window(WindowMessage),
+    QuickLook(QuickLookMessage),
+    FolderIcon(FolderIconMessage),
+    WebDrop(WebDropMessage),
+    Views(ViewsMessage),
     Sidebar(SidebarMessage),
     Dialog(DialogMessage),
     Menu(MenuMessage),
@@ -116,6 +136,12 @@ pub enum Message {
     Drag(DragMessage),
     CloseToast(u64),
     ToastAction(u64),
+    ToastOther(u64),
+    Drives(DriveMessage),
+    Secrets(SecretMessage),
+    Lookup(LookupMessage),
+    GoOn(Box<GoOn>),
+    Leftovers(LeftoverMessage),
     Configure(Box<Config>),
     Loaded(Loaded),
     Chooser(ChooserMessage),
@@ -228,14 +254,15 @@ pub enum SidebarMessage {
     OpenBehind(SidebarItem),
     Menu(SidebarItem, Point),
     ToggleSection(Section),
-    HidePlace(String),
-    ShowHiddenPlaces,
+    Hidden(HiddenMessage),
+    Preferences,
     AddBookmark(PathBuf),
     RemoveBookmark(String),
     RenameBookmark(String),
     MoveBookmark { uri: String, by: i32 },
     RenameSearch(String),
     RemoveSearch(String),
+    PlaceBookmark(String, Place),
     Mount(Box<Device>),
     Unmount(Box<Device>),
     Eject(Box<Device>),
@@ -260,6 +287,8 @@ pub struct JobDone {
     pub reverted: Option<Box<Record>>,
     pub remaining: Option<Box<Record>>,
     pub touched: Vec<PathBuf>,
+    pub unwritten: bool,
+    pub again: Vec<Again>,
 }
 
 #[derive(Clone, Debug)]
@@ -267,6 +296,9 @@ pub enum JobMessage {
     Progress(Progress),
     Conflict(Box<Conflict>),
     Failed { path: PathBuf, text: String },
+    Question(Box<Question>),
+    Queued(bool),
+    StartNow,
     Decide(Decision),
     Recover(OnFailure),
     Done(Box<JobDone>),
@@ -289,12 +321,23 @@ pub enum DropZone {
     Trash,
     Tab(usize),
     Bookmarks,
+    BookmarkRow(usize),
+    BookmarkGap(usize),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Dropped {
     Files(Vec<PathBuf>, DropAction),
     Text(String),
+    Link {
+        url: String,
+        title: Option<String>,
+    },
+    Data {
+        mime: String,
+        name: Option<String>,
+        data: Vec<u8>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -315,6 +358,10 @@ pub enum DragMessage {
     DropText {
         point: Point,
         text: String,
+    },
+    DropOther {
+        point: Point,
+        dropped: Dropped,
     },
     Finished(Option<DropAction>),
     Located {
@@ -345,8 +392,10 @@ pub enum Loaded {
         trash_empty: bool,
     },
     MissingPlaces(HashSet<PathBuf>),
+    TrashFolders(Vec<PathBuf>),
     Searches(Result<Vec<SavedSearch>, Failure>),
     Devices(Vec<(Device, Option<Usage>)>),
+    Templates(Vec<PathBuf>),
     Shares(Vec<Share>),
     Settled(PathBuf),
     Hosts(Vec<Host>),

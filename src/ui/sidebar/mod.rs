@@ -7,10 +7,12 @@ mod places;
 mod searches;
 
 mod short;
+mod sort;
 mod spinner;
 pub mod tags;
 
 use crate::app::App;
+use crate::app::hidden::HiddenMessage;
 use crate::app::menus::section_title;
 use crate::app::message::{DropZone, Message, SidebarMessage};
 use crate::ui::keyed::{Reply, press};
@@ -18,10 +20,11 @@ use crate::ui::kit::{self, Element, nothing};
 use iced::border::Border;
 use iced::keyboard::Key;
 use iced::keyboard::key::Named;
-use iced::widget::{column, container, row};
-use iced::{Alignment, Color, Length, Padding};
+use iced::widget::{column, container, mouse_area, row};
+use iced::{Alignment, Color, Length, Padding, Point};
 use std::path::Path;
 use zestfiles_core::config::Section;
+use zestfiles_core::keymap::Command;
 
 pub const PADDING: f32 = 8.0;
 pub const ROOMY: f32 = 180.0;
@@ -38,17 +41,19 @@ pub fn view(app: &App) -> Element<'_> {
         .filter(|section| *section != Section::Tags || !untagged)
         .map(|section| view_section(app, section, follow.as_deref()))
         .collect::<Vec<_>>();
+    let sections = kit::scroll(
+        app.style,
+        column(sections)
+            .spacing(12)
+            .padding(PADDING)
+            .width(Length::Fill),
+    )
+    .id(ids::scroll())
+    .width(Length::Fill)
+    .height(Length::Fill);
+    let menu = HiddenMessage::Menu(Point::ORIGIN);
     frame::frame(
-        kit::scroll(
-            app.style,
-            column(sections)
-                .spacing(12)
-                .padding(PADDING)
-                .width(Length::Fill),
-        )
-        .id(ids::scroll())
-        .width(Length::Fill)
-        .height(Length::Fill),
+        mouse_area(sections).on_right_press(Message::Sidebar(SidebarMessage::Hidden(menu))),
         follow,
     )
 }
@@ -147,7 +152,18 @@ fn title(app: &App, section: Section, open: bool) -> Element<'_> {
                     Key::Named(Named::ArrowLeft) => open,
                     _ => false,
                 };
-                (folds && stroke.modifiers.is_empty()).then(|| Reply::Stay(toggle.clone()))
+                if folds && stroke.modifiers.is_empty() {
+                    return Some(Reply::Stay(toggle.clone()));
+                }
+                let bound = app.bound(stroke.key, stroke.modified, stroke.modifiers);
+                (bound == Some(Command::Menu)).then(|| {
+                    let below = Point::new(
+                        stroke.bounds.x + PADDING * 2.0,
+                        stroke.bounds.y + stroke.bounds.height,
+                    );
+                    let menu = HiddenMessage::Menu(below);
+                    Reply::Stay(Message::Sidebar(SidebarMessage::Hidden(menu)))
+                })
             }),
     )
     .id(ids::title(section))

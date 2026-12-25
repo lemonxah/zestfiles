@@ -14,8 +14,8 @@ raw-window-handle = "0.6.2"
 rustix = { version = "1.1.7", features = ["event", "pipe", "fs", "system"] }
 wayland-backend = { version = "0.3.17", features = ["client_system", "dlopen"] }
 wayland-client = "0.31.15"
-wayland-protocols = { version = "0.32.13", features = ["client", "unstable"] }
+wayland-protocols = { version = "0.32.13", features = ["client", "staging", "unstable"] }
 
 [dev-dependencies]
-wayland-protocols = { version = "0.32.13", features = ["client", "server", "unstable"] }
+wayland-protocols = { version = "0.32.13", features = ["client", "server", "staging", "unstable"] }
 wayland-server = "0.31.14"

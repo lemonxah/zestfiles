@@ -6,7 +6,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 pub fn is_allowed(folder: &Path) -> bool {
-    let Some(name) = folder.file_name() else {
+    let Some(name) = folder.file_name().filter(|_| !network::is_remote(folder)) else {
         return false;
     };
     let real = folder

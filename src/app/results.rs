@@ -49,6 +49,7 @@ fn mentioned(changes: &[Change]) -> (HashSet<PathBuf>, Vec<(PathBuf, PathBuf)>) 
         match change {
             Change::Created(path)
             | Change::Mode { path, .. }
+            | Change::Group { path, .. }
             | Change::Made { path, .. }
             | Change::Removed { path, .. } => {
                 paths.insert(path.clone());
@@ -154,7 +155,12 @@ impl App {
         let mut changes = done.changes.clone();
         match spec {
             JobSpec::Transfer { sources, .. } => others.extend(sources.iter().cloned()),
-            JobSpec::Trash(paths) | JobSpec::Delete(paths) => others.extend(paths.iter().cloned()),
+            JobSpec::GoOn { items, .. } => {
+                others.extend(items.iter().map(|item| item.source.clone()));
+            }
+            JobSpec::Trash(paths) | JobSpec::Delete(paths) | JobSpec::Leftovers(paths) => {
+                others.extend(paths.iter().cloned());
+            }
             JobSpec::Undo(record) | JobSpec::Redo(record) => {
                 changes.extend(record.changes.iter().cloned());
             }
@@ -317,6 +323,7 @@ impl App {
         self.apply_check(id, asked, hits, &config);
         self.read_tags(id, fresh.iter().map(|entry| entry.path.clone()).collect());
         self.show_launchers(id, super::opening::launchers(&fresh));
+        self.describe_folders(id, super::folder_icon::folders(&fresh));
         self.check_parents(id, super::access::parents(&fresh));
         self.recheck_waiting(id);
     }

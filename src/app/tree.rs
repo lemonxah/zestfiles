@@ -1,7 +1,8 @@
 use super::App;
 use super::ToastKind;
-use super::effect::Effect;
+use super::effect::{Effect, JobSpec};
 use super::folders::moved_path;
+use super::jobs::Job;
 use super::message::{Failure, Generation, PaneId};
 use super::pane::Pane;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -24,6 +25,7 @@ pub struct Tree {
     depths: Vec<usize>,
     added: usize,
     listing: bool,
+    unsure: bool,
 }
 
 impl Tree {
@@ -65,6 +67,10 @@ impl Tree {
 
     pub(super) fn reopen(&mut self, other: Self) {
         self.open = other.open;
+    }
+
+    pub(super) fn open_all(&mut self, folders: impl IntoIterator<Item = PathBuf>) {
+        self.open = folders.into_iter().collect();
     }
 
     pub(super) fn take_added(&mut self, entries: &mut Vec<Entry>) {
@@ -217,8 +223,11 @@ impl Pane {
         (0..index).rev().find(|above| self.depth(*above) == depth)
     }
 
-    pub(super) fn set_entries(&mut self, entries: Vec<Entry>) {
+    pub(super) fn set_entries(&mut self, mut entries: Vec<Entry>) {
         self.tree.forget_added();
+        if let Some(hold) = &mut self.hold {
+            hold.before_the_answer(&mut entries);
+        }
         self.entries = entries;
     }
 
@@ -293,6 +302,14 @@ impl App {
         self.thumbs_stale = true;
     }
 
+    pub(super) fn close_folders_in(&mut self, place: &Path) {
+        for pane in self.tabs.iter_mut().flat_map(|tab| &mut tab.panes) {
+            if pane.tree.open.iter().any(|open| open.starts_with(place)) {
+                pane.close_folder(place, &self.config);
+            }
+        }
+    }
+
     pub(super) fn load_branches(&mut self, id: PaneId) {
         let Some(pane) = self.find_pane(id) else {
             return;
@@ -320,6 +337,26 @@ impl App {
         }
     }
 
+    fn moves_folders(&self) -> bool {
+        let reverts = |job: &Job| matches!(job.spec, JobSpec::Undo(_) | JobSpec::Redo(_));
+        self.renaming > 0 || self.jobs.iter().any(reverts)
+    }
+
+    pub(super) fn look_for_moved_folders(&mut self) {
+        if self.moves_folders() {
+            return;
+        }
+        let unsure: Vec<PaneId> = self
+            .tabs
+            .iter_mut()
+            .flat_map(|tab| &mut tab.panes)
+            .filter_map(|pane| std::mem::take(&mut pane.tree.unsure).then_some(pane.id))
+            .collect();
+        for id in unsure {
+            self.load(id);
+        }
+    }
+
     pub(super) fn branched(
         &mut self,
         id: PaneId,
@@ -328,6 +365,7 @@ impl App {
         result: Result<Vec<Entry>, Option<Failure>>,
     ) {
         let config = self.config.clone();
+        let moving = self.moves_folders();
         let Some(pane) = self
             .find_pane_mut(id)
             .filter(|pane| pane.generation == generation && pane.tree.open.contains(folder))
@@ -336,7 +374,16 @@ impl App {
         };
         pane.tree.waiting.remove(folder);
         let entries = match result {
-            Ok(entries) => entries,
+            Ok(mut entries) => {
+                if let Some(hold) = &mut pane.hold {
+                    hold.before_the_answer(&mut entries);
+                }
+                entries
+            }
+            Err(None) if moving => {
+                pane.tree.unsure = true;
+                return;
+            }
             Err(failure) => {
                 pane.close_folder(folder, &config);
                 self.thumbs_stale = true;
@@ -353,11 +400,7 @@ impl App {
         };
         let paths: Vec<PathBuf> = entries.iter().map(|entry| entry.path.clone()).collect();
         let launchers = super::opening::launchers(&entries);
-        let folders: Vec<PathBuf> = entries
-            .iter()
-            .filter(|entry| entry.is_dir())
-            .map(|entry| entry.path.clone())
-            .collect();
+        let folders = super::folder_icon::folders(&entries);
         let known = pane.tree.branches.insert(folder.to_path_buf(), entries);
         if known.is_none() || !pane.tree.listing {
             pane.arrange(&config);
@@ -374,6 +417,7 @@ impl App {
             pane.selection.set_many(wanted);
         }
         self.read_tags(id, paths);
+        self.describe_folders(id, folders.clone());
         self.count_folders(id, folders);
         self.check_parents(id, BTreeSet::from([folder.to_path_buf()]));
         self.show_launchers(id, launchers);

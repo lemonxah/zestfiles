@@ -1,7 +1,10 @@
 use crate::app::archives::Purpose;
 use crate::app::finder::SaveSearch;
+use crate::app::folder_icon::ChangeIcon;
 use crate::app::message::{DropAction, Failure, JobId, OpenIn, PaneId};
 use crate::app::tags::{TagDialog, TagMessage};
+use crate::app::web_drop::WebDrop;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Instant;
 use zestfiles_core::Entry;
@@ -13,6 +16,7 @@ use zestfiles_core::devices::{Device, Usage};
 use zestfiles_core::keymap::Command;
 use zestfiles_core::network::{Credentials, Host, Protocol, Server};
 use zestfiles_core::ops::{Conflict, OnFailure, Resolution};
+use zestfiles_core::ownership::Group;
 use zestfiles_core::properties::{Checksums, Totals};
 use zestfiles_core::rename::media::{Found, Wanted};
 use zestfiles_core::rename::{Case, DateSource, Part, Place, Preview, Rule};
@@ -27,7 +31,10 @@ pub enum Confirm {
     Open(Opening),
     OldTrash { items: usize, days: u64 },
     Close { jobs: usize },
+    CloseTabs { ask_again: bool },
+    Finishing,
     Overwrite(PathBuf),
+    Leftovers(Vec<PathBuf>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -101,6 +108,15 @@ impl ChooseFolder {
 pub struct Folders {
     pub list: Vec<(PathBuf, String)>,
     pub writable: bool,
+}
+
+impl NewKind {
+    pub fn suggestion(self) -> &'static str {
+        match self {
+            Self::File => "New file.txt",
+            _ => "New folder",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -252,6 +268,7 @@ impl RenameForm {
 #[derive(Clone, Debug, PartialEq)]
 pub struct BulkRename {
     pub entries: Vec<Entry>,
+    pub known: Option<HashSet<PathBuf>>,
     pub form: RenameForm,
     pub previews: Vec<Preview>,
     pub problem: Option<String>,
@@ -324,6 +341,8 @@ pub struct Connect {
     pub name: String,
     pub credentials: Credentials,
     pub remember: bool,
+    pub save_password: bool,
+    pub saved: bool,
     pub ask_credentials: bool,
     pub shares: Vec<Host>,
     pub question: Option<String>,
@@ -405,6 +424,7 @@ pub enum PropertiesPage {
 pub struct Facts {
     pub owner: Option<String>,
     pub group: Option<String>,
+    pub groups: Vec<Group>,
     pub usage: Option<Usage>,
     pub mime: Option<String>,
 }
@@ -427,6 +447,8 @@ pub struct Properties {
     pub octal: String,
     pub locked: Option<String>,
     pub recursive: bool,
+    pub new_group: Option<u32>,
+    pub group_inside: bool,
     pub checksums: Option<Checksums>,
     pub checksum_progress: Option<f32>,
     pub expected: String,
@@ -590,6 +612,9 @@ pub enum Dialog {
         path: PathBuf,
         text: String,
     },
+    Question(Box<super::questions::Asking>),
+    ChangeIcon(Box<ChangeIcon>),
+    WebDrop(WebDrop),
     Confirm(Confirm),
     New(NewItem),
     BulkRename(Box<BulkRename>),
@@ -636,6 +661,7 @@ pub enum DialogMessage {
     Resolve(Resolution),
     ForAll(bool),
     Recover(OnFailure),
+    Reply(zestfiles_core::ops::Reply),
     Rename(Box<RenameForm>),
     Media(Box<Found>),
     CompressFormat(Format),
@@ -660,6 +686,8 @@ pub enum DialogMessage {
     Permission(u32, bool),
     Octal(String),
     Recursive(bool),
+    Group(Option<u32>),
+    GroupInside(bool),
     Facts(PathBuf, Box<Facts>),
     OpensWith(String),
     ComputeChecksums,

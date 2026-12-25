@@ -1,4 +1,5 @@
 use super::ids;
+use crate::app::hidden::HiddenMessage;
 use crate::app::message::{Message, SidebarMessage};
 use crate::ui::kit::Element;
 use iced::advanced::layout::{self, Layout};
@@ -178,6 +179,9 @@ impl Widget<Message, Theme, iced::Renderer> for Frame<'_> {
             }
             (Message::Sidebar(SidebarMessage::Menu(item, _)), Some(point)) => {
                 Message::Sidebar(SidebarMessage::Menu(item, point))
+            }
+            (Message::Sidebar(SidebarMessage::Hidden(HiddenMessage::Menu(_))), Some(point)) => {
+                Message::Sidebar(SidebarMessage::Hidden(HiddenMessage::Menu(point)))
             }
             (message, _) => message,
         });

@@ -5,7 +5,9 @@ use super::dialog::{
 use super::effect::{Answer, Effect, JobSpec};
 use super::errands::Errand;
 use super::files::refresh_rename;
+use super::lookups::{Lookup, Purpose, Reason};
 use super::message::{DropAction, JobId, JobMessage, Message, OpenIn};
+use super::questions::{asks_in_vain, belongs};
 use super::{App, ToastKind, ids, keys};
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
@@ -15,7 +17,7 @@ use zestfiles_core::Control;
 use zestfiles_core::archive::{Compression, Destination};
 use zestfiles_core::format::DateStyle;
 use zestfiles_core::keymap::Command;
-use zestfiles_core::nav::{self, Input, Location};
+use zestfiles_core::nav::Location;
 use zestfiles_core::network::{Credentials, Server};
 use zestfiles_core::ops::{Conflict, Decision, OnFailure, Resolution};
 
@@ -34,10 +36,12 @@ impl App {
             Some(Dialog::Failure { job, .. }) => {
                 self.answer(job, Answer::Recovery(OnFailure::Cancel));
             }
+            Some(Dialog::Question(asking)) => self.reply_to(asking.job, asking.escape(), true),
             Some(Dialog::Properties(_) | Dialog::Connect(_) | Dialog::BulkRename(_)) => {
                 self.dialog_control.cancel();
             }
             Some(Dialog::Confirm(Confirm::Overwrite(_))) => self.select_name(),
+            Some(Dialog::Choose(_)) => self.stop_choosing(),
             Some(Dialog::Preferences(mut preferences)) => {
                 if preferences.recording.take().is_some()
                     || preferences.action.take().is_some()
@@ -169,13 +173,7 @@ impl App {
                 self.dialogs
                     .retain(|dialog| !matches!(dialog, Dialog::Preferences(_)));
                 let file = self.env.config_file.clone();
-                if let Some(folder) = file.parent()
-                    && let Err(error) = std::fs::create_dir_all(folder)
-                {
-                    self.toast(ToastKind::Error, error.to_string());
-                    return;
-                }
-                self.show_containing(&file);
+                self.effects.push(Effect::Errand(Errand::ShowFile(file)));
                 return;
             }
             DialogMessage::EditServer(index) => {
@@ -275,7 +273,9 @@ impl App {
                         RunChoice::Run => Effect::Execute(path, None),
                         RunChoice::RunInTerminal => Effect::Execute(path, Some(terminal)),
                         RunChoice::Open => {
-                            let mime = zestfiles_core::mime::for_path(&path).to_string();
+                            let name = zestfiles_core::entry::display_name(&path);
+                            let kind = zestfiles_core::entry::Kind::File;
+                            let mime = zestfiles_core::mime::for_name(&name, kind).to_string();
                             Effect::Open(vec![(path, mime)], self.apps.clone(), terminal)
                         }
                     });
@@ -288,6 +288,10 @@ impl App {
                     self.dialogs.pop();
                     self.answer(job, Answer::Recovery(choice));
                 }
+                return;
+            }
+            DialogMessage::Reply(reply) => {
+                self.reply(reply);
                 return;
             }
             DialogMessage::ConnectShare(share) => {
@@ -315,6 +319,7 @@ impl App {
                 return;
             }
             DialogMessage::ChooseFolder(folder) => {
+                self.stop_choosing();
                 let hidden = self.config.view.show_hidden;
                 if let Some(Dialog::Choose(choose)) = self.dialogs.last_mut() {
                     *choose = ChooseFolder::new(choose.purpose.clone(), folder.clone());
@@ -432,6 +437,8 @@ impl App {
         match (dialog, message) {
             (Dialog::Conflict { for_all, .. }, DialogMessage::ForAll(all)) => *for_all = all,
             (Dialog::Conflict { name, .. }, DialogMessage::Text(text)) => *name = text,
+            (Dialog::Question(asking), DialogMessage::ForAll(all)) => asking.for_all = all,
+            (Dialog::Question(asking), DialogMessage::Text(text)) => asking.name = text,
             (Dialog::New(new), DialogMessage::Text(text)) => {
                 let path = new.parent.join(&text);
                 let taken = self
@@ -533,6 +540,10 @@ impl App {
                     properties.recursive = recursive;
                     properties.show_octal();
                 }
+                DialogMessage::Group(group) => {
+                    properties.new_group = group.filter(|_| group != properties.group());
+                }
+                DialogMessage::GroupInside(inside) => properties.group_inside = inside,
                 DialogMessage::ChecksumProgress(progress) => {
                     properties.checksum_progress = Some(progress);
                 }
@@ -688,6 +699,8 @@ impl App {
                 self.dialogs.pop();
                 self.answer(job, Answer::Recovery(OnFailure::Skip));
             }
+            Dialog::Question(_) => self.reply_by_enter(),
+            Dialog::Confirm(Confirm::Finishing) => {}
             Dialog::Confirm(confirm) => {
                 self.dialogs.pop();
                 match confirm {
@@ -703,8 +716,11 @@ impl App {
                     }
                     Confirm::Open(opening) => self.open_agreed(opening),
                     Confirm::OldTrash { days, .. } => self.accept_trash_days(days),
-                    Confirm::Close { .. } => self.handle(Message::CloseNow),
+                    Confirm::Close { .. } => self.keep_running(),
+                    Confirm::CloseTabs { ask_again } => self.close_with_tabs(ask_again),
+                    Confirm::Finishing => {}
                     Confirm::Overwrite(path) => self.finish_choosing(vec![path]),
+                    Confirm::Leftovers(paths) => self.remove_leftovers(paths),
                 }
             }
             Dialog::New(new) => {
@@ -741,6 +757,7 @@ impl App {
                 if rename.ready() {
                     self.dialogs.pop();
                     self.dialog_control.cancel();
+                    self.renaming += 1;
                     self.effects.push(Effect::BulkRename(rename.previews));
                 }
             }
@@ -847,6 +864,8 @@ impl App {
                     });
                 }
             }
+            Dialog::ChangeIcon(_) => {}
+            Dialog::WebDrop(state) => self.save_dropped(state.curl.is_some()),
             Dialog::Executable(_) => {
                 self.dialog_message(DialogMessage::Execute(RunChoice::Run));
             }
@@ -910,7 +929,9 @@ impl App {
             Dialog::Properties(properties) => {
                 self.dismiss();
                 let changes = properties.mode_changes();
-                if !changes.is_empty() {
+                if let Some(group) = properties.group_change() {
+                    self.start_job(JobSpec::Group(group, changes));
+                } else if !changes.is_empty() {
                     self.start_job(JobSpec::Mode(changes));
                 }
             }
@@ -926,19 +947,11 @@ impl App {
     }
 
     fn choose_address(&mut self, address: &str, folder: &Path) {
-        let problem = match nav::parse_input(address, folder, &self.env.home) {
-            Input::Location(Location::Path(path)) => {
-                self.dialog_message(DialogMessage::ChooseFolder(path));
-                return;
-            }
-            Input::Location(_) => format!("{address} is not a folder"),
-            Input::File(path) => format!("{} is not a folder", path.display()),
-            Input::Missing(path) => format!("{} does not exist", path.display()),
-            Input::Remote(uri) => format!("{uri} is not connected"),
-        };
-        if let Some(Dialog::Choose(open)) = self.dialogs.last_mut() {
-            open.problem = Some(problem);
-        }
+        self.look_up(Lookup::Find {
+            text: address.to_string(),
+            folder: folder.to_path_buf(),
+            reason: Reason::Choose,
+        });
     }
 
     pub fn can_merge(&self, job: JobId, conflict: &Conflict) -> bool {
@@ -1032,7 +1045,11 @@ impl App {
                 connect.problem = None;
                 self.dialog_control = control.clone();
             }
-            _ => self.toast(ToastKind::Info, format!("Connecting to {uri}")),
+            _ => {
+                let shown = zestfiles_core::network::normalise_uri(&uri);
+                let shown = shown.as_deref().unwrap_or(&uri);
+                self.toast(ToastKind::Info, format!("Connecting to {shown}"));
+            }
         }
         self.effects.push(Effect::Connect {
             uri,
@@ -1049,6 +1066,10 @@ impl App {
             return;
         };
         let job = &mut self.jobs[position];
+        if job.control.is_cancelled() && asks_in_vain(&message, self.leaving.stopping.is_some()) {
+            job.answer(Answer::Recovery(OnFailure::Cancel));
+            return;
+        }
         match message {
             JobMessage::Progress(progress) => job.update(progress, now),
             JobMessage::Conflict(conflict) => {
@@ -1060,6 +1081,7 @@ impl App {
                     conflict,
                     for_all: false,
                 });
+                self.tell_waiting(id);
             }
             JobMessage::Failed { path, text } => {
                 job.waiting = true;
@@ -1068,7 +1090,15 @@ impl App {
                     path,
                     text,
                 });
+                self.tell_waiting(id);
             }
+            JobMessage::Question(question) => {
+                job.waiting = true;
+                self.ask(id, *question);
+                self.tell_waiting(id);
+            }
+            JobMessage::Queued(queued) => job.queued = queued,
+            JobMessage::StartNow => job.start_now(),
             JobMessage::Decide(decision) => job.answer(Answer::Decision(decision)),
             JobMessage::Recover(choice) => job.answer(Answer::Recovery(choice)),
             JobMessage::Pause => {
@@ -1086,26 +1116,22 @@ impl App {
                 if job.waiting {
                     job.answer(Answer::Recovery(OnFailure::Cancel));
                 }
-                self.dialogs.retain(|dialog| {
-                    !matches!(dialog, Dialog::Conflict { job, .. } | Dialog::Failure { job, .. } if *job == id)
-                });
+                self.dialogs.retain(|dialog| !belongs(dialog, id));
             }
             JobMessage::Done(done) => {
                 let job = self.jobs.remove(position);
-                self.dialogs.retain(|dialog| {
-                    !matches!(dialog, Dialog::Conflict { job, .. } | Dialog::Failure { job, .. } if *job == id)
-                });
+                self.dialogs.retain(|dialog| !belongs(dialog, id));
                 self.job_done(job, *done);
             }
         }
     }
 
     pub fn go_to_archive_result(&mut self, targets: &[PathBuf]) {
-        if let [target] = targets
-            && target.is_dir()
-        {
-            let id = self.pane().id;
-            self.navigate(id, Location::Path(target.clone()));
+        if let [target] = targets {
+            self.look_up(Lookup::Read {
+                paths: vec![target.clone()],
+                purpose: Purpose::Enter(self.pane().id),
+            });
         }
     }
 }

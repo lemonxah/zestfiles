@@ -1,9 +1,12 @@
 use super::extract::{Means, Meter, Work, keep_stream_details, means, survey};
 use super::stage::{self, Cleaning, Contents, Staging};
 use super::tool::{OUTSIDE, Tools};
-use super::{Skipped, names};
+use super::{Catalog, Item, Skipped, Task, names, room};
+use crate::drives::Drives;
 use crate::entry::display_name;
-use crate::ops::{self, Conflict, Decision, Observer, OnFailure, Outcome, Transfer};
+use crate::ops::{
+    self, Answered, Conflict, Decision, Observer, OnFailure, Outcome, Question, Transfer,
+};
 use crate::undo::Change;
 use crate::{Control, Error, IoContext, Progress, Result};
 use std::collections::HashSet;
@@ -65,7 +68,11 @@ impl Relay<'_> {
 }
 
 impl Observer for Relay<'_> {
-    fn progress(&self, _: &Progress) {}
+    fn progress(&self, progress: &Progress) {
+        if progress.writing {
+            self.inner.progress(progress);
+        }
+    }
 
     fn conflict(&self, conflict: &Conflict) -> Decision {
         let mut conflict = conflict.clone();
@@ -75,6 +82,10 @@ impl Observer for Relay<'_> {
 
     fn failure(&self, path: &Path, error: &Error) -> OnFailure {
         self.inner.failure(&self.translate(path), error)
+    }
+
+    fn question(&self, question: &Question) -> Answered {
+        self.inner.question(question)
     }
 }
 
@@ -243,24 +254,40 @@ pub fn take_out(
     control: &Control,
     observer: &dyn Observer,
 ) -> Result<Unpacked> {
+    let task = Task {
+        drives: &Drives::system(),
+        control,
+        observer,
+    };
+    take_out_on(&task, choice, folder, password, None)
+}
+
+pub fn take_out_on(
+    task: &Task<'_>,
+    choice: &Choice,
+    folder: &Path,
+    password: Option<&str>,
+    known: Option<&Catalog>,
+) -> Result<Unpacked> {
     take_out_with(
+        task,
         choice,
         folder,
         &Tools::find(),
         super::given(password),
-        control,
-        observer,
+        known,
     )
 }
 
 pub(super) fn take_out_with(
+    task: &Task<'_>,
     choice: &Choice,
     folder: &Path,
     tools: &Tools,
     password: Option<&str>,
-    control: &Control,
-    observer: &dyn Observer,
+    known: Option<&Catalog>,
 ) -> Result<Unpacked> {
+    let (control, observer) = (task.control, task.observer);
     control.check()?;
     let (path, format) = super::open(&choice.archive, control)?;
     let details = survey(&path, format, tools, password, control)?;
@@ -278,6 +305,14 @@ pub(super) fn take_out_with(
             folder.display()
         )));
     }
+    let listed: Vec<&Item> = match (details.items.as_slice(), known) {
+        ([], Some(catalog)) => catalog.items().collect(),
+        (items, _) => items.iter().collect(),
+    };
+    let taken = listed
+        .into_iter()
+        .filter(|item| wanted.iter().any(|wanted| is_within(&item.path, wanted)));
+    room::check(task, folder, taken, choice.bytes)?;
     let total = match details.total() {
         0 => fs::metadata(&path).at(&path)?.len(),
         _ => choice.bytes,
@@ -310,7 +345,8 @@ pub(super) fn take_out_with(
         root: &picked.root,
         shown: choice.archive.join(&choice.inside),
     };
-    let mut outcome = ops::transfer(Transfer::Move, &ready, folder, control, &relay)?;
+    let mut outcome =
+        ops::transfer_on(task.drives, Transfer::Move, &ready, folder, control, &relay)?;
     let moved: Vec<(PathBuf, PathBuf)> = outcome
         .changes
         .iter()

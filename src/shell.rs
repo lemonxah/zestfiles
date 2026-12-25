@@ -1,6 +1,7 @@
 use crate::app::chooser::ChooserMessage;
 use crate::app::effect::{Effect, Emit, Env, Runtime};
 use crate::app::message::{DragMessage, DropZone, Message};
+use crate::app::windows::{self, WindowMessage};
 use crate::app::{App, Start, ids};
 use crate::drag_icon;
 use crate::native_drag::NativeDrag;
@@ -12,10 +13,13 @@ use iced::keyboard::{self, Key};
 use iced::widget::{Id, operation, selector};
 use iced::{Event, Rectangle, Size, Subscription, Task, event, window};
 use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 use zestfiles_core::chooser::{Answer, Request};
 use zestfiles_core::config::Config;
+use zestfiles_core::instance::{self, Instance};
+use zestfiles_core::moved;
 use zestfiles_core::session::Session;
 
 pub struct Shell {
@@ -23,12 +27,15 @@ pub struct Shell {
     runtime: Runtime,
     drag: NativeDrag,
     answer: Arc<Mutex<Option<Answer>>>,
+    window: Option<window::Id>,
+    meeting: Option<PathBuf>,
+    instance: Option<Instance>,
 }
 
 pub fn translate(event: &Event, status: event::Status, id: window::Id) -> Option<Message> {
     match event {
         Event::Keyboard(keyboard::Event::KeyPressed {
-            key: Key::Named(Named::Enter | Named::Space),
+            key: Key::Named(Named::Enter | Named::Space | Named::Delete),
             repeat: true,
             ..
         }) => None,
@@ -97,20 +104,43 @@ impl Shell {
         let app = App::new(env, config, session, start);
         let drag = NativeDrag::default();
         drag.set_scale(app.config.appearance.scale);
-        let answer = Arc::default();
-        (
-            Self {
-                app,
-                runtime,
-                drag,
-                answer,
-            },
-            receiver,
-        )
+        let shell = Self {
+            app,
+            runtime,
+            drag,
+            answer: Arc::default(),
+            window: None,
+            meeting: None,
+            instance: None,
+        };
+        (shell, receiver)
     }
 
     pub fn answer(&self) -> Option<Answer> {
         lock(&self.answer).clone()
+    }
+
+    pub fn meet(&mut self, folder: PathBuf) {
+        self.meeting = Some(folder);
+        self.listen();
+    }
+
+    fn listen(&mut self) {
+        if !self.app.takes_requests() {
+            self.instance = None;
+            return;
+        }
+        let Some(folder) = self.meeting.as_ref().filter(|_| self.instance.is_none()) else {
+            return;
+        };
+        let emit = self.runtime.emit.clone();
+        self.instance = Instance::listen(folder, move |request| {
+            emit(Message::Window(WindowMessage::Asked(Box::new(request))));
+        })
+        .ok();
+        if self.instance.is_none() {
+            self.meeting = None;
+        }
     }
 
     pub fn begin(&mut self, receiver: UnboundedReceiver<Message>) -> Task<Message> {
@@ -118,15 +148,41 @@ impl Shell {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
-        if let Message::Opened(id) = message {
-            let connected = self.drag.connect(id, self.runtime.emit.clone());
-            self.app.handle(message);
-            return Task::batch([connected, self.perform()]);
+        let message = match message {
+            Message::Opened(id) => {
+                let opened = self.opened(id);
+                self.app.handle(message);
+                return Task::batch([opened, self.perform()]);
+            }
+            Message::From(id, _) if self.window.is_some_and(|window| window != id) => {
+                return Task::none();
+            }
+            Message::From(_, message) => *message,
+            message => message,
+        };
+        if matches!(message, Message::Focused(true))
+            && let Some(instance) = &self.instance
+        {
+            instance.touch();
         }
         self.app.now = Instant::now();
         self.app.handle(message);
+        self.listen();
         self.drag.set_scale(self.app.config.appearance.scale);
         self.perform()
+    }
+
+    fn opened(&mut self, id: window::Id) -> Task<Message> {
+        let old = self.window.replace(id).filter(|old| *old != id);
+        let connect = if self.app.leaving.small {
+            Task::none()
+        } else {
+            self.drag.connect(id, self.runtime.emit.clone())
+        };
+        match old {
+            Some(old) => Task::batch([window::close(old), connect]),
+            None => connect,
+        }
     }
 
     fn perform(&mut self) -> Task<Message> {
@@ -175,6 +231,7 @@ impl Shell {
                     y: Some(offset),
                 },
             ),
+            Effect::ScrollBy(id, by) => operation::scroll_by(id, AbsoluteOffset { x: 0.0, y: by }),
             Effect::Locate {
                 point,
                 zones,
@@ -198,7 +255,22 @@ impl Shell {
                 self.drag.accept(action);
                 Task::none()
             }
+            Effect::Window { size, small } => {
+                self.drag.disconnect();
+                let scale = self.app.config.appearance.scale;
+                window::open(settings(size, small, scale)).1.discard()
+            }
+            Effect::Attention(_) if self.app.focused => Task::none(),
+            Effect::Attention(token) => {
+                if let Some(token) = token {
+                    self.drag.activate(token);
+                }
+                self.window.map_or_else(Task::none, |id| {
+                    window::request_user_attention(id, Some(window::UserAttention::Informational))
+                })
+            }
             Effect::Exit => {
+                self.instance = None;
                 if let Some(chooser) = &mut self.app.chooser {
                     *lock(&self.answer) = chooser.outcome.take();
                 }
@@ -218,7 +290,12 @@ impl Shell {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        let events = event::listen_with(|event, status, id| translate(&event, status, id));
+        let events = event::listen_with(|event, status, id| {
+            translate(&event, status, id).map(|message| match message {
+                Message::Opened(_) => message,
+                message => Message::From(id, Box::new(message)),
+            })
+        });
         match self.app.tick_every() {
             Some(every) => {
                 Subscription::batch([events, iced::time::every(every).map(|_| Message::Tick)])
@@ -249,6 +326,44 @@ pub fn choose(request: Box<Request>) -> Result<Option<Answer>, iced::Error> {
     Ok(lock(&answer).take())
 }
 
+pub fn settings(size: Size, small: bool, scale: f32) -> window::Settings {
+    let fixed = small.then(|| Size::new(size.width * scale, size.height * scale));
+    window::Settings {
+        size,
+        min_size: Some(fixed.unwrap_or(Size::new(420.0, 300.0))),
+        max_size: fixed,
+        resizable: !small,
+        transparent: true,
+        exit_on_close_request: false,
+        platform_specific: window::settings::PlatformSpecific {
+            application_id: "zestfiles".into(),
+            ..window::settings::PlatformSpecific::default()
+        },
+        ..window::Settings::default()
+    }
+}
+
+pub fn take_tab() -> Result<(), Box<dyn std::error::Error>> {
+    let tab = moved::receive(std::io::stdin().lock(), std::io::stdout().lock())?;
+    run(Start {
+        fresh: true,
+        tab: Some(Box::new(tab)),
+        ..Start::default()
+    })?;
+    Ok(())
+}
+
+fn joins_a_window(config: &Config, start: &Start, home: &Path, meeting: Option<&Path>) -> bool {
+    let current = std::env::current_dir().unwrap_or_else(|_| home.to_path_buf());
+    match (meeting, windows::request(config, start, &current, home)) {
+        (Some(folder), Some(mut request)) => {
+            request.token = std::env::var(crate::service::TOKEN).ok();
+            instance::hand_over(folder, &request)
+        }
+        _ => false,
+    }
+}
+
 pub fn run(start: Start) -> iced::Result {
     open(start, Arc::default())
 }
@@ -262,11 +377,15 @@ fn open(start: Start, answer: Arc<Mutex<Option<Answer>>>) -> iced::Result {
     let env = start.env(Env::system());
     let (config, warnings) = zestfiles_core::config::load(&env.config_file)
         .unwrap_or_else(|error| (Config::default(), vec![error.to_string()]));
+    let meeting = instance::folder().filter(|_| !choosing);
+    if joins_a_window(&config, &start, &env.home, meeting.as_deref()) {
+        return Ok(());
+    }
     let session = start.session(&env);
     let size = Size::new(session.width, session.height);
     let first = Mutex::new(Some((env, config, session, start, warnings)));
 
-    let mut settings = window_settings(size);
+    let mut settings = settings(size, false, 1.0);
     if choosing {
         settings.platform_specific.application_id = "zestfiles-chooser".into();
     }
@@ -294,6 +413,9 @@ fn open(start: Start, answer: Arc<Mutex<Option<Answer>>>) -> iced::Result {
             for warning in warnings {
                 shell.app.toast(crate::app::ToastKind::Error, warning);
             }
+            if let Some(folder) = &meeting {
+                shell.meet(folder.clone());
+            }
             let task = shell.begin(receiver);
             (shell, task)
         },
@@ -311,18 +433,4 @@ fn open(start: Start, answer: Arc<Mutex<Option<Answer>>>) -> iced::Result {
     .antialiasing(true)
     .window(settings)
     .run()
-}
-
-fn window_settings(size: Size) -> window::Settings {
-    window::Settings {
-        size,
-        min_size: Some(Size::new(420.0, 300.0)),
-        transparent: true,
-        exit_on_close_request: false,
-        platform_specific: window::settings::PlatformSpecific {
-            application_id: "zestfiles".into(),
-            ..window::settings::PlatformSpecific::default()
-        },
-        ..window::Settings::default()
-    }
 }

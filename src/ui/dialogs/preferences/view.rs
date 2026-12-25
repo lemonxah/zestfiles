@@ -36,7 +36,7 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a> {
     };
     column![
         page.group(
-            "New folders",
+            "Default view",
             vec![
                 page.pick(
                     text("view.mode", "View", ""),
@@ -174,8 +174,8 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a> {
                 page.toggle(
                     text(
                         "view.remote-thumbnails",
-                        "Thumbnails on network folders",
-                        "Files are read over the network"
+                        "Also read files on network folders",
+                        "For thumbnails, item counts, tags and media columns"
                     ),
                     view.remote_thumbnails,
                     |config, on| config.view.remote_thumbnails = on,
@@ -192,8 +192,6 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a> {
                 limit(page),
             ],
         ),
-        page.group("Columns of the details view", vec![columns(page, false)]),
-        page.group("Columns in the trash", vec![columns(page, true)]),
         page.group(
             "Window",
             vec![
@@ -226,6 +224,8 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a> {
                 ),
             ],
         ),
+        page.group("Columns of the details view", vec![columns(page, false)]),
+        page.group("Columns in the trash", vec![columns(page, true)]),
     ]
     .into()
 }

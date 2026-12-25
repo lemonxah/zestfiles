@@ -1,5 +1,5 @@
 use crate::app::message::{DropZone, Message, TabMessage};
-use crate::app::{App, TABS_HEIGHT, Tab, ids};
+use crate::app::{App, Tab, ids, tabs_height};
 use crate::ui::focus;
 use crate::ui::keyed::{Reply, keyed};
 use crate::ui::kit::{Element, filled, hint, label, nothing, symbol, symbol_button};
@@ -26,7 +26,7 @@ pub fn view(app: &App) -> Element<'_> {
             ..Padding::ZERO
         })
         .width(Length::Fill)
-        .height(TABS_HEIGHT)
+        .height(tabs_height(style.size))
         .style(move |_| filled(style.toolbar))
         .into()
 }

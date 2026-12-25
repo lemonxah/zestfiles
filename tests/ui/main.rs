@@ -2,11 +2,14 @@
 
 mod archives;
 mod bottom;
+mod bus;
 mod chooser;
 mod defaults;
 mod details;
 mod dialogs;
+mod drives;
 mod files;
+mod jobs;
 mod keys;
 mod menus;
 mod mouse;
@@ -24,3 +27,4 @@ mod tags;
 mod together;
 mod top;
 mod tree;
+mod windows;

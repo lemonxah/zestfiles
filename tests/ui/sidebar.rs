@@ -46,6 +46,7 @@ fn device(name: &str, kind: DeviceKind) -> Device {
         ejectable: false,
         locked: false,
         system: false,
+        uuid: String::new(),
     }
 }
 
@@ -471,7 +472,7 @@ fn hidden_places_are_left_out_until_shown_again() {
     let mut screen = only(Section::Places);
     for name in ["Music", "Recent", "Trash", "File system"] {
         press(&mut screen, name, Button::Right);
-        screen.choose("Hide this place");
+        screen.choose("Hide");
         assert!(!shows(&mut screen, name), "{name} is still shown");
     }
     assert_eq!(
@@ -481,7 +482,8 @@ fn hidden_places_are_left_out_until_shown_again() {
     let (saved, _) = zestfiles_core::config::load(&screen.app.env.config_file).unwrap();
     assert_eq!(saved.interface.hidden_places.len(), 4);
     press(&mut screen, "Home", Button::Right);
-    screen.choose("Show hidden places");
+    screen.choose("Show hidden");
+    screen.choose("Show all");
     assert_eq!(labels(&mut screen).len(), 8);
 }
 
@@ -1239,7 +1241,10 @@ fn a_click_on_a_server_or_host_connects() {
             "Open in new tab",
             "Open in new window",
             "Remove server",
-            "Copy address"
+            "Copy address",
+            "Forget the password",
+            "Hide",
+            "Show hidden"
         ]
     );
     screen.choose("Remove server");
@@ -1761,7 +1766,7 @@ fn a_folder_of_the_tree_is_bookmarked_from_its_menu() {
     let documents = screen.path("Documents");
     expand(&mut screen, &documents);
     press(&mut screen, "Archive", Button::Right);
-    assert!(!menu_labels(&screen).contains(&"Hide this place".into()));
+    assert!(!menu_labels(&screen).contains(&"Hide".into()));
     screen.choose("Add bookmark");
     let folder = screen.path("Documents/Archive");
     assert_eq!(bookmark_files(&screen), [path_to_uri(&folder)]);

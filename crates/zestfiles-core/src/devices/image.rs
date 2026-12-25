@@ -210,6 +210,7 @@ mod tests {
         Device {
             node: node.into(),
             parent: parent.map(PathBuf::from),
+            uuid: String::new(),
             label: "ARCH".into(),
             file_system: "iso9660".into(),
             size: 1,

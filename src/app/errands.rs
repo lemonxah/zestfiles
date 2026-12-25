@@ -8,9 +8,8 @@ use zestfiles_core::apps::launcher::{self, Launcher, Program, Shown};
 use zestfiles_core::apps::{self, Apps};
 use zestfiles_core::clipboard::{self, Contents, Offer};
 use zestfiles_core::common::is_writable;
-use zestfiles_core::entry::display_name;
 use zestfiles_core::undo::Change;
-use zestfiles_core::{Control, Entry, Error, entry, network, ops, places};
+use zestfiles_core::{Control, Error, ops, places};
 
 #[derive(Clone, Debug)]
 pub enum Errand {
@@ -37,7 +36,7 @@ pub enum Errand {
     MoveRecent(Vec<(PathBuf, PathBuf)>),
     ClearRecent,
     RenameFolder(PathBuf, String),
-    Describe(PathBuf),
+    ShowFile(PathBuf),
 }
 
 #[derive(Clone, Debug)]
@@ -65,10 +64,11 @@ pub enum Report {
         select: Vec<PathBuf>,
     },
     FolderRenamed(PathBuf, Result<(PathBuf, Change), Failure>),
-    Described(Result<Box<Entry>, Failure>),
+    FileShown(PathBuf, Result<(), Failure>),
 }
 
-fn receiving(folder: &Path) -> Result<(), Error> {
+fn receiving(folder: &Path, env: &Env) -> Result<(), Error> {
+    env.outside.visit(folder);
     if !folder.is_dir() {
         return Err(Error::Invalid(format!(
             "{} does not exist",
@@ -81,11 +81,14 @@ fn receiving(folder: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-fn read_only(folders: &[PathBuf], control: &Control) -> HashSet<PathBuf> {
+fn read_only(folders: &[PathBuf], control: &Control, env: &Env) -> HashSet<PathBuf> {
     folders
         .iter()
         .take_while(|_| !control.is_cancelled())
-        .filter(|folder| !is_writable(folder))
+        .filter(|folder| {
+            env.outside.visit(folder);
+            !is_writable(folder)
+        })
         .cloned()
         .collect()
 }
@@ -126,12 +129,12 @@ pub(super) fn work(errand: Errand, env: &Env, emit: &Emit) {
                 .flatten();
             report(Report::MenuChecked {
                 menu,
-                read_only: read_only(&folders, &Control::default()),
+                read_only: read_only(&folders, &Control::default(), env),
                 offer,
             });
         }
         Errand::Paste { pane, folder } => {
-            let contents = receiving(&folder).and_then(|()| {
+            let contents = receiving(&folder, env).and_then(|()| {
                 if env.system {
                     clipboard::read()
                 } else {
@@ -150,7 +153,7 @@ pub(super) fn work(errand: Errand, env: &Env, emit: &Emit) {
             folders,
             control,
         } => {
-            let read_only = read_only(&folders, &control);
+            let read_only = read_only(&folders, &control, env);
             if !control.is_cancelled() {
                 report(Report::ParentsChecked {
                     pane,
@@ -161,10 +164,11 @@ pub(super) fn work(errand: Errand, env: &Env, emit: &Emit) {
             }
         }
         Errand::ShowLaunchers(paths, control) => {
-            let shown: Vec<_> = paths
+            let shown: Vec<_> = env
+                .outside
+                .near(paths)
                 .into_iter()
                 .take_while(|_| !control.is_cancelled())
-                .filter(|path| !network::is_remote(path))
                 .map(|path| {
                     let shown = launcher::shown(&path);
                     (path, shown)
@@ -173,6 +177,7 @@ pub(super) fn work(errand: Errand, env: &Env, emit: &Emit) {
             report(Report::Launchers(shown));
         }
         Errand::ReadLauncher(path) => {
+            env.outside.visit(&path);
             let found = launcher::read(&path).map_err(Failure::from);
             report(Report::Launcher(path, found));
         }
@@ -199,21 +204,19 @@ pub(super) fn work(errand: Errand, env: &Env, emit: &Emit) {
         }
         Errand::ClearRecent => recent(places::clear_recent(&env.recent_file), Vec::new()),
         Errand::RenameFolder(path, name) => {
+            env.outside.visit(&path);
             let result = ops::rename(&path, &name).map_err(Failure::from);
             report(Report::FolderRenamed(path, result));
         }
-        Errand::Describe(path) => {
-            let entry = match entry::read(&path) {
-                Ok(entry) => Ok(Box::new(entry)),
-                Err(Error::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
-                    Err(Failure::from(Error::Invalid(format!(
-                        "{} does not exist",
-                        display_name(&path)
-                    ))))
-                }
-                Err(error) => Err(Failure::from(error)),
-            };
-            report(Report::Described(entry));
+        Errand::ShowFile(file) => {
+            let folder = file.parent().unwrap_or(Path::new("/"));
+            let result = std::fs::create_dir_all(folder).map_err(|source| {
+                Failure::from(Error::Io {
+                    path: folder.to_path_buf(),
+                    source,
+                })
+            });
+            report(Report::FileShown(file, result));
         }
     }
 }
@@ -244,8 +247,8 @@ impl App {
             Report::Launcher(path, found) => self.launcher_read(path, found),
             Report::Recent { result, select } => self.recent_changed(result, &select),
             Report::FolderRenamed(path, result) => self.folder_renamed(&path, result),
-            Report::Described(Ok(entry)) => self.open_properties(vec![*entry]),
-            Report::Described(Err(failure)) => self.report(Err(failure)),
+            Report::FileShown(file, Ok(())) => self.show_containing(&file),
+            Report::FileShown(_, Err(failure)) => self.report(Err(failure)),
         }
     }
 }

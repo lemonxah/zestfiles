@@ -1,3 +1,4 @@
+use super::ownership;
 use super::sheet::{EDGE, one_line, room, sheet, shorten, slots, small_button, tool};
 use crate::app::dialog::{DialogMessage, Facts, Properties, PropertiesPage};
 use crate::app::message::Message;
@@ -15,7 +16,7 @@ use std::time::SystemTime;
 use zestfiles_core::config::Config;
 use zestfiles_core::devices::Usage;
 use zestfiles_core::format::{self, DateStyle, Units, count};
-use zestfiles_core::{Entry, Kind, icons, mime};
+use zestfiles_core::{Entry, Kind, mime};
 
 const WIDTH: f32 = 37.0;
 const HEIGHT: f32 = 42.0;
@@ -45,7 +46,7 @@ pub fn view<'a>(app: &'a App, state: &'a Properties) -> Element<'a> {
         PropertiesPage::Permissions => permissions(app, state),
         PropertiesPage::Checksums => checksums(app, state),
     };
-    let pending = !state.mode_changes().is_empty();
+    let pending = !state.mode_changes().is_empty() || state.group_change().is_some();
     let foot = if state.locked.is_none() && (pending || state.page == PropertiesPage::Permissions) {
         column![
             kit::line(style),
@@ -172,7 +173,7 @@ fn picture<'a>(app: &'a App, state: &'a Properties, size: f32) -> Element<'a> {
     }
     let kind = state.mime.as_deref().unwrap_or(&entry.mime);
     let (names, fallback) = if entry.is_dir() {
-        (icons::for_folder(&entry.path), "folder")
+        (app.folder_names(&entry.path), "folder")
     } else {
         let fallback = match kind.split('/').next() {
             Some("image") => "image",
@@ -599,6 +600,7 @@ fn permissions<'a>(app: &'a App, state: &'a Properties) -> Element<'a> {
         } else {
             nothing()
         },
+        ownership::group(style, state),
     ]
     .into()
 }

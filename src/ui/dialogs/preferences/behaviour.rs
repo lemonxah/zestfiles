@@ -3,7 +3,9 @@ use super::page::{Page, named, text};
 use crate::app::ids;
 use crate::ui::kit::{self, Element};
 use iced::widget::column;
-use zestfiles_core::config::{Archives, Executables, StartIn};
+use zestfiles_core::config::{
+    Archives, Executables, KeepAwake, OnConnect, OneAtATime, OpenFoldersIn, StartIn,
+};
 use zestfiles_core::format::count;
 
 const AGES: [u64; 7] = [0, 7, 14, 30, 60, 90, 365];
@@ -41,32 +43,63 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a> {
         ages.push(behaviour.trash_days);
         ages.sort_unstable();
     }
+    let mut programs = defaults::rows(page);
+    programs.extend([terminal(page), wallpaper(page)]);
     column![
         page.group(
-            "Opening",
+            "Windows and tabs",
             vec![
                 page.pick(
                     text("behaviour.start-in", "New windows show", ""),
                     vec![
                         named(StartIn::Home, "The home folder"),
                         named(StartIn::LastSession, "The last tabs"),
+                        named(StartIn::Folder, "The start folder"),
                     ],
                     behaviour.start_in,
                     |config, start| config.behaviour.start_in = start,
                 ),
-                page.toggle(
-                    text("behaviour.single-click", "Open with a single click", ""),
-                    behaviour.single_click,
-                    |config, on| config.behaviour.single_click = on,
+                start_folder(page),
+                page.pick(
+                    text(
+                        "behaviour.open-folders-in",
+                        "Folders from other programs",
+                        "Also those from the command line"
+                    ),
+                    vec![
+                        named(OpenFoldersIn::Window, "Open in a new window"),
+                        named(OpenFoldersIn::Tab, "Open in a new tab"),
+                    ],
+                    behaviour.open_folders_in,
+                    |config, open| config.behaviour.open_folders_in = open,
                 ),
                 page.toggle(
                     text(
                         "behaviour.middle-click-opens-tab",
-                        "Middle click opens a folder in a new tab",
-                        "Otherwise in a new window"
+                        "Middle click opens a new tab",
+                        "Otherwise a new window"
                     ),
                     behaviour.middle_click_opens_tab,
                     |config, on| config.behaviour.middle_click_opens_tab = on,
+                ),
+                page.toggle(
+                    text(
+                        "behaviour.confirm-close-tabs",
+                        "Ask before closing several tabs",
+                        ""
+                    ),
+                    behaviour.confirm_close_tabs,
+                    |config, on| config.behaviour.confirm_close_tabs = on,
+                ),
+            ],
+        ),
+        page.group(
+            "Opening",
+            vec![
+                page.toggle(
+                    text("behaviour.single-click", "Open with a single click", ""),
+                    behaviour.single_click,
+                    |config, on| config.behaviour.single_click = on,
                 ),
                 page.toggle(
                     text(
@@ -97,13 +130,29 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a> {
                     behaviour.archives,
                     |config, action| config.behaviour.archives = action,
                 ),
-                terminal(page),
+                page.toggle(
+                    text(
+                        "behaviour.open-extracted",
+                        "Open the folder of an extracted archive",
+                        ""
+                    ),
+                    behaviour.open_extracted,
+                    |config, on| config.behaviour.open_extracted = on,
+                ),
             ],
         ),
-        defaults::view(page),
         page.group(
             "Files",
             vec![
+                page.toggle(
+                    text(
+                        "behaviour.ask-on-drop",
+                        "Ask what to do with dropped files",
+                        "Otherwise they are moved, or copied to another disk"
+                    ),
+                    behaviour.ask_on_drop,
+                    |config, on| config.behaviour.ask_on_drop = on,
+                ),
                 page.toggle(
                     text("behaviour.confirm-trash", "Ask before moving to trash", ""),
                     behaviour.confirm_trash,
@@ -122,7 +171,7 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a> {
                     text(
                         "behaviour.trash-days",
                         "Remove old items from the trash",
-                        "Asks before the first time. Items without a date are kept"
+                        "Asks before the first time"
                     ),
                     ages.into_iter()
                         .map(|days| named(days, age(days)))
@@ -130,28 +179,43 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a> {
                     behaviour.trash_days,
                     |config, days| config.behaviour.trash_days = days,
                 ),
-                page.toggle(
+            ],
+        ),
+        page.group(
+            "Tasks",
+            vec![
+                page.pick(
                     text(
-                        "behaviour.ask-on-drop",
-                        "Ask what to do with dropped files",
-                        "Otherwise they are moved, or copied to another disk"
+                        "behaviour.one-at-a-time",
+                        "Tasks that write to the same disk",
+                        "One by one is faster on hard disks and USB drives"
                     ),
-                    behaviour.ask_on_drop,
-                    |config, on| config.behaviour.ask_on_drop = on,
+                    vec![
+                        named(OneAtATime::Auto, "Depends on the disk"),
+                        named(OneAtATime::Always, "One by one"),
+                        named(OneAtATime::Never, "At the same time"),
+                    ],
+                    behaviour.one_at_a_time,
+                    |config, mode| config.behaviour.one_at_a_time = mode,
                 ),
-                page.toggle(
+                page.pick(
                     text(
-                        "behaviour.open-extracted",
-                        "Open the folder of an extracted archive",
-                        ""
+                        "behaviour.keep-awake",
+                        "While a task is running",
+                        "Preventing suspend lets the screen turn off"
                     ),
-                    behaviour.open_extracted,
-                    |config, on| config.behaviour.open_extracted = on,
+                    vec![
+                        named(KeepAwake::Computer, "Prevent suspend"),
+                        named(KeepAwake::Screen, "Also keep the screen on"),
+                        named(KeepAwake::No, "Do nothing"),
+                    ],
+                    behaviour.keep_awake,
+                    |config, what| config.behaviour.keep_awake = what,
                 ),
                 page.pick(
                     text(
                         "behaviour.notify-after-seconds",
-                        "Notify about finished work",
+                        "Notify about finished tasks",
                         "Only while another window has the focus"
                     ),
                     delays
@@ -163,19 +227,64 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a> {
                 ),
             ],
         ),
+        page.group(
+            "Drives",
+            vec![page.pick(
+                text("behaviour.on-connect", "When a drive is connected", ""),
+                vec![
+                    named(OnConnect::Show, "Offer to open it"),
+                    named(OnConnect::Mount, "Mount it"),
+                    named(OnConnect::Open, "Mount and open it"),
+                    named(OnConnect::Nothing, "Do nothing"),
+                ],
+                behaviour.on_connect,
+                |config, action| config.behaviour.on_connect = action,
+            )],
+        ),
+        page.group("Programs", programs),
     ]
     .into()
+}
+
+fn start_folder(page: Page<'_>) -> Element<'_> {
+    page.setting(
+        text("behaviour.start-folder", "Start folder", ""),
+        false,
+        kit::input(
+            page.style(),
+            ids::setting("behaviour.start-folder:input"),
+            "~/Work",
+            &page.config().behaviour.start_folder,
+            move |text| page.change(|config| config.behaviour.start_folder = text),
+        )
+        .into(),
+    )
+}
+
+fn wallpaper(page: Page<'_>) -> Element<'_> {
+    page.setting(
+        text(
+            "behaviour.wallpaper-command",
+            "Wallpaper",
+            "Command, such as feh --bg-fill {file}",
+        ),
+        false,
+        kit::input(
+            page.style(),
+            ids::setting("behaviour.wallpaper-command:input"),
+            "Automatic",
+            &page.config().behaviour.wallpaper_command,
+            move |text| page.change(|config| config.behaviour.wallpaper_command = text),
+        )
+        .into(),
+    )
 }
 
 fn terminal(page: Page<'_>) -> Element<'_> {
     let saved = &page.config().behaviour.terminal;
     let shown = if saved == "auto" { "" } else { saved };
     page.setting(
-        text(
-            "behaviour.terminal",
-            "Terminal",
-            "A command, such as foot or kitty --single-instance",
-        ),
+        text("behaviour.terminal", "Terminal", "Command, such as foot"),
         false,
         kit::input(
             page.style(),

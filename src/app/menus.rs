@@ -3,6 +3,8 @@ use super::menu::MenuEntry;
 use super::message::{
     DragMessage, DropAction, Message, OpenIn, PaneMessage, SidebarItem, SidebarMessage, TabMessage,
 };
+use super::views::ViewsMessage;
+use super::windows::WindowMessage;
 use std::path::{Path, PathBuf};
 use zestfiles_core::Entry;
 use zestfiles_core::config::{Column, Section, ViewMode};
@@ -131,7 +133,7 @@ pub fn command_icon(command: Command) -> &'static str {
     match command {
         Command::Open => "document-open",
         Command::OpenInNewTab => "tab-new",
-        Command::OpenInNewWindow | Command::NewWindow => "window-new",
+        Command::OpenInNewWindow | Command::NewWindow | Command::MoveTabToWindow => "window-new",
         Command::OpenTerminal => "utilities-terminal",
         Command::Back => "go-previous",
         Command::Forward => "go-next",
@@ -160,6 +162,9 @@ pub fn command_icon(command: Command) -> &'static str {
         | Command::Compress => "package-x-generic",
         Command::Properties => "document-properties",
         Command::AddBookmark | Command::SaveSearch => "bookmark-new",
+        Command::QuickLook => "view-fullscreen",
+        Command::ChangeIcon => "preferences-appearance",
+        Command::SetWallpaper => "preferences-desktop-wallpaper",
         Command::Preferences => "preferences-system",
         Command::ConnectServer => "network-server",
         Command::SplitView => "view-split-left-right",
@@ -225,15 +230,19 @@ impl App {
                 self.view_menu(),
             ];
         }
-        vec![
-            self.entry_as(Command::Restore, "Restore"),
+        let mut entries = vec![self.entry_as(Command::Restore, "Restore")];
+        if selected.len() == 1 {
+            entries.push(self.entry_for(Command::QuickLook));
+        }
+        entries.extend([
             MenuEntry::Separator,
             self.entry_for(Command::Copy),
             MenuEntry::Separator,
             self.entry_for(Command::Delete),
             MenuEntry::Separator,
             self.entry_for(Command::Properties),
-        ]
+        ]);
+        entries
     }
 
     fn background_menu(&self) -> Vec<MenuEntry> {
@@ -289,6 +298,9 @@ impl App {
         if files || folders {
             entries.push(self.open_with_menu(selected));
         }
+        if one {
+            entries.push(self.entry_for(Command::QuickLook));
+        }
         if one && (folders || pane.folder().is_some()) {
             entries.push(self.entry_as(Command::OpenTerminal, "Open terminal here"));
         }
@@ -316,7 +328,10 @@ impl App {
                 entries.push(item(
                     "Browse",
                     "folder-open",
-                    Message::Go(OpenIn::Here, super::archives::browse(&archives[0])),
+                    Message::Go(
+                        OpenIn::Here,
+                        super::archives::browse(self.first_part(archives[0].clone())),
+                    ),
                 ));
             }
             entries.push(self.entry_for(Command::ExtractHere));
@@ -364,8 +379,12 @@ impl App {
         ]);
         entries.extend(self.action_entries(selected));
         entries.push(MenuEntry::Separator);
+        if one && selected[0].mime.starts_with("image/") {
+            entries.push(self.entry_for(Command::SetWallpaper));
+        }
         entries.push(self.tag_menu(selected));
         if folders {
+            entries.push(self.entry_as(Command::ChangeIcon, "Change icon…"));
             entries.push(self.entry_for(Command::AddBookmark));
         }
         entries.push(MenuEntry::Separator);
@@ -421,7 +440,11 @@ impl App {
     }
 
     pub(super) fn new_file_menu(&self, writable: bool) -> MenuEntry {
-        let templates = places::templates(&self.env.templates);
+        let templates = if self.env.outside.is_remote(&self.env.templates) {
+            self.sidebar.templates.clone()
+        } else {
+            places::templates(&self.env.templates)
+        };
         if templates.is_empty() || !writable {
             return self.entry_as(Command::NewFile, "New file").when(writable);
         }
@@ -566,6 +589,17 @@ impl App {
                 toggle(Command::ToggleStatusBar, config.interface.status_bar),
                 MenuEntry::Separator,
                 item("Use as default view", "", Message::SetViewDefault),
+                item(
+                    "Use this view for all folders",
+                    "",
+                    Message::Views(ViewsMessage::UseForAll),
+                ),
+                item(
+                    "Forget the views of all folders",
+                    "",
+                    Message::Views(ViewsMessage::ForgetAll),
+                )
+                .when(!self.session.folders.is_empty()),
             ],
         }
     }
@@ -695,6 +729,12 @@ impl App {
                 }),
             )
             .when(index + 1 < self.tabs.len()),
+            item(
+                "Move to new window",
+                "window-new",
+                Message::Window(WindowMessage::MoveTab(index)),
+            )
+            .when(several),
             MenuEntry::Separator,
             item(
                 "Close other tabs",
@@ -738,15 +778,6 @@ impl App {
                             .when(!self.sidebar.trash_empty),
                     );
                 }
-                entries.push(sidebar(
-                    "Hide this place",
-                    "",
-                    SidebarMessage::HidePlace(location.to_text()),
-                ));
-                entries.push(
-                    sidebar("Show hidden places", "", SidebarMessage::ShowHiddenPlaces)
-                        .when(!self.config.interface.hidden_places.is_empty()),
-                );
             }
             SidebarItem::Bookmark(bookmark) => {
                 let uri = bookmark.uri.clone();
@@ -780,6 +811,9 @@ impl App {
                     )
                     .dangerous(),
                 ]);
+                if bookmark.path().is_none() {
+                    entries.extend(self.forget_entry(&bookmark.uri));
+                }
             }
             SidebarItem::Device(device) => {
                 let mounted = device.mount.is_some();
@@ -814,6 +848,7 @@ impl App {
                     )
                     .when(share.mounted),
                 );
+                entries.extend(self.forget_entry(&share.source));
             }
             SidebarItem::Host(host) => {
                 let saved = self
@@ -836,6 +871,7 @@ impl App {
                     "edit-copy",
                     Message::CopyText(host.uri.clone()),
                 ));
+                entries.extend(self.forget_entry(&host.uri));
             }
             SidebarItem::Tag(tag) => entries.extend(self.sidebar_tag_menu(tag)),
             SidebarItem::Search(search) => return self.search_menu(search, open),
@@ -851,6 +887,16 @@ impl App {
                     .when(!known),
                 );
             }
+        }
+        if let SidebarItem::Place(_)
+        | SidebarItem::Device(_)
+        | SidebarItem::Share(_)
+        | SidebarItem::Host(_) = target
+        {
+            if !matches!(entries.last(), Some(MenuEntry::Separator)) {
+                entries.push(MenuEntry::Separator);
+            }
+            entries.extend([self.hide_entry(target), self.show_hidden_entry()]);
         }
         entries
     }

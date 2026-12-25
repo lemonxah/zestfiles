@@ -1,19 +1,25 @@
 mod access;
+pub mod again;
 pub mod archives;
 pub mod areas;
+pub mod bookmarks;
 pub mod chooser;
 pub mod cleaning;
-mod columns;
+pub mod closing;
+pub mod columns;
 pub mod commands;
 pub mod defaults;
 pub mod dialog;
 mod dialogs;
+pub mod drives;
 pub mod effect;
 pub mod errands;
 pub mod files;
 pub mod finder;
+pub mod folder_icon;
 mod folder_menu;
 pub mod folders;
+pub mod hidden;
 pub mod hold;
 pub mod ids;
 pub mod inside;
@@ -21,26 +27,38 @@ pub mod jobs;
 pub mod keys;
 pub mod known;
 pub mod layout;
+pub mod leftovers;
 mod loaded;
+pub mod lookups;
 mod media;
 pub mod menu;
 pub mod menus;
 pub mod message;
 pub mod opening;
+pub mod outside;
+pub mod ownership;
 pub mod pane;
 pub mod panels;
 pub mod panes;
 pub mod pointer;
+pub mod questions;
+pub mod quick_look;
 mod recent;
 mod results;
 mod seeker;
 mod sidebar;
+pub mod signin;
 mod tabs;
 pub mod tags;
 mod targets;
 pub mod toolbar;
 pub mod tree;
+mod turns;
+pub mod views;
 mod visited;
+pub mod web_drop;
+pub mod wheel;
+pub mod windows;
 
 use crate::ui::icons::Icons;
 use crate::ui::style::Style;
@@ -49,6 +67,7 @@ use effect::{Effect, Env, JobSpec, next_id};
 use iced::keyboard::Modifiers;
 use iced::{Point, Size};
 use jobs::Job;
+use lookups::{Lookup, Purpose, Reason, Waiting};
 use menu::{Menu, MenuMessage};
 use message::{DropAction, DropZone, Failure, Message, PaneId, PaneMessage, SidebarItem};
 use pane::Pane;
@@ -61,9 +80,10 @@ use zestfiles_core::apps::Apps;
 use zestfiles_core::apps::browser::FileBrowser;
 use zestfiles_core::apps::launcher::Shown;
 use zestfiles_core::clipboard::Files;
-use zestfiles_core::config::{Config, Section, StartIn};
+use zestfiles_core::config::{Config, KeepAwake, OneAtATime, Section, StartIn};
 use zestfiles_core::devices::{Device, Usage};
 use zestfiles_core::keymap::Keymap;
+use zestfiles_core::moved::MovedTab;
 use zestfiles_core::nav::{self, Input, Location};
 use zestfiles_core::network::{Host, Share, Support};
 use zestfiles_core::places::{Bookmark, Place};
@@ -108,6 +128,7 @@ pub struct Toast {
     pub kind: ToastKind,
     pub text: String,
     pub action: Option<(String, Message)>,
+    pub other: Option<(String, Message)>,
     pub expires: Instant,
 }
 
@@ -147,8 +168,12 @@ pub struct Sidebar {
     pub searches: Vec<SavedSearch>,
     pub searches_problem: Option<String>,
     pub trash_empty: bool,
+    pub trash_folders: Vec<PathBuf>,
     pub trash_items: Option<usize>,
     pub devices: Vec<(Device, Option<Usage>)>,
+    pub drives: drives::Drives,
+    pub vault: Option<bool>,
+    pub templates: Vec<PathBuf>,
     pub shares: Vec<Share>,
     pub hosts: Vec<Host>,
     pub support: Vec<Support>,
@@ -192,8 +217,11 @@ pub struct App {
     pub preview_since: Instant,
     preview_of: Option<(PathBuf, Option<SystemTime>, u64)>,
     preview_control: Control,
+    pub quick_look: Option<quick_look::QuickLook>,
+    pub folder_icons: folder_icon::FolderIcons,
     dialog_control: Control,
     saving: Option<Config>,
+    pub lookups: Vec<Waiting>,
     pub window: Size,
     cleaning: cleaning::Cleaning,
     pub inside: inside::Inside,
@@ -206,6 +234,10 @@ pub struct App {
     scroll_stale: bool,
     session_stale: bool,
     pub closing: bool,
+    pub leaving: closing::Closing,
+    leftovers: HashSet<PathBuf>,
+    renaming: usize,
+    awake: KeepAwake,
     pub chooser: Option<Box<chooser::Chooser>>,
     effects: Vec<Effect>,
 }
@@ -217,11 +249,20 @@ pub struct Start {
     pub properties: bool,
     pub fresh: bool,
     pub choose: Option<Box<zestfiles_core::chooser::Request>>,
+    pub tab: Option<Box<MovedTab>>,
 }
 
 pub const TOOLBAR_HEIGHT: f32 = 48.0;
 pub const TABS_HEIGHT: f32 = 36.0;
 pub const STATUS_HEIGHT: f32 = 28.0;
+
+pub fn tabs_height(size: f32) -> f32 {
+    TABS_HEIGHT.max((size * 1.8).round())
+}
+
+pub fn status_height(size: f32) -> f32 {
+    STATUS_HEIGHT.max((size * 1.4).round())
+}
 pub const DETAILS_HEADER: f32 = 30.0;
 
 impl App {
@@ -258,8 +299,11 @@ impl App {
             preview_since: Instant::now(),
             preview_of: None,
             preview_control: Control::default(),
+            quick_look: None,
+            folder_icons: folder_icon::FolderIcons::default(),
             dialog_control: Control::default(),
             saving: None,
+            lookups: Vec::new(),
             focused: true,
             modifiers: Modifiers::empty(),
             cursor: Point::ORIGIN,
@@ -271,6 +315,10 @@ impl App {
             scroll_stale: false,
             session_stale: false,
             closing: false,
+            leaving: closing::Closing::default(),
+            leftovers: HashSet::new(),
+            renaming: 0,
+            awake: KeepAwake::No,
             chooser: None,
             effects: Vec::new(),
             env,
@@ -285,12 +333,13 @@ impl App {
     }
 
     fn start(&mut self, start: Start) {
-        let start = self.start_chooser(start);
+        let mut start = self.start_chooser(start);
         self.effects.extend([
             Effect::LoadIcons(self.config.appearance.icon_theme.clone()),
             Effect::LoadApps,
             Effect::LoadSearches,
             Effect::LoadPlaces,
+            Effect::FolderIcon(Box::new(folder_icon::Task::Load)),
             Effect::LoadDevices,
             Effect::LoadShares,
             Effect::SweepArchives,
@@ -304,12 +353,11 @@ impl App {
             && self.config.behaviour.start_in == StartIn::LastSession;
         if restore {
             let saved = self.session.tabs.clone();
+            let home = self.env.home.clone();
             for tab in saved {
-                let location = self.parse(&tab.location);
-                self.add_tab(location);
+                self.open_text(&tab.location, &home, Reason::Restore, false);
                 if let Some(split) = tab.split {
-                    let location = self.parse(&split);
-                    self.add_pane(location);
+                    self.open_text(&split, &home, Reason::Restore, true);
                     if let Some(tab) = self.tabs.last_mut() {
                         tab.focused = 0;
                     }
@@ -317,13 +365,27 @@ impl App {
             }
             self.active = self.session.active.min(self.tabs.len().saturating_sub(1));
         }
+        if let Some(tab) = start.tab.take() {
+            self.take_tab(*tab);
+        }
+        let mut current = std::env::current_dir().unwrap_or_else(|_| self.env.home.clone());
+        if self.tabs.is_empty()
+            && start.locations.is_empty()
+            && start.select.is_empty()
+            && let Some(folder) = self.start_folder()
+        {
+            start.locations.push(folder);
+            current.clone_from(&self.env.home);
+        }
+        self.show(start, &current);
+        self.clean_trash();
+    }
+
+    fn show(&mut self, start: Start, current: &Path) {
         let mut remote = Vec::new();
         for text in &start.locations {
-            let current = std::env::current_dir().unwrap_or_else(|_| self.env.home.clone());
-            match nav::parse_input(text, &current, &self.env.home) {
-                Input::Location(location) => {
-                    self.add_tab(location);
-                }
+            match nav::guess(text, current, &self.env.home) {
+                Input::Location(_) => self.open_text(text, current, Reason::Start, false),
                 Input::File(path) => self.add_tab_showing(vec![path]),
                 Input::Remote(uri) => remote.push(uri),
                 Input::Missing(path) => {
@@ -347,39 +409,27 @@ impl App {
         for paths in folders {
             self.add_tab_showing(paths);
         }
-        if self.tabs.is_empty() {
+        let open = if self.tabs.is_empty() {
             self.add_tab(Location::Path(self.env.home.clone()));
-        }
-        for uri in remote {
-            self.connect(uri, None, message::OpenIn::Here);
-        }
-        self.clean_trash();
+            message::OpenIn::Here
+        } else {
+            message::OpenIn::NewTab
+        };
+        self.connect_all(remote, open);
         if start.properties {
-            let entries: Vec<_> = start
-                .select
-                .iter()
-                .filter_map(|path| zestfiles_core::entry::read(path).ok())
-                .collect();
-            if !entries.is_empty() {
-                self.open_properties(entries);
-            }
-        }
-    }
-
-    fn parse(&self, text: &str) -> Location {
-        match nav::parse_input(text, &self.env.home, &self.env.home) {
-            Input::Location(location) => location,
-            Input::File(path) => Location::Path(
-                path.parent()
-                    .map_or_else(|| self.env.home.clone(), Path::to_path_buf),
-            ),
-            _ => Location::Path(self.env.home.clone()),
+            self.look_up(Lookup::Read {
+                paths: start.select,
+                purpose: Purpose::Properties,
+            });
         }
     }
 
     pub fn title(&self) -> String {
         if let Some(chooser) = &self.chooser {
             return chooser.request.title().into();
+        }
+        if self.leaving.small {
+            return self.small_title();
         }
         format!(
             "{} — zestfiles",
@@ -443,6 +493,7 @@ impl App {
             kind,
             text,
             action,
+            other: None,
             expires: self.now + Duration::from_secs(seconds),
         });
     }
@@ -464,6 +515,7 @@ impl App {
             spec,
             control: job.control.clone(),
             answers,
+            turns: self.config.behaviour.one_at_a_time,
         });
         self.jobs.push(job);
         id
@@ -484,6 +536,10 @@ impl App {
             || self.awaits_preview()
             || self.is_unsorted()
             || self.awaits_folders()
+            || self
+                .quick_look
+                .as_ref()
+                .is_some_and(|look| look.is_waiting())
         {
             Some(Duration::from_millis(250))
         } else {
@@ -515,7 +571,11 @@ impl App {
                 text,
             } => {
                 self.modifiers = modifiers;
-                self.key(&key, &modified, modifiers, text.as_deref());
+                if self.leaving.small && self.dialogs.is_empty() {
+                    self.small_key(&key, &modified, modifiers);
+                } else {
+                    self.key(&key, &modified, modifiers, text.as_deref());
+                }
             }
             Message::Modifiers(modifiers) => {
                 self.modifiers = modifiers;
@@ -544,28 +604,18 @@ impl App {
                 }
             }
             Message::Opened(_) => self.chooser_opened(),
+            Message::From(_, message) => return self.handle(*message),
             Message::ListClosed => self.list_closed = true,
-            Message::CloseRequested => {
-                self.chooser_closes();
-                if self.jobs.is_empty() {
-                    self.close();
-                } else {
-                    let jobs = self.jobs.len();
-                    self.dialogs
-                        .retain(|dialog| !matches!(dialog, Dialog::Confirm(_)));
-                    self.dialogs
-                        .push(Dialog::Confirm(dialog::Confirm::Close { jobs }));
-                }
-            }
-            Message::CloseNow => {
-                for job in &mut self.jobs {
-                    job.control.cancel();
-                }
-                self.close();
-            }
+            Message::CloseRequested => self.close_requested(),
+            Message::CloseNow => self.stop_and_close(),
+            Message::KeepRunning => self.keep_running(),
+            Message::ShowFiles => self.show_files(),
             Message::Tick => {
                 let now = self.now;
-                self.toasts.retain(|toast| toast.expires > now);
+                let kept = self.leaving.small || self.is_finishing();
+                self.toasts.retain(|toast| {
+                    toast.expires > now || (kept && toast.kind == ToastKind::Error)
+                });
                 self.drag_waits();
                 self.pull_bands();
                 self.sort_known();
@@ -576,6 +626,7 @@ impl App {
             }
             Message::Go(open, location) => {
                 self.menu = None;
+                self.show_files();
                 self.go(open, location);
             }
             Message::GoInput(pane, text) => self.go_input(pane, &text),
@@ -620,6 +671,11 @@ impl App {
             Message::Folder(message) => self.folder_message(message),
             Message::Pane(id, message) => self.pane_message(id, message),
             Message::Tab(message) => self.tab_message(message),
+            Message::Window(message) => self.window_message(message),
+            Message::QuickLook(message) => self.quick_look_message(message),
+            Message::FolderIcon(message) => self.folder_icon_message(message),
+            Message::WebDrop(message) => self.web_drop_message(message),
+            Message::Views(message) => self.views_message(message),
             Message::Sidebar(message) => self.sidebar_message(message),
             Message::Dialog(message) => self.dialog_message(message),
             Message::Menu(message) => self.menu_message(message),
@@ -633,6 +689,18 @@ impl App {
                     self.handle(message);
                 }
             }
+            Message::ToastOther(id) => {
+                if let Some(position) = self.toasts.iter().position(|toast| toast.id == id)
+                    && let Some((_, message)) = self.toasts.remove(position).other
+                {
+                    self.handle(message);
+                }
+            }
+            Message::Drives(message) => self.drive_message(message),
+            Message::Secrets(message) => self.secret_message(message),
+            Message::Lookup(message) => self.lookup_message(message),
+            Message::GoOn(wanted) => self.go_on(*wanted),
+            Message::Leftovers(message) => self.leftover_message(message),
             Message::Configure(config) => self.configure(*config, true),
             Message::Loaded(loaded) => self.loaded(loaded),
             Message::Chooser(message) => self.chooser_message(message),
@@ -659,14 +727,18 @@ impl App {
     }
 
     fn settle(&mut self) {
+        self.end_when_done();
+        self.keep_awake();
         if self.closing {
             return;
         }
         self.leave_other_addresses();
         self.close_visits();
         self.release_holds();
+        self.look_for_moved_folders();
         self.settle_chooser();
         self.refresh_preview();
+        self.settle_quick_look();
         let index = self.active.min(self.tabs.len() - 1);
         for pane in &mut self.tabs[index].panes {
             if pane.settle(&self.config) {
@@ -691,7 +763,7 @@ impl App {
                 .collect();
             self.effects.extend(offsets);
         }
-        if std::mem::take(&mut self.session_stale) {
+        if !self.leaving.small && std::mem::take(&mut self.session_stale) {
             self.store_session();
             self.effects
                 .push(Effect::SaveSession(Box::new(self.session.clone())));
@@ -700,9 +772,11 @@ impl App {
 
     fn close(&mut self) {
         self.closing = true;
-        self.store_session();
-        self.effects
-            .push(Effect::SaveSession(Box::new(self.session.clone())));
+        if !self.leaving.small {
+            self.store_session();
+            self.effects
+                .push(Effect::SaveSession(Box::new(self.session.clone())));
+        }
         self.effects.push(Effect::Exit);
     }
 
@@ -751,8 +825,8 @@ impl App {
                         | menu::Spot::Gap(depth) => depth,
                         menu::Spot::Outside => return,
                     };
-                    let by = if lines > 0.0 { -1 } else { 1 };
-                    menu.scroll(&levels, depth, by * lines.abs().ceil().max(1.0) as isize);
+                    let steps = menu.wheel.take(lines);
+                    menu.scroll(&levels, depth, -steps as isize);
                 }
             }
             MenuMessage::Hover(path) => {
@@ -850,13 +924,18 @@ impl App {
             self.thumbs
                 .retain(|_, thumb| matches!(thumb, Thumb::Ready(..)));
         }
-        if old.view.thumbnail_limit_mb != config.view.thumbnail_limit_mb
-            || old.view.remote_thumbnails != config.view.remote_thumbnails
-        {
+        let remote = old.view.remote_thumbnails != config.view.remote_thumbnails;
+        if remote || old.view.thumbnail_limit_mb != config.view.thumbnail_limit_mb {
             self.thumbs.clear();
         }
-        if !old.view.git_status && config.view.git_status {
+        if remote {
+            self.preview_of = None;
+        }
+        if remote || !old.view.git_status && config.view.git_status {
             self.reload_listed();
+        }
+        if config.behaviour.one_at_a_time == OneAtATime::Never {
+            self.jobs.iter_mut().for_each(Job::start_now);
         }
         self.thumbs_stale = true;
         if save {
@@ -915,15 +994,16 @@ impl App {
                 .join(format!("{}.toml", self.config.appearance.theme)),
             self.env.bookmarks_file.clone(),
             self.env.searches_file(),
+            self.env.folder_icons.file(),
         ];
-        paths.extend(
-            self.env
-                .trash
-                .folders()
-                .into_iter()
-                .map(|trash| trash.join("files")),
-        );
+        let trash = self.sidebar.trash_folders.iter();
+        paths.extend(trash.map(|folder| folder.join("files")));
         paths
+    }
+
+    pub(crate) fn is_in_trash(&self, path: &Path) -> bool {
+        let mut folders = self.sidebar.trash_folders.iter();
+        folders.any(|folder| path.starts_with(folder) && path != folder)
     }
 
     pub fn is_current_place(&self, item: &SidebarItem) -> bool {

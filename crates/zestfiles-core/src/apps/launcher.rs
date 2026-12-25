@@ -231,6 +231,17 @@ fn quoted(word: &str) -> String {
     }
 }
 
+fn with_address(word: &str, address: &str) -> String {
+    ["%u", "%U", "%f", "%F"]
+        .iter()
+        .filter_map(|code| word.split_once(code))
+        .min_by_key(|(before, _)| before.len())
+        .map_or_else(
+            || word.to_string(),
+            |(before, after)| format!("{before}{address}{}", with_address(after, address)),
+        )
+}
+
 fn address_line(apps: &Apps, address: &str, prefix: &[String]) -> Option<Vec<OsString>> {
     let (scheme, _) = address.split_once("://")?;
     let handler = format!("x-scheme-handler/{}", scheme.to_lowercase());
@@ -250,12 +261,7 @@ fn address_line(apps: &Apps, address: &str, prefix: &[String]) -> Option<Vec<OsS
                 return None;
             }
             passed = true;
-            line.push(
-                ["%u", "%U", "%f", "%F"]
-                    .iter()
-                    .fold(word.clone(), |word, code| word.replace(code, address))
-                    .into(),
-            );
+            line.push(with_address(word, address).into());
         } else {
             line.extend(arguments(app, &[(word.clone(), false)], &[]).ok()?);
         }
@@ -477,7 +483,8 @@ mod tests {
             fs::write(root.join("web.desktop"), application(&keys)).unwrap();
             let apps = Apps::load(&[folder.path().into()], &[]);
             let prefix = ["term".to_string(), "-e".to_string()];
-            address_line(&apps, "https://a/?b=%20&c", &prefix).map(|line| {
+            let address = "https://a/?b=%20&c=%F0%u";
+            address_line(&apps, address, &prefix).map(|line| {
                 line.into_iter()
                     .map(|word| word.into_string().unwrap())
                     .collect::<Vec<_>>()
@@ -485,15 +492,15 @@ mod tests {
         };
         assert_eq!(
             line("env X=1 sh --new %u", "").unwrap(),
-            ["env", "X=1", "sh", "--new", "https://a/?b=%20&c"]
+            ["env", "X=1", "sh", "--new", "https://a/?b=%20&c=%F0%u"]
         );
         assert_eq!(
             line("sh --url=%U %i", "").unwrap(),
-            ["sh", "--url=https://a/?b=%20&c", "--icon", "web"]
+            ["sh", "--url=https://a/?b=%20&c=%F0%u", "--icon", "web"]
         );
         assert_eq!(
             line("sh", "Terminal=true\n").unwrap(),
-            ["term", "-e", "sh", "https://a/?b=%20&c"]
+            ["term", "-e", "sh", "https://a/?b=%20&c=%F0%u"]
         );
         assert_eq!(line("sh -c \"x %u\"", ""), None);
         let apps = Apps::load(&[folder.path().into()], &[]);

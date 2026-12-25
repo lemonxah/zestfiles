@@ -49,6 +49,10 @@ pub enum Command {
         id: u64,
         accept: Option<Action>,
     },
+    Activate {
+        id: u64,
+        token: String,
+    },
     Store {
         primary: bool,
         text: String,

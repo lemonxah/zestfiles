@@ -4,6 +4,7 @@ mod extract;
 mod listing;
 mod names;
 mod pick;
+mod room;
 mod stage;
 #[cfg(test)]
 mod tests;
@@ -12,10 +13,12 @@ mod visits;
 mod zip;
 
 pub use browse::{Catalog, opens_as_folder, split};
-pub use pick::{Choice, Unpacked, take_out};
+pub use pick::{Choice, Unpacked, take_out, take_out_on};
 pub use visits::{Visits, is_quick, sweep};
 
+use crate::drives::Drives;
 use crate::entry::display_name;
+use crate::ops::{Conflict, Decision, Observer, OnFailure, Resolution};
 use crate::{Control, Error, Progress, Result};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -116,6 +119,10 @@ pub fn detect(path: &Path) -> Option<Format> {
     names::detect(path)
 }
 
+pub fn is_named(path: &Path) -> bool {
+    names::by_name(path).is_some()
+}
+
 pub fn stem(path: &Path) -> String {
     names::stem(path).to_string_lossy().into_owned()
 }
@@ -193,6 +200,32 @@ pub fn inspect(path: &Path, password: Option<&str>, control: &Control) -> Result
     listing::inspect(path, &Tools::find(), given(password), control)
 }
 
+#[derive(Clone, Copy)]
+pub struct Task<'a> {
+    pub drives: &'a Drives,
+    pub control: &'a Control,
+    pub observer: &'a dyn Observer,
+}
+
+struct Reports<'a>(&'a dyn Fn(&Progress));
+
+impl Observer for Reports<'_> {
+    fn progress(&self, progress: &Progress) {
+        (self.0)(progress);
+    }
+
+    fn conflict(&self, _: &Conflict) -> Decision {
+        Decision {
+            resolution: Resolution::KeepBoth,
+            for_all: true,
+        }
+    }
+
+    fn failure(&self, _: &Path, _: &Error) -> OnFailure {
+        OnFailure::Skip
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Destination {
     Here,
@@ -243,6 +276,23 @@ pub fn extract_with_report(
         given(password),
         control,
         progress,
+    )
+}
+
+pub fn extract_on(
+    task: &Task<'_>,
+    path: &Path,
+    destination: &Destination,
+    password: Option<&str>,
+    known: Option<&Catalog>,
+) -> Result<Report> {
+    extract::extract_on(
+        task,
+        path,
+        destination,
+        &Tools::find(),
+        given(password),
+        known,
     )
 }
 

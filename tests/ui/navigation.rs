@@ -255,6 +255,7 @@ fn recent_and_trash_can_be_opened() {
 fn the_last_session_comes_back() {
     let mut config = Config { ..plain() };
     config.behaviour.start_in = StartIn::LastSession;
+    config.behaviour.confirm_close_tabs = false;
     let mut screen = Screen::with(config.clone(), sample);
     screen.key("ctrl+t");
     screen.go(screen.path("Documents"));

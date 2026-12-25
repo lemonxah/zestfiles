@@ -606,6 +606,44 @@ fn a_header_edge_resizes_its_column() {
 }
 
 #[test]
+fn columns_of_the_usual_width_grow_with_the_text() {
+    let edge = |screen: &mut Screen, column: Column| {
+        let id = ids::column(screen.app.pane().id, column);
+        screen.bounds(id)
+    };
+    let sized = |size: f32, width: Option<f32>| {
+        let mut config = with_columns(&[Column::Name, Column::Size, Column::Modified]);
+        config.appearance.font_size = size;
+        if let Some(width) = width {
+            config.view.columns[1].width = width;
+        }
+        Screen::with(config, |home| write(home.join("a.txt"), vec![0; 2000]))
+    };
+    for (size, width, expected) in [
+        (11.0, None, 100.0),
+        (14.0, None, 100.0),
+        (24.0, None, 171.0),
+        (24.0, Some(90.0), 90.0),
+        (24.0, Some(130.0), 130.0),
+    ] {
+        let mut screen = sized(size, width);
+        assert_eq!(edge(&mut screen, Column::Size).width, expected, "{size}");
+        assert!(expected < 110.0 && size > 14.0 || screen.shows("1.95 KiB"));
+    }
+    let mut screen = sized(24.0, None);
+    screen.resize(760.0, 600.0);
+    let narrow = edge(&mut screen, Column::Size).width;
+    assert!((100.0..171.0).contains(&narrow), "{narrow}");
+    assert!(edge(&mut screen, Column::Name).width >= 240.0);
+
+    screen.resize(1200.0, 800.0);
+    let id = screen.app.pane().id;
+    let to = |width| Message::Pane(id, PaneMessage::ResizeColumn(Column::Size, width));
+    screen.send(to(100.0));
+    assert_eq!(edge(&mut screen, Column::Size).width, 101.0);
+}
+
+#[test]
 fn a_column_cannot_push_the_name_away_or_vanish() {
     let mut screen = Screen::with(with_columns(&[Column::Name, Column::Size]), sample);
     let id = pane_id(&screen);

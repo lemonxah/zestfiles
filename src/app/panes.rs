@@ -1,4 +1,6 @@
 use super::effect::Effect;
+use super::folder_icon::folders;
+use super::lookups::{Lookup, Reason};
 use super::menu::Menu;
 use super::message::{Message, OpenIn, PaneId, PaneMessage};
 use super::pane::{LocationEdit, SearchForm, Status, default_zoom, zoom_step};
@@ -7,12 +9,15 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use zestfiles_core::Control;
 use zestfiles_core::config::ViewMode;
-use zestfiles_core::nav::{Input, Location, parse_input};
+use zestfiles_core::nav::{Input, Location, guess};
 use zestfiles_core::search::Query;
 use zestfiles_core::session::FolderView;
 
 impl App {
     pub fn load(&mut self, id: PaneId) {
+        if self.is_held(id) {
+            return;
+        }
         self.follow_in_tree();
         let watch = self.watched();
         let area = self.find_pane(id).and_then(|pane| self.search_area(pane));
@@ -81,6 +86,7 @@ impl App {
     }
 
     pub(super) fn leave(&mut self, id: PaneId) {
+        self.drop_lookups(id);
         if let Some(pane) = self.find_pane_mut(id) {
             let at = (pane.offset, pane.selection.cursor().map(Path::to_path_buf));
             let location = pane.location().clone();
@@ -154,7 +160,18 @@ impl App {
             .find_pane(id)
             .and_then(|pane| self.place_of(pane.location()))
             .unwrap_or_else(|| self.env.home.clone());
-        match parse_input(text, &current, &self.env.home) {
+        match guess(text, &current, &self.env.home) {
+            Input::Location(Location::Path(_)) => self.look_up(Lookup::Find {
+                text: text.to_string(),
+                folder: current,
+                reason: Reason::Go(id),
+            }),
+            known => self.go_found(id, known),
+        }
+    }
+
+    pub(super) fn go_found(&mut self, id: PaneId, found: Input) {
+        match found {
             Input::Location(location) => self.navigate(id, location),
             Input::File(path) => {
                 self.chooser_typed(&path);
@@ -248,6 +265,11 @@ impl App {
     }
 
     pub fn set_view_default(&mut self) {
+        self.use_as_default();
+        self.toast(ToastKind::Success, "This view is now the default");
+    }
+
+    pub(super) fn use_as_default(&mut self) {
         let pane = self.pane();
         let (mode, sort, group, zoom) = (pane.mode, pane.sort, pane.group, pane.zoom);
         self.change_config(|config| {
@@ -260,7 +282,6 @@ impl App {
                 ViewMode::Details => config.view.details_icon_size = zoom,
             }
         });
-        self.toast(ToastKind::Success, "This view is now the default");
     }
 
     fn change_view(&mut self, id: PaneId, change: impl FnOnce(&mut super::pane::Pane)) {
@@ -294,7 +315,11 @@ impl App {
     }
 
     pub fn zoom(&mut self, id: PaneId, by: i32) {
-        self.change_view(id, |pane| pane.zoom = zoom_step(pane.zoom, by));
+        self.change_view(id, |pane| {
+            for _ in 0..by.unsigned_abs() {
+                pane.zoom = zoom_step(pane.zoom, by);
+            }
+        });
     }
 
     pub fn reset_zoom(&mut self, id: PaneId) {
@@ -510,6 +535,7 @@ impl App {
                 self.edit_location();
             }
             PaneMessage::LocationEdited(text) => {
+                self.stop_going(id);
                 let folder = self
                     .find_pane(id)
                     .and_then(|pane| self.place_of(pane.location()))
@@ -539,6 +565,7 @@ impl App {
                 }
             }
             PaneMessage::LocationClosed => {
+                self.stop_going(id);
                 if let Some(pane) = self.find_pane_mut(id) {
                     pane.location_edit = None;
                 }
@@ -637,6 +664,7 @@ impl App {
             PaneMessage::SearchHits(generation, hits) => {
                 let parents = super::access::parents(hits.iter().map(|hit| &hit.entry));
                 let launchers = super::opening::launchers(hits.iter().map(|hit| &hit.entry));
+                let folders = folders(hits.iter().map(|hit| &hit.entry));
                 if let Some(pane) = self.current(id, generation) {
                     let first = pane.search.as_ref().is_some_and(|search| search.found == 0);
                     if first {
@@ -658,6 +686,7 @@ impl App {
                     pane.arrange(&config);
                     self.check_parents(id, parents);
                     self.show_launchers(id, launchers);
+                    self.describe_folders(id, folders);
                     self.thumbs_stale = true;
                 }
             }
@@ -677,6 +706,16 @@ impl App {
                         }
                     }
                     pane.arrange(&config);
+                    let wanted: Vec<PathBuf> = pane
+                        .select_after
+                        .iter()
+                        .filter(|path| pane.selection.is_empty() && pane.index_of(path).is_some())
+                        .cloned()
+                        .collect();
+                    if !wanted.is_empty() {
+                        pane.select_after.retain(|path| !wanted.contains(path));
+                        pane.selection.set_many(wanted);
+                    }
                     self.load_tags(id);
                     self.recheck_waiting(id);
                     self.effects.push(Effect::Watch(self.watched()));
@@ -736,6 +775,7 @@ impl App {
         let Some(pane) = self.find_pane(id) else {
             return;
         };
+        let folders = folders(pane.roots());
         let in_archive = matches!(pane.location(), Location::Archive { .. });
         let repository = pane
             .folder()
@@ -752,6 +792,7 @@ impl App {
             self.renew_known(id);
             return;
         }
+        self.describe_folders(id, folders);
         self.load_tags(id);
         self.check_listed(id);
         self.look_at_launchers(id);

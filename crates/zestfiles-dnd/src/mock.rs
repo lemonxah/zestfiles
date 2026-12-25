@@ -18,6 +18,9 @@ use wayland_protocols::wp::primary_selection::zv1::server::{
     zwp_primary_selection_offer_v1::{self as primary_offer, ZwpPrimarySelectionOfferV1},
     zwp_primary_selection_source_v1::{self as primary_source, ZwpPrimarySelectionSourceV1},
 };
+use wayland_protocols::xdg::activation::v1::server::xdg_activation_v1::{
+    self as activation, XdgActivationV1,
+};
 use wayland_server::backend::{ClientData, ClientId, GlobalId};
 use wayland_server::protocol::{
     wl_buffer::{self, WlBuffer},
@@ -51,6 +54,7 @@ pub enum Style {
 pub struct Globals {
     pub data_device: Option<u32>,
     pub primary: bool,
+    pub activation: bool,
     pub compositor: u32,
     pub shm: bool,
 }
@@ -60,6 +64,7 @@ impl Default for Globals {
         Self {
             data_device: Some(3),
             primary: true,
+            activation: true,
             compositor: 6,
             shm: true,
         }
@@ -158,6 +163,9 @@ fn serve(style: Style, globals: Globals, stream: UnixStream, jobs: &Receiver<Job
     if globals.primary {
         handle.create_global::<Compositor, ZwpPrimarySelectionDeviceManagerV1, ()>(1, ());
     }
+    if globals.activation {
+        handle.create_global::<Compositor, XdgActivationV1, ()>(1, ());
+    }
     handle.insert_client(stream, Arc::new(Peer)).unwrap();
     let mut compositor = Compositor {
         style,
@@ -183,6 +191,7 @@ fn serve(style: Style, globals: Globals, stream: UnixStream, jobs: &Receiver<Job
         focused: false,
         released_devices: 0,
         released_seats: 0,
+        activations: Vec::new(),
     };
     loop {
         loop {
@@ -222,6 +231,7 @@ pub struct Compositor {
     focused: bool,
     pub released_devices: usize,
     pub released_seats: usize,
+    pub activations: Vec<(String, usize)>,
 }
 
 #[derive(Debug, Clone)]
@@ -878,8 +888,26 @@ simple_global!(
     WlCompositor,
     WlShm,
     WlDataDeviceManager,
-    ZwpPrimarySelectionDeviceManagerV1
+    ZwpPrimarySelectionDeviceManagerV1,
+    XdgActivationV1
 );
+
+impl Dispatch<XdgActivationV1, ()> for Compositor {
+    fn request(
+        state: &mut Self,
+        _: &Client,
+        _: &XdgActivationV1,
+        request: activation::Request,
+        (): &(),
+        _: &DisplayHandle,
+        _: &mut DataInit<'_, Self>,
+    ) {
+        if let activation::Request::Activate { token, surface } = request {
+            let index = state.surfaces.iter().position(|known| *known == surface);
+            state.activations.push((token, index.unwrap()));
+        }
+    }
+}
 
 impl GlobalDispatch<WlSeat, ()> for Compositor {
     fn bind(

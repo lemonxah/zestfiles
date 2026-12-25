@@ -158,6 +158,15 @@ pub enum StartIn {
     #[default]
     Home,
     LastSession,
+    Folder,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OpenFoldersIn {
+    #[default]
+    Window,
+    Tab,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -180,11 +189,39 @@ pub enum Archives {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+pub enum OneAtATime {
+    #[default]
+    Auto,
+    Always,
+    Never,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum FolderSizes {
     #[default]
     Items,
     Size,
     Off,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OnConnect {
+    Nothing,
+    #[default]
+    Show,
+    Mount,
+    Open,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum KeepAwake {
+    #[default]
+    Computer,
+    Screen,
+    No,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -259,8 +296,15 @@ pub struct Behaviour {
     pub middle_click_opens_tab: bool,
     pub open_extracted: bool,
     pub ask_on_drop: bool,
+    pub one_at_a_time: OneAtATime,
+    pub keep_awake: KeepAwake,
     pub notify_after_seconds: u64,
     pub trash_days: u64,
+    pub on_connect: OnConnect,
+    pub start_folder: String,
+    pub open_folders_in: OpenFoldersIn,
+    pub confirm_close_tabs: bool,
+    pub wallpaper_command: String,
 }
 
 impl Default for Behaviour {
@@ -277,8 +321,15 @@ impl Default for Behaviour {
             middle_click_opens_tab: true,
             open_extracted: false,
             ask_on_drop: false,
+            one_at_a_time: OneAtATime::Auto,
+            keep_awake: KeepAwake::Computer,
             notify_after_seconds: 10,
             trash_days: 0,
+            on_connect: OnConnect::Show,
+            start_folder: String::new(),
+            open_folders_in: OpenFoldersIn::Window,
+            confirm_close_tabs: true,
+            wallpaper_command: String::new(),
         }
     }
 }
@@ -348,6 +399,7 @@ pub struct Interface {
     pub sidebar_icon_size: u32,
     pub sections: Vec<Section>,
     pub hidden_places: Vec<String>,
+    pub hidden_devices: Vec<String>,
     pub toolbar: Vec<ToolbarItem>,
     pub toolbar_labels: bool,
     pub tree: bool,
@@ -371,6 +423,7 @@ impl Default for Interface {
                 Section::Tags,
             ],
             hidden_places: Vec::new(),
+            hidden_devices: Vec::new(),
             toolbar: vec![
                 ToolbarItem::Back,
                 ToolbarItem::Forward,
@@ -641,8 +694,15 @@ uri = "sftp://web"
                 middle_click_opens_tab: false,
                 open_extracted: true,
                 ask_on_drop: true,
+                one_at_a_time: OneAtATime::Never,
+                keep_awake: KeepAwake::Screen,
                 notify_after_seconds: 3,
                 trash_days: 30,
+                on_connect: OnConnect::Mount,
+                start_folder: "~/Work in progress".into(),
+                open_folders_in: OpenFoldersIn::Tab,
+                confirm_close_tabs: false,
+                wallpaper_command: "feh --bg-fill {file}".into(),
             },
             view: View {
                 mode: ViewMode::Details,
@@ -685,6 +745,7 @@ uri = "sftp://web"
                 sidebar_icon_size: 24,
                 sections: vec![Section::Tags, Section::Places],
                 hidden_places: vec!["Music".into(), "a, \"b\"\n#c".into()],
+                hidden_devices: vec!["12AB-34CD Backup".into(), "smb://nas/films".into()],
                 toolbar: vec![ToolbarItem::Terminal, ToolbarItem::Back],
                 toolbar_labels: true,
                 tree: true,
@@ -921,7 +982,12 @@ uri = "sftp://web"
         check(
             "behaviour.start-in",
             |c| c.behaviour.start_in,
-            &["home", "last-session"],
+            &["home", "last-session", "folder"],
+        );
+        check(
+            "behaviour.open-folders-in",
+            |c| c.behaviour.open_folders_in,
+            &["window", "tab"],
         );
         check(
             "behaviour.executables",

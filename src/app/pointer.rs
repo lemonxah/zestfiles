@@ -1,10 +1,10 @@
 use super::effect::{Effect, JobSpec};
+use super::lookups::{Lookup, Purpose};
 use super::menu::Menu;
-use super::message::{
-    DragMessage, DropAction, DropZone, Dropped, Message, OpenIn, PaneId, SidebarMessage,
-};
+use super::message::{DragMessage, DropAction, DropZone, Dropped, OpenIn, PaneId};
+use super::outside::Outside;
 use super::pane::{Band, Press};
-use super::{App, Drag, DropTarget, ids};
+use super::{App, Drag, DropTarget, ToastKind, ids};
 use crate::ui::files::{is_arrow, is_grip};
 use crate::ui::pointer::{Kind, Pointer};
 use iced::keyboard::Modifiers;
@@ -107,7 +107,7 @@ impl App {
                     }
                 }
             }
-            Kind::Wheel(amount) => self.zoom(id, if amount > 0.0 { 1 } else { -1 }),
+            Kind::Wheel(steps) => self.zoom(id, steps),
             Kind::DoubleClick => {
                 if (config.behaviour.single_click && !self.clicked_before(path.as_deref()))
                     || modifiers.control()
@@ -420,6 +420,7 @@ impl App {
         }
         zones.push(DropZone::Trash);
         zones.push(DropZone::Bookmarks);
+        zones.extend((0..self.sidebar.bookmarks.len()).map(DropZone::BookmarkRow));
         let mut seen = std::collections::HashSet::new();
         zones
             .into_iter()
@@ -488,6 +489,11 @@ impl App {
                 zones: self.zones(),
                 dropped: Some(Dropped::Text(text)),
             }),
+            DragMessage::DropOther { point, dropped } => self.effects.push(Effect::Locate {
+                point,
+                zones: self.zones(),
+                dropped: Some(dropped),
+            }),
             DragMessage::Finished(_) => {
                 self.drag = None;
             }
@@ -521,14 +527,25 @@ impl App {
                     }
                     Some(Dropped::Text(text)) => {
                         self.drop_drag();
-                        if let Some(parent) = target.and_then(|target| target.folder) {
-                            self.effects.push(Effect::NewFile {
-                                pane: self.pane().id,
-                                parent,
-                                name: "Dropped text.txt".into(),
-                                template: None,
-                                contents: Some(text.into_bytes()),
-                            });
+                        if let Some(folder) = self.folder_for_drop(target) {
+                            self.write_dropped(
+                                folder,
+                                "Dropped text.txt".into(),
+                                text.into_bytes(),
+                            );
+                        }
+                    }
+                    Some(Dropped::Link { url, title }) => {
+                        self.drop_drag();
+                        if let Some(folder) = self.folder_for_drop(target) {
+                            self.link_dropped(folder, &url, title);
+                        }
+                    }
+                    Some(Dropped::Data { mime, name, data }) => {
+                        self.drop_drag();
+                        if let Some(folder) = self.folder_for_drop(target) {
+                            let name = zestfiles_core::web::picture_name(&mime, name.as_deref());
+                            self.write_dropped(folder, name, data);
                         }
                     }
                 }
@@ -546,6 +563,19 @@ impl App {
                 });
             }
         }
+    }
+
+    fn folder_for_drop(&mut self, target: Option<DropTarget>) -> Option<PathBuf> {
+        let folder = target?.folder?;
+        let locked = self
+            .panes()
+            .any(|pane| !pane.writable && pane.folder() == Some(&*folder) && pane.is_listed());
+        if locked {
+            let text = super::access::read_only(&folder);
+            self.toast(ToastKind::Error, text);
+            return None;
+        }
+        Some(folder)
     }
 
     fn edge(&self, point: Point) -> Option<(PaneId, f32)> {
@@ -568,8 +598,12 @@ impl App {
     }
 
     pub fn target(&self, point: Point, zones: &[(DropZone, Rectangle)]) -> Option<DropTarget> {
+        if let Some(gap) = self.bookmark_gap(point, zones) {
+            return Some(gap);
+        }
         let (zone, _) = zones
             .iter()
+            .filter(|(zone, _)| !matches!(zone, DropZone::BookmarkRow(_)))
             .filter(|(_, bounds)| bounds.contains(point))
             .min_by(|(_, a), (_, b)| a.area().total_cmp(&b.area()))?;
         let mut target = DropTarget {
@@ -578,7 +612,10 @@ impl App {
             item: None,
         };
         match zone {
-            DropZone::Trash | DropZone::Bookmarks => {}
+            DropZone::Trash
+            | DropZone::Bookmarks
+            | DropZone::BookmarkRow(_)
+            | DropZone::BookmarkGap(_) => {}
             DropZone::Folder(path) => target.folder = Some(path.clone()),
             DropZone::Tab(index) => {
                 let pane = self.tabs.get(*index)?.pane();
@@ -616,6 +653,23 @@ impl App {
         Some(target)
     }
 
+    fn carries_folder(&self) -> bool {
+        self.carries_folder_among(usize::MAX)
+    }
+
+    pub(super) fn carries_folder_among(&self, limit: usize) -> bool {
+        let Some(drag) = &self.drag else {
+            return false;
+        };
+        drag.paths.iter().take(limit).any(|path| {
+            let known = self.tabs.iter().flat_map(|tab| &tab.panes);
+            match known.filter_map(|pane| pane.find(path)).next() {
+                Some(entry) => entry.is_dir(),
+                None => self.env.outside.is_remote(path) || path.is_dir(),
+            }
+        })
+    }
+
     fn drag_over(&mut self, target: Option<DropTarget>) {
         let modifiers = self.modifiers;
         let now = self.now;
@@ -623,6 +677,11 @@ impl App {
             .drag
             .as_ref()
             .is_some_and(|drag| self.in_archive(&drag.paths));
+        let folders = target
+            .as_ref()
+            .is_some_and(|target| target.zone == DropZone::Bookmarks)
+            && self.carries_folder();
+        let outside = self.env.outside.as_ref();
         let Some(drag) = &mut self.drag else {
             return;
         };
@@ -635,23 +694,20 @@ impl App {
             self.active = *index;
         }
         let action = target.as_ref().and_then(|target| match &target.zone {
-            DropZone::Trash | DropZone::Bookmarks if inside => None,
+            DropZone::Trash | DropZone::Bookmarks | DropZone::BookmarkGap(_) if inside => None,
             DropZone::Trash => Some(DropAction::Move),
+            DropZone::BookmarkGap(_) => Some(DropAction::Link),
             DropZone::Bookmarks => match &drag.over {
                 Some(over) if over.zone == DropZone::Bookmarks => drag.action,
                 _ if drag.paths.is_empty() => Some(DropAction::Link),
-                _ => drag
-                    .paths
-                    .iter()
-                    .any(|path| path.is_dir())
-                    .then_some(DropAction::Link),
+                _ => folders.then_some(DropAction::Link),
             },
             _ => {
                 let folder = target.folder.as_deref()?;
                 if drag.paths.iter().any(|path| folder.starts_with(path)) {
                     return None;
                 }
-                let action = match choose_action(modifiers, &drag.paths, folder) {
+                let action = match choose_action(modifiers, &drag.paths, folder, outside) {
                     _ if inside => DropAction::Copy,
                     DropAction::Move if drag.copy_only => DropAction::Copy,
                     action => action,
@@ -698,10 +754,18 @@ impl App {
             DropZone::Trash => {
                 self.start_job(JobSpec::Trash(paths));
             }
+            DropZone::BookmarkGap(gap) => {
+                let place = self.place_of_gap(*gap);
+                self.look_up(Lookup::Read {
+                    paths,
+                    purpose: Purpose::BookmarksAt(place),
+                });
+            }
             DropZone::Bookmarks => {
-                for path in paths.into_iter().filter(|path| path.is_dir()) {
-                    self.handle(Message::Sidebar(SidebarMessage::AddBookmark(path)));
-                }
+                self.look_up(Lookup::Read {
+                    paths,
+                    purpose: Purpose::Bookmarks,
+                });
             }
             _ => {
                 let Some(folder) = target.folder.clone() else {
@@ -712,7 +776,10 @@ impl App {
                 }
                 let action = match foreign {
                     Some(action) if self.modifiers.is_empty() => action,
-                    _ => choose_action(self.modifiers, &paths, &folder),
+                    _ => {
+                        let outside = self.env.outside.as_ref();
+                        choose_action(self.modifiers, &paths, &folder, outside)
+                    }
                 };
                 if action == DropAction::Move
                     && paths.iter().all(|path| path.parent() == Some(&folder))
@@ -737,7 +804,12 @@ fn left_release(kind: Kind) -> bool {
     kind == Kind::Release(Button::Left)
 }
 
-pub fn choose_action(modifiers: Modifiers, sources: &[PathBuf], folder: &Path) -> DropAction {
+fn choose_action(
+    modifiers: Modifiers,
+    sources: &[PathBuf],
+    folder: &Path,
+    outside: &dyn Outside,
+) -> DropAction {
     if modifiers.control() && modifiers.shift() || modifiers.alt() {
         return DropAction::Link;
     }
@@ -747,19 +819,24 @@ pub fn choose_action(modifiers: Modifiers, sources: &[PathBuf], folder: &Path) -
     if modifiers.shift() {
         return DropAction::Move;
     }
-    if zestfiles_core::network::is_remote(folder) {
+    let mut places: Vec<PathBuf> = sources
+        .iter()
+        .filter_map(|path| path.parent())
+        .map(Path::to_path_buf)
+        .collect();
+    places.dedup();
+    if places.is_empty() {
+        return DropAction::Copy;
+    }
+    places.push(folder.to_path_buf());
+    let wanted = places.len();
+    let near = outside.near(places);
+    if near.len() < wanted {
         return DropAction::Copy;
     }
     let device = |path: &Path| std::fs::symlink_metadata(path).ok().map(|data| data.dev());
     let target = device(folder);
-    let mut parents: Vec<&Path> = sources.iter().filter_map(|path| path.parent()).collect();
-    parents.dedup();
-    let same = target.is_some()
-        && !parents.is_empty()
-        && parents
-            .into_iter()
-            .all(|parent| !zestfiles_core::network::is_remote(parent) && device(parent) == target);
-    if same {
+    if target.is_some() && near.iter().all(|place| device(place) == target) {
         DropAction::Move
     } else {
         DropAction::Copy

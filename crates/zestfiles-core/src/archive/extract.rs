@@ -1,7 +1,8 @@
 use super::listing::{self, Details};
 use super::stage::{self, Cleaning, Layout, Staging};
 use super::tool::{self, Failure, Tools, Usage};
-use super::{Destination, Format, Report, names};
+use super::{Catalog, Destination, Format, Report, Reports, Task, names, room};
+use crate::drives::Drives;
 use crate::entry::display_name;
 use crate::process::Output;
 use crate::{Control, Error, IoContext, Progress, Result};
@@ -296,6 +297,23 @@ pub(super) fn extract(
     control: &Control,
     progress: &dyn Fn(&Progress),
 ) -> Result<Report> {
+    let task = Task {
+        drives: &Drives::none(),
+        control,
+        observer: &Reports(progress),
+    };
+    extract_on(&task, path, destination, tools, password, None)
+}
+
+pub(super) fn extract_on(
+    task: &Task<'_>,
+    path: &Path,
+    destination: &Destination,
+    tools: &Tools,
+    password: Option<&str>,
+    known: Option<&Catalog>,
+) -> Result<Report> {
+    let control = task.control;
     control.check()?;
     let (path, format) = super::open(path, control)?;
     let details = survey(&path, format, tools, password, control)?;
@@ -304,7 +322,8 @@ pub(super) fn extract(
         return Err(Error::PasswordNeeded);
     }
     let target = Target::new(&path, destination)?;
-    let result = Staging::new(&target.folder).and_then(|staging| {
+    let result = check_drive(task, &target.folder, &details, known).and_then(|()| {
+        let staging = Staging::new(&target.folder)?;
         let work = Work {
             archive: &path,
             format,
@@ -316,12 +335,29 @@ pub(super) fn extract(
             wanted: &[],
             control,
         };
-        finish(&work, &chain, destination, progress)
+        finish(&work, &chain, destination, &|progress| {
+            task.observer.progress(progress);
+        })
     });
     if result.is_err() && target.created {
         let _ = fs::remove_dir(&target.folder);
     }
     result
+}
+
+fn check_drive(
+    task: &Task<'_>,
+    folder: &Path,
+    details: &Details,
+    known: Option<&Catalog>,
+) -> Result<()> {
+    match (details.items.as_slice(), known) {
+        ([], Some(catalog)) => {
+            let needed = catalog.bytes(Path::new(""));
+            room::check(task, folder, catalog.items(), needed)
+        }
+        (items, _) => room::check(task, folder, items.iter(), details.total()),
+    }
 }
 
 pub(super) fn survey(

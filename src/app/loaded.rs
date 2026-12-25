@@ -1,9 +1,11 @@
+use super::closing::WAITING;
 use super::dialog::{Connect, Dialog, DialogMessage, Password, PasswordFor};
 use super::effect::{DISKS, Effect, JobSpec, MOUNTS};
+use super::folder_icon;
 use super::jobs::Job;
 use super::message::{Failure, FailureKind, JobDone, Loaded, Message, PaneId};
 use super::pane::Pane;
-use super::{App, Thumb, ToastKind, ids};
+use super::{App, Thumb, ToastKind, again, ids};
 use crate::ui::icons::Icons;
 use crate::ui::style::Style;
 use std::collections::HashSet;
@@ -25,6 +27,7 @@ fn touched(changes: &[Change]) -> HashSet<PathBuf> {
         match change {
             Change::Created(path)
             | Change::Mode { path, .. }
+            | Change::Group { path, .. }
             | Change::Made { path, .. }
             | Change::Removed { path, .. } => add(path),
             Change::Copied { to, .. } => add(to),
@@ -64,22 +67,22 @@ impl App {
         };
         let mut folders = touched(&done.changes);
         self.results_of_job(&job.spec, &done);
-        match &job.spec {
-            JobSpec::Transfer {
-                sources, folder, ..
-            } => {
-                folders.insert(folder.clone());
-                folders.extend(
-                    sources
-                        .iter()
-                        .filter_map(|path| path.parent().map(Path::to_path_buf)),
-                );
-            }
-            JobSpec::Trash(paths) | JobSpec::Delete(paths) => folders.extend(
-                paths
+        let again = again::offer(&job, &done);
+        if let Some((sources, folder)) = job.spec.copied() {
+            folders.insert(folder.to_path_buf());
+            folders.extend(
+                sources
                     .iter()
                     .filter_map(|path| path.parent().map(Path::to_path_buf)),
-            ),
+            );
+        }
+        match &job.spec {
+            JobSpec::Trash(paths) | JobSpec::Delete(paths) | JobSpec::Leftovers(paths) => folders
+                .extend(
+                    paths
+                        .iter()
+                        .filter_map(|path| path.parent().map(Path::to_path_buf)),
+                ),
             JobSpec::Undo(record) | JobSpec::Redo(record) => {
                 folders.extend(touched(&record.changes));
             }
@@ -91,6 +94,7 @@ impl App {
                 .filter_map(|path| path.parent().map(Path::to_path_buf)),
         );
 
+        self.icons_after_job(&job.spec, &done);
         let trashed = done
             .changes
             .iter()
@@ -160,14 +164,21 @@ impl App {
                     busy: false,
                 }));
                 self.effects.push(Effect::Focus(ids::dialog()));
+                self.tell(WAITING, job.title, job.started);
                 return;
             }
             (_, Some(failure)) if failure.kind != FailureKind::Cancelled => {
-                self.toast(ToastKind::Error, failure.text.clone());
+                self.toast_offer(ToastKind::Error, failure.text.clone(), again);
             }
             (_, Some(_)) => self.toast(ToastKind::Info, format!("{} was cancelled", job.title)),
             _ if done.cancelled => {
-                self.toast(ToastKind::Info, format!("{} was cancelled", job.title));
+                let mut text = format!("{} was cancelled", job.title);
+                if done.unwritten {
+                    text.push_str(
+                        ". The drive may still be writing, eject it before you remove it",
+                    );
+                }
+                self.toast_offer(ToastKind::Info, text, again);
             }
             _ if failures > 0 => {
                 let (path, text) = &done.failed[0];
@@ -176,8 +187,12 @@ impl App {
                 } else {
                     format!("{} failed. First: {text}", count(failures, "item", "items"))
                 };
-                self.toast(ToastKind::Error, text);
+                self.toast_offer(ToastKind::Error, text, again);
             }
+            _ if done.unwritten => self.toast(
+                ToastKind::Info,
+                "The drive may still be writing. Eject it before you remove it",
+            ),
             (JobSpec::Trash(_), _) if trashed > 0 => self.toast_with(
                 ToastKind::Success,
                 format!("{} moved to trash", count(trashed, "item", "items")),
@@ -198,17 +213,13 @@ impl App {
             }
             _ => {}
         }
-        let long = self.now.duration_since(job.started).as_secs()
-            >= self.config.behaviour.notify_after_seconds;
-        if long && !self.focused && self.config.behaviour.notify_after_seconds > 0 {
-            self.effects.push(Effect::Notify {
-                title: match &done.error {
-                    None if failures == 0 && !done.cancelled => "Finished".into(),
-                    _ => "Not finished".into(),
-                },
-                text: job.title,
-            });
-        }
+        let finished = done.error.is_none() && failures == 0 && !done.cancelled;
+        self.tell_end(finished, job);
+    }
+
+    pub(super) fn tell_end(&mut self, finished: bool, job: Job) {
+        let state = if finished { "Finished" } else { "Not finished" };
+        self.tell(state, job.title, job.started);
     }
 
     fn changed(&mut self, paths: &[PathBuf]) {
@@ -216,7 +227,7 @@ impl App {
             .env
             .themes
             .join(format!("{}.toml", self.config.appearance.theme));
-        let trash = self.env.trash.folders();
+        let trash = self.sidebar.trash_folders.clone();
         let mut folders = Vec::new();
         for path in paths {
             if *path == self.env.config_file {
@@ -224,6 +235,9 @@ impl App {
             } else if *path == theme_file {
                 self.effects
                     .push(Effect::LoadTheme(self.config.appearance.theme.clone()));
+            } else if *path == self.env.folder_icons.file() {
+                self.effects
+                    .push(Effect::FolderIcon(Box::new(folder_icon::Task::Load)));
             } else if *path == self.env.bookmarks_file {
                 self.effects.push(Effect::LoadPlaces);
             } else if *path == self.env.searches_file() {
@@ -294,6 +308,78 @@ impl App {
         }
     }
 
+    fn trash_folders_found(&mut self, folders: Vec<PathBuf>) {
+        if self.sidebar.trash_folders == folders {
+            return;
+        }
+        self.sidebar.trash_folders = folders;
+        self.effects.push(Effect::Watch(self.watched()));
+        let panes = self.tabs.iter().flat_map(|tab| &tab.panes);
+        let shown: Vec<PaneId> = panes
+            .filter(|pane| *pane.location() == Location::Trash)
+            .map(|pane| pane.id)
+            .collect();
+        for id in shown {
+            self.load(id);
+        }
+    }
+
+    fn renamed(&mut self, pane: PaneId, old: &Path, result: Result<(PathBuf, Change), Failure>) {
+        self.renaming = self.renaming.saturating_sub(1);
+        match result {
+            Ok((path, change)) => {
+                if let Change::Moved { from, to } = &change {
+                    self.settle_rename(pane, from, to);
+                }
+                self.results_changed(std::slice::from_ref(&change), &[]);
+                let moved_on = self.find_pane(pane).is_some_and(|pane| {
+                    let old = match &change {
+                        Change::Moved { from, .. } => pane.selection.contains(from),
+                        _ => true,
+                    };
+                    !pane.selection.is_empty() && !old
+                });
+                self.follow_changes(std::slice::from_ref(&change), false);
+                self.record(format!("rename to “{}”", display_name(&path)), vec![change]);
+                match path.parent() {
+                    Some(parent) if moved_on => {
+                        self.reload_showing(&[parent.to_path_buf()], &[]);
+                    }
+                    _ => self.show_new(pane, &path),
+                }
+            }
+            Err(failure) => {
+                let hold = self.find_pane_mut(pane).and_then(|pane| pane.hold.as_mut());
+                if let Some(hold) = hold {
+                    hold.not_renamed(old);
+                }
+                self.toast(ToastKind::Error, failure.text);
+            }
+        }
+    }
+
+    fn renamed_several(&mut self, result: Result<Vec<Change>, Failure>) {
+        self.renaming = self.renaming.saturating_sub(1);
+        match result {
+            Ok(changes) => {
+                let folders: Vec<PathBuf> = touched(&changes).into_iter().collect();
+                let targets: Vec<PathBuf> = changes
+                    .iter()
+                    .filter_map(|change| match change {
+                        Change::Moved { to, .. } => Some(to.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                let label = format!("rename {}", count(targets.len(), "item", "items"));
+                self.results_changed(&changes, &[]);
+                self.follow_changes(&changes, false);
+                self.record(label, changes);
+                self.reload_showing(&folders, &targets);
+            }
+            Err(failure) => self.toast(ToastKind::Error, failure.text),
+        }
+    }
+
     pub(super) fn loaded(&mut self, loaded: Loaded) {
         match loaded {
             Loaded::Changed(paths) => self.changed(&paths),
@@ -348,8 +434,10 @@ impl App {
                 self.sidebar.trash_empty = trash_empty;
             }
             Loaded::MissingPlaces(missing) => self.sidebar.missing = missing,
+            Loaded::TrashFolders(folders) => self.trash_folders_found(folders),
             Loaded::Searches(searches) => self.searches_loaded(searches),
-            Loaded::Devices(devices) => self.sidebar.devices = devices,
+            Loaded::Devices(devices) => self.devices_loaded(devices),
+            Loaded::Templates(templates) => self.sidebar.templates = templates,
             Loaded::Shares(shares) => self.sidebar.shares = shares,
             Loaded::Hosts(hosts) => {
                 self.sidebar.hosts = hosts;
@@ -418,9 +506,11 @@ impl App {
                         });
                         if let Some(waiting) = waiting
                             && let Dialog::Connect(connect) = self.dialogs.remove(waiting)
-                            && connect.remember
                         {
-                            self.remember_server(&connect);
+                            self.keep_password(&connect);
+                            if connect.remember {
+                                self.remember_server(&connect);
+                            }
                         }
                         self.forget_connecting();
                         self.go(open, location);
@@ -483,54 +573,8 @@ impl App {
                     }
                 }
             },
-            Loaded::Renamed(pane, old, result) => match result {
-                Ok((path, change)) => {
-                    if let Change::Moved { from, to } = &change {
-                        self.settle_rename(pane, from, to);
-                    }
-                    self.results_changed(std::slice::from_ref(&change), &[]);
-                    let moved_on = self.find_pane(pane).is_some_and(|pane| {
-                        let old = match &change {
-                            Change::Moved { from, .. } => pane.selection.contains(from),
-                            _ => true,
-                        };
-                        !pane.selection.is_empty() && !old
-                    });
-                    self.follow_changes(std::slice::from_ref(&change), false);
-                    self.record(format!("rename to “{}”", display_name(&path)), vec![change]);
-                    match path.parent() {
-                        Some(parent) if moved_on => {
-                            self.reload_showing(&[parent.to_path_buf()], &[]);
-                        }
-                        _ => self.show_new(pane, &path),
-                    }
-                }
-                Err(failure) => {
-                    let hold = self.find_pane_mut(pane).and_then(|pane| pane.hold.as_mut());
-                    if let Some(hold) = hold {
-                        hold.not_renamed(&old);
-                    }
-                    self.toast(ToastKind::Error, failure.text);
-                }
-            },
-            Loaded::BulkRenamed(result) => match result {
-                Ok(changes) => {
-                    let folders: Vec<PathBuf> = touched(&changes).into_iter().collect();
-                    let targets: Vec<PathBuf> = changes
-                        .iter()
-                        .filter_map(|change| match change {
-                            Change::Moved { to, .. } => Some(to.clone()),
-                            _ => None,
-                        })
-                        .collect();
-                    let label = format!("rename {}", count(targets.len(), "item", "items"));
-                    self.results_changed(&changes, &[]);
-                    self.follow_changes(&changes, false);
-                    self.record(label, changes);
-                    self.reload_showing(&folders, &targets);
-                }
-                Err(failure) => self.toast(ToastKind::Error, failure.text),
-            },
+            Loaded::Renamed(pane, old, result) => self.renamed(pane, &old, result),
+            Loaded::BulkRenamed(result) => self.renamed_several(result),
             Loaded::NoApplication(paths) => self.open_with(paths),
             Loaded::Launched(result) => {
                 self.report(result);
@@ -585,6 +629,9 @@ impl App {
             self.toast(ToastKind::Error, failure.text);
             return;
         }
+        if asks {
+            self.look_for_vault();
+        }
         let connect = self.connect_dialog(uri);
         if asks {
             connect.ask_credentials = true;
@@ -605,8 +652,9 @@ impl App {
             .retain(|toast| !toast.text.starts_with("Connecting to "));
     }
 
-    fn connect_dialog(&mut self, uri: String) -> &mut Connect {
+    pub(super) fn connect_dialog(&mut self, uri: String) -> &mut Connect {
         self.forget_connecting();
+        let uri = zestfiles_core::network::normalise_uri(&uri).unwrap_or(uri);
         if !matches!(self.dialogs.last(), Some(Dialog::Connect(_))) {
             self.dialogs.push(Dialog::Connect(Connect {
                 uri,

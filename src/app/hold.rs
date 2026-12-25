@@ -61,6 +61,17 @@ impl Hold {
         }
     }
 
+    pub(super) fn before_the_answer(&mut self, entries: &mut [Entry]) {
+        for (from, to) in &self.expected {
+            let place = |path: &Path| entries.iter().position(|entry| entry.path == path);
+            if let (Some(early), None) = (place(to), place(from)) {
+                entries[early].path.clone_from(from);
+                entries[early].name = display_name(from);
+                self.stale = true;
+            }
+        }
+    }
+
     fn folder_of(&self, path: &Path) -> Option<PathBuf> {
         path.parent().map(|folder| self.coming(folder))
     }
@@ -404,6 +415,27 @@ mod tests {
         hold.expect(Path::new("/data/b"), "/data/c".into());
         hold.not_renamed(Path::new("/data/unknown/name"));
         assert_eq!(place(&hold, "/data/b/x"), Path::new("/data/b/x"));
+    }
+
+    #[test]
+    fn a_listing_with_a_new_name_waits_for_the_answer() {
+        let mut hold = Hold::default();
+        hold.expect(Path::new("/data/a"), "/data/z".into());
+        hold.expect(Path::new("/data/same"), "/data/same".into());
+        let mut names = |listed: &[&str]| {
+            let mut entries: Vec<Entry> = listed.iter().map(|name| entry(name)).collect();
+            hold.before_the_answer(&mut entries);
+            assert!(
+                entries
+                    .iter()
+                    .all(|entry| entry.path == Path::new("/data").join(&entry.name))
+            );
+            let names: Vec<String> = entries.into_iter().map(|entry| entry.name).collect();
+            (names.join(" "), std::mem::take(&mut hold.stale))
+        };
+        assert_eq!(names(&["a", "b", "same"]), ("a b same".into(), false));
+        assert_eq!(names(&["b", "z", "same"]), ("b a same".into(), true));
+        assert_eq!(names(&["a", "b", "z"]), ("a b z".into(), false));
     }
 
     #[test]

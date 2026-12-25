@@ -102,7 +102,7 @@ fn enter(screen: &mut Screen, text: &str) {
     screen.key("enter");
 }
 
-fn cached(screen: &Screen) -> Vec<PathBuf> {
+pub fn cached(screen: &Screen) -> Vec<PathBuf> {
     fs::read_dir(screen.app.env.archives.folder())
         .map(|found| found.flatten().map(|entry| entry.path()).collect())
         .unwrap_or_default()

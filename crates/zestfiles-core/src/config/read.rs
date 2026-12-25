@@ -504,12 +504,23 @@ fn behaviour(behaviour: &mut Behaviour) -> impl FnOnce(&mut Fields) {
         );
         fields.read("open-extracted", &mut behaviour.open_extracted, flag);
         fields.read("ask-on-drop", &mut behaviour.ask_on_drop, flag);
+        fields.read("one-at-a-time", &mut behaviour.one_at_a_time, choice);
+        fields.read("keep-awake", &mut behaviour.keep_awake, choice);
         fields.read(
             "notify-after-seconds",
             &mut behaviour.notify_after_seconds,
             whole(0..=i64::MAX as u64),
         );
         fields.read("trash-days", &mut behaviour.trash_days, whole(TRASH_DAYS));
+        fields.read("on-connect", &mut behaviour.on_connect, choice);
+        fields.read("start-folder", &mut behaviour.start_folder, text);
+        fields.read("open-folders-in", &mut behaviour.open_folders_in, choice);
+        fields.read(
+            "confirm-close-tabs",
+            &mut behaviour.confirm_close_tabs,
+            flag,
+        );
+        fields.read("wallpaper-command", &mut behaviour.wallpaper_command, text);
     }
 }
 
@@ -568,6 +579,7 @@ fn interface(interface: &mut Interface) -> impl FnOnce(&mut Fields) {
         );
         fields.read("sections", &mut interface.sections, choices);
         fields.read("hidden-places", &mut interface.hidden_places, texts);
+        fields.read("hidden-devices", &mut interface.hidden_devices, texts);
         fields.read("toolbar", &mut interface.toolbar, choices);
         fields.read("toolbar-labels", &mut interface.toolbar_labels, flag);
         fields.read("tree", &mut interface.tree, flag);

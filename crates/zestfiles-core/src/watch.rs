@@ -637,6 +637,15 @@ mod tests {
         (folder, path)
     }
 
+    fn written_by_another_program(file: &Path, text: &str) {
+        let status = std::process::Command::new("sh")
+            .args(["-c", "printf %s \"$1\" > \"$2\"", "sh", text])
+            .arg(file)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
     fn replace(file: &Path, text: &str) {
         let temporary = file.with_extension("new");
         fs::write(&temporary, text).unwrap();
@@ -691,7 +700,7 @@ mod tests {
     fn reading_is_not_a_change() {
         let (_guard, root) = folder();
         let file = root.join("file");
-        fs::write(&file, "1").unwrap();
+        written_by_another_program(&file, "1");
         let follower = Follower::new(&[&root, &file]);
         for _ in 0..5 {
             fs::read(&file).unwrap();
@@ -752,7 +761,7 @@ mod tests {
     fn a_file_reports_only_itself() {
         let (_guard, root) = folder();
         let file = root.join("config.toml");
-        fs::write(&file, "1").unwrap();
+        written_by_another_program(&file, "1");
         let follower = Follower::new(&[&file]);
         fs::write(root.join("other"), "1").unwrap();
         fs::remove_file(root.join("other")).unwrap();

@@ -87,7 +87,7 @@ pub fn reach_id(screen: &mut Screen, id: iced::widget::Id) {
     panic!("tab does not reach {id:?}");
 }
 
-fn held(screen: &mut Screen, name: Named) {
+pub fn held(screen: &mut Screen, name: Named) {
     screen.interact(iced::Event::Keyboard(keyboard::Event::KeyPressed {
         key: Key::Named(name),
         modified_key: Key::Named(name),
@@ -546,6 +546,7 @@ pub fn drive(name: &str, mount: Option<PathBuf>, ejectable: bool) -> Device {
     Device {
         node: PathBuf::from("/dev").join(name),
         parent: None,
+        uuid: String::new(),
         label: name.into(),
         file_system: "ext4".into(),
         size: 1_000_000,
@@ -1235,8 +1236,19 @@ fn files_found_by_a_search_are_renamed_in_turn() {
     screen.key("tab");
     assert_eq!(renamed(&screen).as_ref(), Some(&order[2]));
     assert_eq!(asked(&screen), [searches, checks]);
+    let before = screen.performed.len();
     screen.key("escape");
-    assert_eq!(asked(&screen), [searches, checks + 1]);
+    assert_eq!(asked(&screen)[0], searches);
+    let first = screen.performed[before..]
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::Recheck(look) => Some(look.fresh.clone()),
+            _ => None,
+        });
+    let first = first.expect("a look at the renamed files");
+    for name in ["new old.txt", "new old again.txt"] {
+        assert!(first.iter().any(|path| path.ends_with(name)), "{first:?}");
+    }
     screen.wait("the results", |app| {
         app.pane()
             .search

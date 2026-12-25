@@ -19,7 +19,7 @@ use zestfiles_core::config::{
 };
 use zestfiles_core::format::{DateStyle, Units};
 use zestfiles_core::keymap::Command;
-use zestfiles_core::network::Server;
+use zestfiles_core::network::{Host, Protocol, Server};
 use zestfiles_core::tags::{Colour, Tag};
 use zestfiles_core::theme::Theme;
 use zestfiles_core::view::Sort;
@@ -213,8 +213,15 @@ fn fields(config: &Config) -> Vec<(String, String)> {
             middle_click_opens_tab,
             open_extracted,
             ask_on_drop,
+            one_at_a_time,
+            keep_awake,
             notify_after_seconds,
-            trash_days
+            trash_days,
+            on_connect,
+            start_folder,
+            open_folders_in,
+            confirm_close_tabs,
+            wallpaper_command
         }
     );
     fields!(list, "view.", &config.view, View {
@@ -244,6 +251,7 @@ fn fields(config: &Config) -> Vec<(String, String)> {
             sidebar_icon_size,
             sections,
             hidden_places,
+            hidden_devices,
             toolbar,
             toolbar_labels,
             tree,
@@ -268,8 +276,8 @@ fn second(screen: &mut Screen, name: &str) {
         "view.group" => GROUPS.len(),
         "view.thumbnail-limit-mb" => 8,
         "behaviour.notify-after-seconds" | "behaviour.trash-days" => 7,
-        "view.date-style" => 4,
-        "behaviour.start-in" => 2,
+        "view.date-style" | "behaviour.on-connect" => 4,
+        "behaviour.open-folders-in" => 2,
         _ => 3,
     };
     pick(screen, name, 1, options);
@@ -337,6 +345,30 @@ const CONTROLS: &[(PreferencesPage, &str, Use)] = &[
     (PreferencesPage::View, "interface.preview", toggle),
     (PreferencesPage::View, "interface.preview-width", high),
     (PreferencesPage::Behaviour, "behaviour.start-in", second),
+    (
+        PreferencesPage::Behaviour,
+        "behaviour.start-folder",
+        |screen, name| {
+            input(screen, &format!("{name}:input"), "/tmp");
+        },
+    ),
+    (
+        PreferencesPage::Behaviour,
+        "behaviour.open-folders-in",
+        second,
+    ),
+    (
+        PreferencesPage::Behaviour,
+        "behaviour.confirm-close-tabs",
+        toggle,
+    ),
+    (
+        PreferencesPage::Behaviour,
+        "behaviour.wallpaper-command",
+        |screen, name| {
+            input(screen, &format!("{name}:input"), "feh {file}");
+        },
+    ),
     (PreferencesPage::Behaviour, "behaviour.single-click", toggle),
     (
         PreferencesPage::Behaviour,
@@ -350,6 +382,12 @@ const CONTROLS: &[(PreferencesPage, &str, Use)] = &[
     ),
     (PreferencesPage::Behaviour, "behaviour.executables", second),
     (PreferencesPage::Behaviour, "behaviour.archives", second),
+    (
+        PreferencesPage::Behaviour,
+        "behaviour.one-at-a-time",
+        second,
+    ),
+    (PreferencesPage::Behaviour, "behaviour.keep-awake", second),
     (
         PreferencesPage::Behaviour,
         "behaviour.terminal",
@@ -374,6 +412,7 @@ const CONTROLS: &[(PreferencesPage, &str, Use)] = &[
         "behaviour.open-extracted",
         toggle,
     ),
+    (PreferencesPage::Behaviour, "behaviour.on-connect", second),
     (
         PreferencesPage::Behaviour,
         "behaviour.notify-after-seconds",
@@ -399,6 +438,20 @@ const CONTROLS: &[(PreferencesPage, &str, Use)] = &[
         "interface.hidden-places",
         |screen, _| {
             let row = reveal(screen, "interface.hidden-places:Trash");
+            screen.click_at(Point::new(row.x + 16.0, row.center_y()), Button::Left);
+        },
+    ),
+    (
+        PreferencesPage::Sidebar,
+        "interface.hidden-devices",
+        |screen, _| {
+            let nas = Host {
+                name: "nas".into(),
+                uri: "smb://nas".into(),
+                protocol: Protocol::Smb,
+            };
+            screen.send(Message::Loaded(Loaded::Hosts(vec![nas])));
+            let row = reveal(screen, "interface.hidden-devices:nas");
             screen.click_at(Point::new(row.x + 16.0, row.center_y()), Button::Left);
         },
     ),
@@ -658,7 +711,7 @@ fn choices_store_the_option_that_was_clicked() {
     pick(&mut screen, "view.date-style", 1, 4);
     assert_eq!(screen.app.config.view.date_style, DateStyle::Iso);
     open_page(&mut screen, PreferencesPage::Behaviour);
-    pick(&mut screen, "behaviour.start-in", 1, 2);
+    pick(&mut screen, "behaviour.start-in", 1, 3);
     assert_eq!(screen.app.config.behaviour.start_in, StartIn::LastSession);
     pick(&mut screen, "behaviour.executables", 2, 3);
     assert_eq!(screen.app.config.behaviour.executables, Executables::Open);
@@ -1681,6 +1734,7 @@ fn crowded(theme: &str, font: f32) -> Config {
     config.appearance.radius = Some(12.0);
     config.view.date_style = DateStyle::Custom("%d.%m.%Y".into());
     config.interface.hidden_places = vec!["/gone/".repeat(60)];
+    config.interface.hidden_devices = vec![format!("ab-CD {}", "Long name ".repeat(30))];
     config.servers.push(Server {
         name: String::new(),
         uri: format!("sftp://server/{}", "deep/".repeat(60)),

@@ -1,4 +1,4 @@
-use super::dialog::{Dialog, Password, PasswordFor};
+use super::dialog::{Dialog, Password, PasswordFor, PreferencesPage};
 use super::effect::Effect;
 use super::ids;
 use super::menu::Menu;
@@ -154,15 +154,10 @@ impl App {
                 self.menu = Some(Menu::new(point, self.sidebar_menu(&item)));
             }
             SidebarMessage::ToggleSection(section) => self.toggle_section(section),
-            SidebarMessage::HidePlace(place) => {
-                self.change_config(|config| {
-                    if !config.interface.hidden_places.contains(&place) {
-                        config.interface.hidden_places.push(place);
-                    }
-                });
-            }
-            SidebarMessage::ShowHiddenPlaces => {
-                self.change_config(|config| config.interface.hidden_places.clear());
+            SidebarMessage::Hidden(message) => self.hidden_message(message),
+            SidebarMessage::Preferences => {
+                self.menu = None;
+                self.open_preferences(PreferencesPage::Sidebar);
             }
             SidebarMessage::AddBookmark(path) => {
                 let bookmark = Bookmark::for_path(&path);
@@ -216,6 +211,7 @@ impl App {
                 self.effects
                     .push(Effect::ChangeSearches(SearchChange::Remove(name)));
             }
+            SidebarMessage::PlaceBookmark(uri, place) => self.place_bookmark(&uri, &place),
             SidebarMessage::Mount(device) => {
                 self.menu = None;
                 self.open_sidebar(OpenIn::Here, SidebarItem::Device(device));
@@ -279,15 +275,20 @@ impl App {
         };
         let home = Location::Path(self.env.home.clone());
         let inside: Vec<u64> = self
-            .tabs
-            .iter()
-            .flat_map(|tab| &tab.panes)
+            .panes()
             .filter(|pane| {
-                pane.folder()
+                self.real_folder(pane)
                     .is_some_and(|folder| folder.starts_with(mount))
             })
             .map(|pane| pane.id)
             .collect();
+        self.sidebar
+            .tree_open
+            .retain(|folder| !folder.starts_with(mount));
+        self.sidebar
+            .tree
+            .retain(|folder, _| !folder.starts_with(mount));
+        self.close_folders_in(mount);
         for id in inside {
             let elsewhere = self
                 .find_pane(id)
