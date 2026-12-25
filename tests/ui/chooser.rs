@@ -217,6 +217,7 @@ fn folders_among_the_files_are_not_dropped_silently() {
 fn a_file_that_vanished_is_reported() {
     let mut screen = choosing(Request::default());
     screen.click_file("alpha.txt");
+    screen.stop_watching();
     std::fs::remove_file(screen.path("alpha.txt")).unwrap();
     screen.app.accept_choice();
     let path = screen.path("alpha.txt");

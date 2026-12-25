@@ -418,6 +418,11 @@ impl Screen {
         }
     }
 
+    pub fn stop_watching(&mut self) {
+        self.runtime.run(Effect::Watch(Vec::new()));
+        self.settle();
+    }
+
     pub fn later(&mut self, by: Duration) {
         self.app.now = Instant::now() + by;
         self.app.handle(Message::Tick);

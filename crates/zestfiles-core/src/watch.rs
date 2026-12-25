@@ -273,6 +273,10 @@ struct Worker {
     problems: Arc<Mutex<Vec<String>>>,
 }
 
+fn told_at(first: Instant, last: Instant) -> Instant {
+    (last + QUIET).min(first + LONGEST)
+}
+
 impl Worker {
     fn run(mut self, inbox: &Receiver<Message>, halt: &AtomicBool, changed: impl Fn(Vec<PathBuf>)) {
         loop {
@@ -302,7 +306,7 @@ impl Worker {
     }
 
     fn due(&self) -> Option<Instant> {
-        Some((self.last? + QUIET).min(self.first? + LONGEST))
+        Some(told_at(self.first?, self.last?))
     }
 
     fn receive(&mut self, message: Message, inbox: &Receiver<Message>) -> bool {
@@ -713,6 +717,16 @@ mod tests {
             fs::read_dir(&root).unwrap().count();
         }
         follower.silent();
+    }
+
+    #[test]
+    fn changes_are_collected_for_a_moment_but_never_for_long() {
+        let first = Instant::now();
+        let after = |millis| Duration::from_millis(millis);
+        let wait = |last| told_at(first, first + last) - first;
+        assert!((after(50)..after(300)).contains(&wait(after(0))));
+        assert!(wait(after(100)) > wait(after(0)));
+        assert!(wait(after(60_000)) < after(3_000));
     }
 
     #[test]
