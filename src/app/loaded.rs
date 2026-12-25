@@ -3,7 +3,7 @@ use super::dialog::{Connect, Dialog, DialogMessage, Password, PasswordFor};
 use super::effect::{DISKS, Effect, JobSpec, MOUNTS};
 use super::folder_icon;
 use super::jobs::Job;
-use super::message::{Failure, FailureKind, JobDone, Loaded, Message, PaneId};
+use super::message::{Failure, FailureKind, JobDone, Loaded, Message, OpenIn, PaneId};
 use super::pane::Pane;
 use super::{App, Thumb, ToastKind, again, ids};
 use crate::ui::icons::Icons;
@@ -522,16 +522,22 @@ impl App {
                 }
                 self.go(open, Location::Path(path));
             }
-            Loaded::ConnectFailed { uri, failure } => self.connect_failed(uri, failure),
-            Loaded::ServerShares { uri, shares } => {
-                let connect = self.connect_dialog(uri);
+            Loaded::ConnectFailed { uri, open, failure } => {
+                self.connect_failed(uri, open, failure);
+            }
+            Loaded::ServerShares { uri, open, shares } => {
+                let connect = self.connect_dialog(uri, open);
                 connect.problem = shares
                     .is_empty()
                     .then(|| "This server has no shared folders".to_string());
                 connect.shares = shares;
             }
-            Loaded::UnknownHost { uri, question } => {
-                self.connect_dialog(uri).question = Some(question);
+            Loaded::UnknownHost {
+                uri,
+                open,
+                question,
+            } => {
+                self.connect_dialog(uri, open).question = Some(question);
                 self.asked_since = Some(self.now);
             }
             Loaded::Support(support) => self.sidebar.support = support,
@@ -663,7 +669,7 @@ impl App {
         })
     }
 
-    fn connect_failed(&mut self, uri: String, failure: Failure) {
+    fn connect_failed(&mut self, uri: String, open: OpenIn, failure: Failure) {
         self.forget_connecting(&uri);
         let waiting = self.connecting(&uri, true);
         if failure.kind == FailureKind::Cancelled {
@@ -685,7 +691,7 @@ impl App {
         if asks {
             self.look_for_vault();
         }
-        let connect = self.connect_dialog(uri);
+        let connect = self.connect_dialog(uri, open);
         if asks {
             connect.ask_credentials = true;
             connect.problem = if std::mem::take(&mut connect.credentials.anonymous) {
@@ -705,7 +711,7 @@ impl App {
         self.toasts.retain(|toast| toast.text != text);
     }
 
-    pub(super) fn connect_dialog(&mut self, uri: String) -> &mut Connect {
+    pub(super) fn connect_dialog(&mut self, uri: String, open: OpenIn) -> &mut Connect {
         self.forget_connecting(&uri);
         let known = self
             .connecting(&uri, true)
@@ -721,6 +727,7 @@ impl App {
         match self.dialogs.last_mut() {
             Some(Dialog::Connect(connect)) => {
                 connect.busy = false;
+                connect.open.get_or_insert(open);
                 connect
             }
             _ => unreachable!("the connect dialog was just opened"),

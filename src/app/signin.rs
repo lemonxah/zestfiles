@@ -2,7 +2,7 @@ use super::dialog::Connect;
 use super::effect::{Effect, Emit, Env};
 use super::menu::MenuEntry;
 use super::menus::item;
-use super::message::{Failure, FailureKind, Loaded, Message};
+use super::message::{Failure, FailureKind, Loaded, Message, OpenIn};
 use super::{App, ToastKind, ids};
 use zestfiles_core::network::{Credentials, login_place, uri_label};
 use zestfiles_core::{Control, Error};
@@ -19,6 +19,7 @@ pub enum SecretMessage {
     Available(bool),
     Refused {
         uri: String,
+        open: OpenIn,
         user: String,
         domain: String,
     },
@@ -75,7 +76,7 @@ pub(super) fn connect(
         .and_then(|vault| vault.find(uri, control).ok().flatten());
     let result = attempt(saved.as_ref().or(credentials))?;
     Some(match (saved, result) {
-        (Some(saved), Loaded::ConnectFailed { uri, failure })
+        (Some(saved), Loaded::ConnectFailed { uri, open, failure })
             if matches!(
                 failure.kind,
                 FailureKind::PasswordNeeded | FailureKind::WrongPassword
@@ -83,6 +84,7 @@ pub(super) fn connect(
         {
             Message::Secrets(SecretMessage::Refused {
                 uri,
+                open,
                 user: saved.user,
                 domain: saved.domain,
             })
@@ -99,9 +101,14 @@ impl App {
     pub(super) fn secret_message(&mut self, message: SecretMessage) {
         match message {
             SecretMessage::Available(available) => self.sidebar.vault = Some(available),
-            SecretMessage::Refused { uri, user, domain } => {
+            SecretMessage::Refused {
+                uri,
+                open,
+                user,
+                domain,
+            } => {
                 self.look_for_vault();
-                let connect = self.connect_dialog(uri);
+                let connect = self.connect_dialog(uri, open);
                 connect.ask_credentials = true;
                 connect.saved = true;
                 connect.save_password = true;

@@ -431,14 +431,17 @@ pub enum Loaded {
     },
     ConnectFailed {
         uri: String,
+        open: OpenIn,
         failure: Failure,
     },
     ServerShares {
         uri: String,
+        open: OpenIn,
         shares: Vec<Host>,
     },
     UnknownHost {
         uri: String,
+        open: OpenIn,
         question: String,
     },
     Support(Vec<Support>),

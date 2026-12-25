@@ -1065,6 +1065,7 @@ fn connect(
         let shares = outside.shares(&uri, credentials, control)?;
         shares.map(|shares| Loaded::ServerShares {
             uri: uri.clone(),
+            open,
             shares,
         })
     } else {
@@ -1077,12 +1078,14 @@ fn connect(
             },
             Attempt::UnknownHost(question) => Loaded::UnknownHost {
                 uri: uri.clone(),
+                open,
                 question,
             },
         })
     };
     Some(result.unwrap_or_else(|error| Loaded::ConnectFailed {
         uri,
+        open,
         failure: error.into(),
     }))
 }

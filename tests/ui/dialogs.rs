@@ -1242,6 +1242,7 @@ fn connections(screen: &Screen) -> Vec<&Effect> {
 fn failed(kind: FailureKind, text: &str) -> Message {
     Message::Loaded(Loaded::ConnectFailed {
         uri: "smb://server/films".into(),
+        open: OpenIn::Here,
         failure: Failure {
             kind,
             text: text.into(),
@@ -1376,6 +1377,7 @@ fn an_unknown_server_is_trusted_only_on_request() {
     screen.key("enter");
     screen.send(Message::Loaded(Loaded::UnknownHost {
         uri: "sftp://server/".into(),
+        open: OpenIn::Here,
         question: "The fingerprint is SHA256:abc".into(),
     }));
     assert!(screen.shows("The fingerprint is SHA256:abc"));
@@ -1411,6 +1413,7 @@ fn a_question_about_a_server_ends_when_the_address_changes() {
     screen.key("enter");
     screen.send(Message::Loaded(Loaded::UnknownHost {
         uri: "sftp://server/".into(),
+        open: OpenIn::Here,
         question: "The fingerprint is SHA256:abc".into(),
     }));
     assert!(screen.shows("Trust and connect"));
@@ -1442,6 +1445,7 @@ fn the_shares_of_a_server_can_be_opened() {
     });
     screen.send(Message::Loaded(Loaded::ServerShares {
         uri: "smb://server/".into(),
+        open: OpenIn::Here,
         shares: shares.to_vec(),
     }));
     assert!(screen.shows("Shared folders"));
@@ -1544,6 +1548,7 @@ fn a_connection_that_was_refused_in_another_dialog_can_be_tried_again() {
     let mut screen = busy_connect_dialog();
     screen.send(Message::Loaded(Loaded::ConnectFailed {
         uri: "smb://server/films".into(),
+        open: OpenIn::Here,
         failure: Failure {
             kind: FailureKind::Cancelled,
             text: "cancelled".into(),
@@ -1566,14 +1571,17 @@ fn a_server_never_asks_in_the_dialog_of_another_server() {
     for message in [
         Message::Loaded(Loaded::ConnectFailed {
             uri: other.clone(),
+            open: OpenIn::Here,
             failure: failure(FailureKind::PasswordNeeded),
         }),
         Message::Loaded(Loaded::UnknownHost {
             uri: other.clone(),
+            open: OpenIn::Here,
             question: "The fingerprint is SHA256:abc".into(),
         }),
         Message::Secrets(SecretMessage::Refused {
             uri: other.clone(),
+            open: OpenIn::Here,
             user: "eve".into(),
             domain: String::new(),
         }),
@@ -1593,6 +1601,7 @@ fn a_server_never_asks_in_the_dialog_of_another_server() {
     let mut screen = busy_connect_dialog();
     screen.send(Message::Loaded(Loaded::ConnectFailed {
         uri: other,
+        open: OpenIn::Here,
         failure: failure(FailureKind::Other),
     }));
     assert!(connect(&screen).busy && connect(&screen).problem.is_none());
@@ -1611,6 +1620,7 @@ fn servers_that_connect_together_each_ask_for_their_password() {
     for uri in uris {
         screen.send(Message::Loaded(Loaded::ConnectFailed {
             uri: uri.into(),
+            open: OpenIn::Here,
             failure: Failure {
                 kind: FailureKind::PasswordNeeded,
                 text: "needed".into(),
@@ -1628,6 +1638,57 @@ fn servers_that_connect_together_each_ask_for_their_password() {
         })
         .collect();
     assert_eq!(asked, uris);
+}
+
+#[test]
+fn a_server_that_asks_opens_where_it_was_chosen() {
+    let uri = "sftp://server/srv";
+    for retry in ["password", "host", "saved"] {
+        for chosen in [OpenIn::Here, OpenIn::NewTab] {
+            let mut screen = Screen::new();
+            let first = screen.app.pane().id;
+            screen.app.connect(uri.into(), None, chosen);
+            screen.command(Command::NewTab);
+            let Effect::Connect { open, .. } = connections(&screen)[0] else {
+                panic!("no connection");
+            };
+            let open = *open;
+            screen.send(match retry {
+                "password" => Message::Loaded(Loaded::ConnectFailed {
+                    uri: uri.into(),
+                    open,
+                    failure: Failure {
+                        kind: FailureKind::PasswordNeeded,
+                        text: "needed".into(),
+                    },
+                }),
+                "host" => Message::Loaded(Loaded::UnknownHost {
+                    uri: uri.into(),
+                    open,
+                    question: "The fingerprint is SHA256:abc".into(),
+                }),
+                _ => Message::Secrets(SecretMessage::Refused {
+                    uri: uri.into(),
+                    open,
+                    user: "ada".into(),
+                    domain: String::new(),
+                }),
+            });
+            screen.click(if retry == "host" {
+                "Trust and connect"
+            } else {
+                "Connect"
+            });
+            let Effect::Connect { open, .. } = connections(&screen)[1] else {
+                panic!("no connection");
+            };
+            let expected = match chosen {
+                OpenIn::Here => OpenIn::Pane(first),
+                chosen => chosen,
+            };
+            assert_eq!(*open, expected, "{retry}");
+        }
+    }
 }
 
 #[test]
@@ -1653,6 +1714,7 @@ fn answers_of_a_connection_reach_only_the_dialog_of_that_server() {
 
     screen.send(Message::Loaded(Loaded::ConnectFailed {
         uri: "sftp://10.0.0.1/".into(),
+        open: OpenIn::Here,
         failure: Failure {
             kind: FailureKind::Other,
             text: "No route to 10.0.0.1".into(),
@@ -1663,6 +1725,7 @@ fn answers_of_a_connection_reach_only_the_dialog_of_that_server() {
 
     screen.send(Message::Loaded(Loaded::UnknownHost {
         uri: "sftp://10.0.0.1/".into(),
+        open: OpenIn::Here,
         question: "The key of 10.0.0.1 is not known".into(),
     }));
     assert_eq!(connect(&screen).uri, "sftp://10.0.0.1/");

@@ -332,7 +332,8 @@ impl App {
                 {
                     connect.uri.clone_from(&share.uri);
                     let credentials = connect.ask_credentials.then(|| connect.credentials.clone());
-                    self.connect(share.uri, credentials, OpenIn::Here);
+                    let open = connect.open.unwrap_or(OpenIn::Here);
+                    self.connect(share.uri, credentials, open);
                 }
                 return;
             }
@@ -712,7 +713,8 @@ impl App {
         match zestfiles_core::network::normalise_uri(&connect.uri) {
             Ok(uri) => {
                 let credentials = connect.ask_credentials.then_some(connect.credentials);
-                self.connect_with(uri, credentials, trusted, OpenIn::Here);
+                let open = connect.open.unwrap_or(OpenIn::Here);
+                self.connect_with(uri, credentials, trusted, open);
             }
             Err(error) => {
                 if let Some(Dialog::Connect(open)) = self.dialogs.last_mut() {

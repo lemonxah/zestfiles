@@ -354,6 +354,7 @@ pub struct Connect {
     pub question: Option<String>,
     pub busy: bool,
     pub problem: Option<String>,
+    pub open: Option<OpenIn>,
 }
 
 pub const PROTOCOLS: [(Protocol, &str, &str); 8] = [
