@@ -1019,6 +1019,29 @@ fn a_locked_drive_asks_for_its_password() {
 }
 
 #[test]
+fn answers_of_another_drive_leave_the_unlock_dialog_open() {
+    let mut screen = unlock_dialog();
+    fill(&mut screen, ids::dialog(), "hunter");
+    screen.key("enter");
+    assert!(screen.shows("Unlocking"));
+    screen.send(Message::Loaded(Loaded::UnlockFailed(
+        "/dev/test2".into(),
+        Failure {
+            kind: FailureKind::WrongPassword,
+            text: "wrong".into(),
+        },
+    )));
+    assert!(screen.shows("Unlocking") && !screen.shows("The password is wrong"));
+    let folder = screen.path("Music");
+    screen.send(Message::Loaded(Loaded::Arrived(
+        OpenIn::Here,
+        Some(Asked::Drive("/dev/test2".into())),
+        Ok(Location::Path(folder)),
+    )));
+    assert!(screen.shows("Unlocking"));
+}
+
+#[test]
 fn an_archive_password_can_be_wrong_and_is_hidden() {
     let mut screen = Screen::new();
     screen.app.dialogs.push(Dialog::Password(Password {

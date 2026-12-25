@@ -96,6 +96,35 @@ fn a_menu_works_on_the_files_it_was_opened_for() {
 }
 
 #[test]
+fn a_menu_closes_when_one_of_its_files_vanishes() {
+    let mut screen = Screen::new();
+    let pane = screen.app.pane().id;
+    screen.select(&["alpha.txt", "beta.txt"]);
+    screen.menu_on("beta.txt");
+    assert_eq!(screen.app.pane().every_selected().len(), 2);
+    std::fs::remove_file(screen.path("alpha.txt")).unwrap();
+    screen.app.load(pane);
+    screen.pump();
+    screen.settle();
+    assert_eq!(
+        screen.app.pane().every_selected(),
+        [screen.path("beta.txt")]
+    );
+    assert!(screen.app.menu.is_none());
+}
+
+#[test]
+fn a_menu_closes_when_the_other_pane_becomes_active() {
+    let mut screen = Screen::new();
+    screen.command(Command::SplitView);
+    let other = screen.app.tab().panes[0].id;
+    screen.menu_on_background();
+    screen.send(Message::Pane(other, PaneMessage::Focus));
+    assert_eq!(screen.app.pane().id, other);
+    assert!(screen.app.menu.is_none());
+}
+
+#[test]
 fn a_finished_task_does_not_change_the_files_of_an_open_menu() {
     let mut screen = Screen::new();
     let source = screen.path("Documents/letter.txt");
