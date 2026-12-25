@@ -505,7 +505,7 @@ uri = "smb://media/films"
 | `icon-theme` | `"auto"` | Name of an icon theme. `auto` follows the system. See [Icon themes](#icon-themes) |
 | `font` | `"auto"` | Name of a font family. `auto` uses the system font |
 | `font-size` | `14` | Text size, from 8 to 32 |
-| `scale` | `1` | Size of the whole window contents, from 0.5 to 3 |
+| `scale` | `1` | Size of the whole window contents, from 0.5 to 3. The smallest window is 420 x 300, and up to twice as large with a larger scale |
 | `radius` | not set | Rounding of corners, from 0 to 64. When not set, the theme decides |
 | `opacity` | `1` | Opacity of the window background, from 0.2 to 1. The large preview, menus and dialogs are always opaque |
 | `compact-rows` | `false` | Less space between rows in the details and compact views |
