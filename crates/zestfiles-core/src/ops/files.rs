@@ -401,7 +401,9 @@ fn without_access_list(mode: u32, list: &[u8]) -> u32 {
     let rights = list
         .get(4..)
         .unwrap_or_default()
-        .chunks_exact(8)
+        .as_chunks::<8>()
+        .0
+        .iter()
         .find(|entry| entry[..2] == GROUP)
         .map(|entry| u32::from(entry[2]) << 3);
     rights.map_or(mode, |rights| mode & (rights | !0o070))
