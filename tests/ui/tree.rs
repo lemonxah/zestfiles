@@ -403,6 +403,29 @@ fn files_inside_are_deleted_and_renamed_in_place() {
 }
 
 #[test]
+fn the_name_field_of_a_short_name_covers_no_other_column() {
+    for size in [14.0, 24.0] {
+        let mut config = details();
+        config.appearance.font_size = size;
+        let mut screen = Screen::with(config, nested);
+        toggle(&mut screen, "one");
+        toggle(&mut screen, "one/deep");
+        let sizes = screen.text_at("1 B");
+        screen.click_file("x.txt");
+        screen.key("f2");
+        let id = ids::rename(screen.app.pane().id);
+        let field = screen.bounds(id.clone());
+        assert!(
+            field.x + field.width <= sizes.x,
+            "{size}: {field:?} {sizes:?}"
+        );
+        screen.write(&"long name ".repeat(6));
+        let field = screen.bounds(id);
+        assert!(field.width >= size * 15.0, "{size}: {field:?}");
+    }
+}
+
+#[test]
 fn a_renamed_folder_stays_open() {
     let mut screen = deep();
     screen.click_file("one");
