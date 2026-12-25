@@ -12,10 +12,11 @@ use zestfiles_core::{Control, Entry};
 pub const MOST: usize = 4;
 pub const LEAST_ZOOM: u32 = 48;
 const LIMIT: usize = 4000;
+const PANES: usize = 2;
 
 #[derive(Default)]
 pub struct Inside {
-    known: HashMap<PathBuf, (Option<Stamp>, Vec<Entry>)>,
+    known: HashMap<PathBuf, ([Option<Stamp>; PANES], Vec<Entry>)>,
     wanted: Vec<PathBuf>,
     control: Control,
 }
@@ -36,20 +37,20 @@ impl Inside {
     fn is_new(&self, folder: &Entry) -> bool {
         self.known
             .get(&folder.path)
-            .is_none_or(|(known, _)| *known != Some(stamp(folder)))
+            .is_none_or(|(known, _)| !known.contains(&Some(stamp(folder))))
     }
 
     pub(super) fn renew(&mut self) {
-        for (stamp, _) in self.known.values_mut() {
-            *stamp = None;
+        for (stamps, _) in self.known.values_mut() {
+            *stamps = [None; PANES];
         }
         self.wanted.clear();
     }
 
     pub(super) fn touch(&mut self, folders: &[PathBuf]) {
         for folder in folders {
-            if let Some((stamp, _)) = self.known.get_mut(folder) {
-                *stamp = None;
+            if let Some((stamps, _)) = self.known.get_mut(folder) {
+                *stamps = [None; PANES];
             }
             self.wanted.retain(|wanted| wanted != folder);
         }
@@ -60,11 +61,9 @@ impl Inside {
         if self.known.len() >= LIMIT {
             self.known.clear();
         }
-        let old = self
-            .known
-            .insert(folder.to_path_buf(), (Some(stamp), pictures.clone()))
-            .map(|(_, old)| old)
-            .unwrap_or_default();
+        let (stamps, shown) = self.known.entry(folder.to_path_buf()).or_default();
+        *stamps = [Some(stamp), stamps[0]];
+        let old = std::mem::replace(shown, pictures.clone());
         old.iter()
             .filter(|old| {
                 pictures.iter().all(|new| {

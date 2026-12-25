@@ -5,12 +5,15 @@ mod session;
 use crate::common::read_settings;
 use crate::{Control, Error, Result, devices, places, process};
 use address::Address;
+use rustix::fs::{fstatfs, major, minor, statfs};
 use serde::{Deserialize, Serialize};
 use session::{Reply, Transcript, converse};
 use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::io;
 use std::net::IpAddr;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
@@ -411,6 +414,29 @@ fn folder_names(folder: &Path) -> Vec<OsString> {
 
 fn mountinfo() -> Vec<u8> {
     fs::read("/proc/self/mountinfo").unwrap_or_default()
+}
+
+const FUSE: i64 = 0x6573_5546;
+
+fn is_gvfs_device(mountinfo: &[u8], device: u64) -> bool {
+    let number = format!("{}:{}", major(device), minor(device));
+    mountinfo.split(|byte| *byte == b'\n').any(|line| {
+        let mut fields = line.split(|byte| *byte == b' ');
+        fields.nth(2) == Some(number.as_bytes())
+            && fields.skip_while(|field| *field != b"-").nth(1) == Some(b"fuse.gvfsd-fuse")
+    })
+}
+
+pub(crate) fn is_gvfs(path: &Path) -> bool {
+    statfs(path).is_ok_and(|found| found.f_type == FUSE)
+        && fs::metadata(path).is_ok_and(|found| is_gvfs_device(&mountinfo(), found.dev()))
+}
+
+pub(crate) fn is_gvfs_file(file: &fs::File) -> bool {
+    fstatfs(file).is_ok_and(|found| found.f_type == FUSE)
+        && file
+            .metadata()
+            .is_ok_and(|found| is_gvfs_device(&mountinfo(), found.dev()))
 }
 
 fn fstab() -> Vec<u8> {
@@ -1223,7 +1249,12 @@ struct Opener<'a> {
     root: PathBuf,
     limit: Duration,
     settle: Duration,
+    look: fn(&Path) -> io::Result<()>,
     control: &'a Control,
+}
+
+fn look_into(path: &Path) -> io::Result<()> {
+    fs::read_dir(path).map(drop)
 }
 
 enum Opened {
@@ -1237,7 +1268,8 @@ impl Opener<'_> {
             gio: Program::new("gio"),
             root: gvfs_root(),
             limit: Duration::from_secs(60),
-            settle: Duration::from_secs(3),
+            settle: Duration::from_secs(5),
+            look: look_into,
             control,
         }
     }
@@ -1348,9 +1380,8 @@ impl Opener<'_> {
         {
             wanted.user = credentials.user.clone();
         }
-        if self.find(&wanted).is_none()
-            && let Opened::UnknownHost(text) = self.open(address, credentials, accept_host)?
-        {
+        let new = self.find(&wanted).is_none();
+        if new && let Opened::UnknownHost(text) = self.open(address, credentials, accept_host)? {
             return Ok(Attempt::UnknownHost(text));
         }
         let mut target = address.clone();
@@ -1366,9 +1397,11 @@ impl Opener<'_> {
                 .find(&wanted.with_path(&target.path))
                 .or_else(|| self.find(&target))
             {
-                return Ok(Attempt::Mounted(path));
-            }
-            if waited >= self.settle {
+                let refused = |error: io::Error| error.raw_os_error() == Some(libc::EIO);
+                if !new || waited >= self.settle || !(self.look)(&path).is_err_and(refused) {
+                    return Ok(Attempt::Mounted(path));
+                }
+            } else if waited >= self.settle {
                 return Err(Error::Invalid(format!(
                     "{} is connected, but its folder is missing because gvfsd-fuse is not running",
                     address.label_of_server()
@@ -1740,6 +1773,7 @@ pub fn is_local_disk(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
     use tempfile::{TempDir, tempdir};
 
     const MOUNTINFO: &str = r"42 1 259:2 / / rw,noatime shared:1 - ext4 /dev/nvme0n1p2 rw
@@ -1783,6 +1817,18 @@ broken line
 
     fn mounted(label: &str, source: &str, path: &str, protocol: Protocol) -> Share {
         share(label, source, path, protocol, Origin::Mounted)
+    }
+
+    #[test]
+    fn only_the_folder_of_gvfs_is_taken_for_gvfs() {
+        let is = |minor| is_gvfs_device(MOUNTINFO.as_bytes(), rustix::fs::makedev(0, minor));
+        assert!(is(129));
+        assert!(!is(130) && !is(122) && !is(123) && !is(7));
+        assert!(!is_gvfs_device(b"", rustix::fs::makedev(0, 129)));
+        let root = tempdir().unwrap();
+        assert!(!is_gvfs(root.path()));
+        assert!(!is_gvfs(Path::new("/proc/self/nothing")));
+        assert!(!is_gvfs_file(&fs::File::open(root.path()).unwrap()));
     }
 
     #[test]
@@ -2377,6 +2423,7 @@ Host *
                 root: self.root(),
                 limit: Duration::from_secs(20),
                 settle: Duration::from_millis(200),
+                look: look_into,
                 control: &self.control,
             }
         }
@@ -2408,6 +2455,42 @@ Host *
             password: password.into(),
             ..Credentials::default()
         }
+    }
+
+    thread_local! {
+        static REFUSALS: Cell<u32> = const { Cell::new(0) };
+    }
+
+    #[test]
+    fn a_new_folder_is_shown_when_it_answers() {
+        let look = |_: &Path| {
+            let left = REFUSALS.get();
+            REFUSALS.set(left.saturating_sub(1));
+            match left {
+                0 => Ok(()),
+                1 => Err(io::Error::from_raw_os_error(libc::EACCES)),
+                _ => Err(io::Error::from_raw_os_error(libc::EIO)),
+            }
+        };
+        let fake = Fake::new("mkdir -p \"$root/ftp:host=h\"");
+        let address = Address::parse("ftp://h/").unwrap();
+        let tried = |refusals: u32| {
+            REFUSALS.set(refusals);
+            let opener = Opener {
+                look,
+                ..fake.opener()
+            };
+            let Attempt::Mounted(path) = opener.attempt(&address, None, false).unwrap() else {
+                panic!("not mounted");
+            };
+            assert_eq!(path, fake.root().join("ftp:host=h"));
+            REFUSALS.get()
+        };
+        assert_eq!(tried(2), 0);
+        assert_eq!(tried(2), 2);
+        fs::remove_dir(fake.root().join("ftp:host=h")).unwrap();
+        assert_eq!(tried(100), 98);
+        assert_eq!(fake.calls().len(), 2);
     }
 
     const FTP_LOGIN: &str = r#"

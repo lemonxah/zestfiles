@@ -314,7 +314,7 @@ pub(super) fn take_out_with(
         .filter(|item| wanted.iter().any(|wanted| is_within(&item.path, wanted)));
     room::check(task, folder, taken, choice.bytes)?;
     let total = match details.total() {
-        0 => fs::metadata(&path).at(&path)?.len(),
+        0 => fs::metadata(&*path).at(&*path)?.len(),
         _ => choice.bytes,
     };
     let progress = |progress: &Progress| observer.progress(progress);

@@ -22,6 +22,7 @@ mod operations;
 mod paste;
 mod pictures;
 mod pressed;
+mod real;
 mod reload;
 mod search;
 mod settings;

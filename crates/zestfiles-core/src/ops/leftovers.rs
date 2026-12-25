@@ -3,7 +3,7 @@ use super::files::{OLD, PART, RENAMED, lstat, relocated};
 use super::names::{NAME_LIMIT, exists, free, name_of};
 use super::{Observer, Outcome, Transfer};
 use crate::archive::STAGING_PREFIX;
-use crate::{Control, Error, IoContext, Result};
+use crate::{Control, Error, IoContext, Result, network};
 use rustix::fs::{FlockOperation, Mode, OFlags};
 use rustix::io::Errno;
 use std::ffi::OsStr;
@@ -57,7 +57,7 @@ fn lock(path: &Path, attempts: usize) -> std::result::Result<Option<File>, Busy>
 
 fn opened(path: &Path) -> Option<File> {
     let kind = lstat(path).ok()?;
-    if !kind.is_file() && !kind.is_dir() {
+    if !kind.is_file() && !kind.is_dir() || kind.is_file() && network::is_gvfs(path) {
         return None;
     }
     let file = rustix::fs::open(

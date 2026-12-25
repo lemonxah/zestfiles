@@ -60,6 +60,19 @@ impl Staging {
         self.root.join(name)
     }
 
+    pub(super) fn keeps_times(&self) -> bool {
+        use rustix::fs::{AtFlags, CWD, Timespec, Timestamps, utimensat};
+        let day = Timespec {
+            tv_sec: 86_400,
+            tv_nsec: 0,
+        };
+        let times = Timestamps {
+            last_access: day,
+            last_modification: day,
+        };
+        utimensat(CWD, &self.root, &times, AtFlags::empty()).is_ok()
+    }
+
     pub(super) fn clear(&self) -> Result<()> {
         remove_all(&self.files).at(&self.files)?;
         fs::create_dir(&self.files).at(&self.files)

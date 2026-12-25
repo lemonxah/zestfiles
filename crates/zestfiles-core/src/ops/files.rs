@@ -1,5 +1,5 @@
 use super::names::{exists, hidden, label, name_of};
-use crate::{Control, Error, IoContext, Result};
+use crate::{Control, Error, IoContext, Result, network};
 use rustix::fs::{
     Access, AtFlags, CWD, OFlags, RenameFlags, SeekFrom, Statx, StatxAttributes, StatxFlags,
     Timespec, Timestamps,
@@ -7,7 +7,7 @@ use rustix::fs::{
 use rustix::io::Errno;
 use std::ffi::OsString;
 use std::fs::{self, File, Metadata, OpenOptions, Permissions};
-use std::io;
+use std::io::{self, Read};
 use std::os::fd::AsFd;
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -269,6 +269,11 @@ struct Pump<'a> {
     control: &'a Control,
     method: Method,
     buffer: Vec<u8>,
+    in_order: bool,
+}
+
+fn is_unseekable(error: &io::Error) -> bool {
+    error.raw_os_error() == Some(Errno::SPIPE.raw_os_error())
 }
 
 impl Pump<'_> {
@@ -311,7 +316,13 @@ impl Pump<'_> {
                     self.buffer = vec![0; wanted as usize];
                 }
                 let room = (room as usize).min(self.buffer.len());
-                match self.input.read_at(&mut self.buffer[..room], at) {
+                let read = if self.in_order {
+                    let mut input = self.input;
+                    input.read(&mut self.buffer[..room])
+                } else {
+                    self.input.read_at(&mut self.buffer[..room], at)
+                };
+                match read {
                     Ok(done) => {
                         self.output
                             .write_all_at(&self.buffer[..done], at)
@@ -319,6 +330,10 @@ impl Pump<'_> {
                         done
                     }
                     Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(error) if is_unseekable(&error) && at == 0 && !self.in_order => {
+                        self.in_order = true;
+                        continue;
+                    }
                     Err(error) => return Err(explain(self.source, error)),
                 }
             };
@@ -357,8 +372,9 @@ pub(crate) fn copy_data(
         control,
         method,
         buffer: Vec::new(),
+        in_order: false,
     };
-    if metadata.blocks().saturating_mul(512) >= size {
+    if metadata.blocks().saturating_mul(512) >= size || network::is_gvfs_file(output) {
         pump.span(0, None, size, advance)?;
         return Ok(());
     }
@@ -522,5 +538,35 @@ impl Drop for Part {
         if !self.kept {
             super::engine::discard(&self.path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::os::fd::OwnedFd;
+
+    #[test]
+    fn a_source_that_cannot_be_read_at_a_position_is_read_in_order() {
+        let root = tempfile::tempdir().unwrap();
+        let contents: Vec<u8> = (0..3_000_000_u32).map(|at| (at % 251) as u8).collect();
+        let (reader, mut writer) = io::pipe().unwrap();
+        let sent = contents.clone();
+        let sender = std::thread::spawn(move || writer.write_all(&sent).unwrap());
+        let output = File::create(root.path().join("out")).unwrap();
+        let mut done = 0;
+        copy_data(
+            &File::from(OwnedFd::from(reader)),
+            &output,
+            Path::new("in"),
+            Method::Clone,
+            &Control::new(),
+            &mut |bytes| done += bytes,
+        )
+        .unwrap();
+        sender.join().unwrap();
+        assert_eq!(done, 3_000_000);
+        assert!(fs::read(root.path().join("out")).unwrap() == contents);
     }
 }

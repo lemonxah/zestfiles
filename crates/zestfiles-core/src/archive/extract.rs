@@ -134,6 +134,7 @@ impl Work<'_> {
                 let mut command = tool::command(self.tools.bsdtar()?);
                 command
                     .args(["-x", "--no-same-owner", "--no-same-permissions"])
+                    .args((!self.staging.keeps_times()).then_some("-m"))
                     .args(["--passphrase", "-"]);
                 if let Some(charset) = self.details.charset {
                     command.args(["--options", &format!("zip:hdrcharset={charset}")]);
@@ -322,7 +323,7 @@ pub(super) fn extract_on(
     if !details.encrypted.is_empty() && password.is_none() {
         return Err(Error::PasswordNeeded);
     }
-    let target = Target::new(&path, destination)?;
+    let target = Target::new(path.original(), destination)?;
     let result = check_drive(task, &target.folder, &details, known).and_then(|()| {
         let staging = Staging::new(&target.folder)?;
         let work = Work {

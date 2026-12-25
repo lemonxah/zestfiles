@@ -1312,7 +1312,7 @@ fn job(
                 Err(error) => failed(error),
             }
         }
-        JobSpec::Undo(record) => revert(undo::undo_with(&env.trash, *record, control)),
+        JobSpec::Undo(record) => revert(undo::undo_on(&env.trash, *record, control, &observer)),
         JobSpec::Redo(record) => revert(undo::redo_with(&env.trash, *record, control)),
     };
     if let Some(folder) = packed.filter(|_| !done.changes.is_empty()) {

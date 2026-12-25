@@ -303,12 +303,11 @@ impl Failure<'_> {
         }
         if contains(
             &text,
-            &[
-                "Unsupported Method",
-                "Unsupported ZIP compression method",
-                "not supported",
-            ],
-        ) {
+            &["Unsupported Method", "Unsupported ZIP compression method"],
+        ) || text
+            .lines()
+            .any(|line| line.contains("not supported") && !line.contains("Operation not supported"))
+        {
             return Error::Invalid(format!(
                 "{} uses a compression method that is not supported",
                 self.archive
@@ -475,6 +474,10 @@ mod tests {
         assert_eq!(
             describe(1, "gzip: stdout: No space left on device", false).to_string(),
             "/target: the disk is full"
+        );
+        assert_eq!(
+            describe(1, "a/b: Can't restore time: Operation not supported", false).to_string(),
+            "tool: a/b: Can't restore time: Operation not supported"
         );
         assert_eq!(
             describe(2, "ERROR: Unsupported Method : a", false).to_string(),

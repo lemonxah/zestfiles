@@ -904,6 +904,23 @@ fn the_pictures_on_a_folder_follow_its_contents() {
 }
 
 #[test]
+fn two_panes_that_know_a_folder_from_different_times_come_to_rest() {
+    let mut screen = Screen::with(plain(), album);
+    screen.key("f3");
+    screen.go(screen.home());
+    picture(&screen.path("Plain/new.png"), 50, 50);
+    screen.go(screen.path("Album"));
+    screen.go(screen.home());
+    let known = |at: usize| {
+        let entries = &screen.app.tab().panes[at].entries;
+        let entry = entries.iter().find(|entry| entry.name == "Plain");
+        entry.unwrap().modified
+    };
+    assert_ne!(known(0), known(1));
+    assert_eq!(previews(&screen, "Plain"), 1);
+}
+
+#[test]
 #[ignore = "writes pictures to target/pictures"]
 fn details_pictures() {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/pictures");

@@ -1,7 +1,11 @@
-use crate::ops::{Engine, Transfer, exists, explain, found, label, rename_entry, transfer_exact};
+use crate::ops::{
+    Answered, Conflict, Decision, Engine, Observer, OnFailure, Question, Reply, Resolution,
+    Transfer, exists, explain, found, label, remove_tree, rename_entry, transfer_exact,
+};
 use crate::ownership::put_back;
 use crate::trash::{Trash, TrashItem};
-use crate::{Control, Error, IoContext, Result};
+use crate::{Control, Error, IoContext, Progress, Result};
+use std::collections::HashSet;
 use std::fs::{self, DirBuilder, OpenOptions, Permissions};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt, symlink};
@@ -127,7 +131,7 @@ enum Way {
 }
 
 struct Step {
-    change: Change,
+    change: Option<Change>,
     touched: Vec<PathBuf>,
 }
 
@@ -151,9 +155,105 @@ pub fn redo(record: Record, control: &Control) -> Result<Reverted> {
     redo_with(&Trash::system(), record, control)
 }
 
+struct Unasked;
+
+impl Observer for Unasked {
+    fn progress(&self, _: &Progress) {}
+
+    fn conflict(&self, _: &Conflict) -> Decision {
+        Decision {
+            resolution: Resolution::Skip,
+            for_all: true,
+        }
+    }
+
+    fn failure(&self, _: &Path, _: &Error) -> OnFailure {
+        OnFailure::Skip
+    }
+}
+
+#[derive(Default)]
+struct Verdicts {
+    delete: HashSet<PathBuf>,
+    keep: HashSet<PathBuf>,
+}
+
+fn is_empty_item(path: &Path) -> bool {
+    match fs::symlink_metadata(path) {
+        Ok(found) if found.is_dir() => {
+            fs::read_dir(path).is_ok_and(|mut items| items.next().is_none())
+        }
+        Ok(found) => found.is_file() && found.len() == 0,
+        Err(_) => true,
+    }
+}
+
+fn ask(trash: &Trash, changes: &[Change], observer: &dyn Observer) -> Result<Verdicts> {
+    let made: Vec<PathBuf> = changes
+        .iter()
+        .filter_map(|change| match change {
+            Change::Created(path) | Change::Made { path, .. } | Change::Copied { to: path, .. } => {
+                Some(path)
+            }
+            _ => None,
+        })
+        .filter(|path| !is_empty_item(path))
+        .cloned()
+        .collect();
+    let (without, _) = trash.ways(&made);
+    let outer: Vec<PathBuf> = without
+        .iter()
+        .filter(|path| {
+            !without
+                .iter()
+                .any(|other| other != *path && path.starts_with(other))
+        })
+        .cloned()
+        .collect();
+    let mut verdicts = Verdicts::default();
+    if outer.is_empty() {
+        return Ok(verdicts);
+    }
+    let Answered { reply, .. } = observer.question(&Question::NoTrash {
+        total: outer.len() + changes.len() - without.len(),
+        paths: outer,
+        again: false,
+    });
+    match reply {
+        Reply::Delete => verdicts.delete.extend(without),
+        Reply::Skip => verdicts.keep.extend(without),
+        Reply::Cancel => return Err(Error::Cancelled),
+        _ => {}
+    }
+    Ok(verdicts)
+}
+
 pub fn undo_with(trash: &Trash, record: Record, control: &Control) -> Result<Reverted> {
-    let changes = record.changes.into_iter().rev().collect();
-    let mut reverted = apply(trash, record.label, changes, control, Way::Undo);
+    undo_on(trash, record, control, &Unasked)
+}
+
+pub fn undo_on(
+    trash: &Trash,
+    record: Record,
+    control: &Control,
+    observer: &dyn Observer,
+) -> Result<Reverted> {
+    let changes: Vec<Change> = record.changes.into_iter().rev().collect();
+    let verdicts = match ask(trash, &changes, observer) {
+        Ok(verdicts) => verdicts,
+        Err(_) => {
+            return Ok(Reverted {
+                record: Record {
+                    label: record.label,
+                    changes: Vec::new(),
+                },
+                touched: Vec::new(),
+                failed: Vec::new(),
+                remaining: changes.into_iter().rev().collect(),
+            });
+        }
+    };
+    let mut reverted = apply(trash, record.label, changes, control, Way::Undo, &verdicts);
     reverted.record.changes.reverse();
     reverted.remaining.reverse();
     Ok(reverted)
@@ -166,6 +266,7 @@ pub fn redo_with(trash: &Trash, record: Record, control: &Control) -> Result<Rev
         record.changes,
         control,
         Way::Redo,
+        &Verdicts::default(),
     ))
 }
 
@@ -175,6 +276,7 @@ fn apply(
     changes: Vec<Change>,
     control: &Control,
     way: Way,
+    verdicts: &Verdicts,
 ) -> Reverted {
     let mut reverted = Reverted {
         record: Record {
@@ -188,13 +290,17 @@ fn apply(
     let mut stuck: Vec<PathBuf> = Vec::new();
     let mut changes = changes.into_iter();
     while let Some(change) = changes.next() {
+        if way == Way::Undo && verdicts.keep.contains(&place_of(&change, way)) {
+            reverted.remaining.push(change);
+            continue;
+        }
         let result = control.check().and_then(|()| match way {
-            Way::Undo => undo_change(trash, &change, control, &stuck),
+            Way::Undo => undo_change(trash, &change, control, &stuck, verdicts),
             Way::Redo => redo_change(trash, &change, control),
         });
         match result {
             Ok(step) => {
-                reverted.record.changes.push(step.change);
+                reverted.record.changes.extend(step.change);
                 reverted.touched.extend(step.touched);
             }
             Err(Error::Cancelled) => {
@@ -247,7 +353,13 @@ fn open_parent(path: &Path) -> Result<()> {
     }
 }
 
-fn withdraw(trash: &Trash, path: &Path, control: &Control, stuck: &[PathBuf]) -> Result<Step> {
+fn withdraw(
+    trash: &Trash,
+    path: &Path,
+    control: &Control,
+    stuck: &[PathBuf],
+    verdicts: &Verdicts,
+) -> Result<Step> {
     let metadata = present(path)?;
     if stuck
         .iter()
@@ -258,25 +370,23 @@ fn withdraw(trash: &Trash, path: &Path, control: &Control, stuck: &[PathBuf]) ->
             path.display()
         )));
     }
-    let empty = if metadata.is_dir() {
-        fs::read_dir(path).is_ok_and(|mut items| items.next().is_none())
-    } else {
-        metadata.is_file() && metadata.len() == 0
-    };
-    let removed = empty
+    let removed = is_empty_item(path)
         && if metadata.is_dir() {
             fs::remove_dir(path).is_ok()
         } else {
             fs::remove_file(path).is_ok()
         };
     let change = if removed {
-        Change::Made {
+        Some(Change::Made {
             path: path.to_path_buf(),
             folder: metadata.is_dir(),
             mode: metadata.mode() & 0o7777,
-        }
+        })
+    } else if verdicts.delete.contains(path) {
+        remove_tree(path, control)?;
+        None
     } else {
-        Change::Restored(trash.put_under(path, control)?)
+        Some(Change::Restored(trash.put_under(path, control)?))
     };
     Ok(Step {
         change,
@@ -332,17 +442,18 @@ fn undo_change(
     change: &Change,
     control: &Control,
     stuck: &[PathBuf],
+    verdicts: &Verdicts,
 ) -> Result<Step> {
     let touched = match change {
         Change::Created(path) | Change::Made { path, .. } => {
-            return withdraw(trash, path, control, stuck);
+            return withdraw(trash, path, control, stuck, verdicts);
         }
         Change::Copied { to, .. } => {
-            let step = withdraw(trash, to, control, stuck)?;
+            let step = withdraw(trash, to, control, stuck, verdicts)?;
             return Ok(match step.change {
-                Change::Restored(_) => step,
+                Some(Change::Restored(_)) => step,
                 _ => Step {
-                    change: change.clone(),
+                    change: Some(change.clone()),
                     ..step
                 },
             });
@@ -368,7 +479,7 @@ fn undo_change(
             let new = trash.put_under(&item.original, control)?;
             return Ok(Step {
                 touched: vec![new.original.clone()],
-                change: Change::Restored(new),
+                change: Some(Change::Restored(new)),
             });
         }
         Change::Mode { path, old, new } => {
@@ -385,7 +496,7 @@ fn undo_change(
         }
     };
     Ok(Step {
-        change: change.clone(),
+        change: Some(change.clone()),
         touched,
     })
 }
@@ -432,7 +543,7 @@ fn redo_change(trash: &Trash, change: &Change, control: &Control) -> Result<Step
             }
             return Ok(Step {
                 touched: vec![path.clone()],
-                change: Change::Created(path.clone()),
+                change: Some(Change::Created(path.clone())),
             });
         }
         Change::Copied { from, to } => {
@@ -454,7 +565,7 @@ fn redo_change(trash: &Trash, change: &Change, control: &Control) -> Result<Step
             let new = trash.put_under(&item.original, control)?;
             return Ok(Step {
                 touched: vec![new.original.clone()],
-                change: Change::Trashed(new),
+                change: Some(Change::Trashed(new)),
             });
         }
         Change::Restored(item) => vec![bring_back(trash, item, control)?],
@@ -478,7 +589,7 @@ fn redo_change(trash: &Trash, change: &Change, control: &Control) -> Result<Step
         }
     };
     Ok(Step {
-        change: change.clone(),
+        change: Some(change.clone()),
         touched,
     })
 }
@@ -486,8 +597,8 @@ fn redo_change(trash: &Trash, change: &Change, control: &Control) -> Result<Step
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ops::{self, Conflict, Decision, Observer, OnFailure, Resolution};
-    use crate::{Error, Progress};
+    use crate::ops;
+    use std::cell::RefCell;
     use tempfile::{TempDir, tempdir};
 
     struct Answer(Resolution);
@@ -1190,5 +1301,99 @@ mod tests {
             moves(&changes, true),
             [pair("/b/d", "/b/c"), pair("/b", "/a")]
         );
+    }
+
+    struct Asked(Reply, RefCell<Vec<Question>>);
+
+    impl Observer for Asked {
+        fn progress(&self, _: &Progress) {}
+
+        fn conflict(&self, _: &Conflict) -> Decision {
+            Decision {
+                resolution: Resolution::Cancel,
+                for_all: true,
+            }
+        }
+
+        fn failure(&self, _: &Path, _: &Error) -> OnFailure {
+            OnFailure::Cancel
+        }
+
+        fn question(&self, question: &Question) -> Answered {
+            self.1.borrow_mut().push(question.clone());
+            Answered {
+                reply: self.0.clone(),
+                for_all: false,
+            }
+        }
+    }
+
+    #[test]
+    fn a_copy_without_a_trash_is_deleted_only_after_a_question() {
+        let place = place();
+        let nowhere = Trash::with(PathBuf::from("/proc/zestfiles/Trash"), Vec::new());
+        let from = place.file("from/a", "a");
+        let copies = [place.file("to/a", "a"), place.file("to/new/b", "b")];
+        let new = place.base.join("to/new");
+        let empty = place.file("to/empty", "");
+        let copied = |to: &Path| Change::Copied {
+            from: from.clone(),
+            to: to.to_path_buf(),
+        };
+        let made = || {
+            record(vec![
+                Change::Created(empty.clone()),
+                copied(&copies[0]),
+                Change::Created(new.clone()),
+                copied(&copies[1]),
+            ])
+        };
+        let undo = |reply: Reply| {
+            let asked = Asked(reply, RefCell::default());
+            let undone = undo_on(&nowhere, made(), &Control::new(), &asked).unwrap();
+            assert_eq!(
+                asked.1.take(),
+                [Question::NoTrash {
+                    paths: vec![new.clone(), copies[0].clone()],
+                    total: 3,
+                    again: false,
+                }]
+            );
+            assert_eq!(undone.failed, Vec::<String>::new());
+            undone
+        };
+        let before = place.tree();
+        let undone = undo(Reply::Cancel);
+        assert_eq!(undone.remaining, made().changes);
+        assert!(undone.record.changes.is_empty());
+        assert_eq!(place.tree(), before);
+
+        let refused = undo_with(&nowhere, record(vec![copied(&copies[0])]), &Control::new());
+        assert_eq!(refused.unwrap().failed.len(), 1);
+        assert_eq!(place.tree(), before);
+
+        let undone = undo(Reply::Skip);
+        assert_eq!(undone.remaining, made().changes[1..]);
+        assert!(!there(&empty));
+        assert_eq!(
+            place.tree(),
+            [
+                "from/",
+                "from/a=a",
+                "to/",
+                "to/a=a",
+                "to/new/",
+                "to/new/b=b"
+            ]
+        );
+
+        fs::write(&empty, "").unwrap();
+        let undone = undo(Reply::Delete);
+        assert_eq!(place.tree(), ["from/", "from/a=a", "to/"]);
+        assert!(undone.remaining.is_empty());
+        let redone = place.redo(undone.record);
+        assert_eq!(redone.failed, Vec::<String>::new());
+        assert_eq!(fs::read_to_string(&copies[0]).unwrap(), "a");
+        assert_eq!(fs::read_to_string(&copies[1]).unwrap(), "a");
     }
 }

@@ -2,8 +2,9 @@ use super::extract::Meter;
 use super::listing::{self, Details};
 use super::stage::Staging;
 use super::tool::{self, Failure, Tools};
-use super::{Compression, Format, names};
-use crate::{Control, Error, IoContext, Progress, Result};
+use super::{Compression, Format, names, near};
+use crate::drives::Drives;
+use crate::{Control, Error, IoContext, Progress, Result, network, ops, places};
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
@@ -436,6 +437,83 @@ pub(super) fn create(
     control: &Control,
     progress: &dyn Fn(&Progress),
 ) -> Result<PathBuf> {
+    let folder = target.parent().unwrap_or(Path::new("/"));
+    let cache = places::cache_dir().join("zestfiles");
+    let through = network::is_gvfs(folder).then_some(cache.as_path());
+    create_through(
+        through,
+        sources,
+        target,
+        compression,
+        tools,
+        control,
+        progress,
+    )
+}
+
+fn carry(
+    output: &Path,
+    folder: &Path,
+    name: &OsStr,
+    control: &Control,
+    progress: &dyn Fn(&Progress),
+) -> Result<(Staging, PathBuf)> {
+    let staging = Staging::new(folder)?;
+    let carried = staging.path("archive.part");
+    let input = File::open(output).at(output)?;
+    let size = input.metadata().at(output)?.len();
+    let mut meter = Meter::new(progress, size, name.to_string_lossy().into_owned());
+    let mut done = 0;
+    let file = File::create_new(&carried).at(folder)?;
+    ops::copy_data(
+        &input,
+        &file,
+        &folder.join(name),
+        ops::Method::Range,
+        control,
+        &mut |bytes| {
+            done += bytes;
+            meter.advance(done, None);
+        },
+    )?;
+    Drives::none().settle(&file).at(folder)?;
+    Ok((staging, carried))
+}
+
+fn is_read_in_order(source: &Source) -> bool {
+    network::is_gvfs(&source.parent)
+        && WalkDir::new(source.path())
+            .into_iter()
+            .flatten()
+            .filter(|entry| entry.file_type().is_file())
+            .find(|entry| entry.metadata().is_ok_and(|metadata| metadata.len() > 1))
+            .is_some_and(|entry| near::is_only_read_in_order(entry.path()))
+}
+
+fn bring_near(sources: &mut [Source], cache: &Path, control: &Control) -> Result<Staging> {
+    fs::create_dir_all(cache).at(cache)?;
+    let staging = Staging::new(cache)?;
+    let mut engine = ops::Engine::strict(ops::Transfer::Copy, control);
+    for source in sources {
+        ops::transfer_exact(
+            &mut engine,
+            &source.path(),
+            &staging.files.join(&source.name),
+        )?;
+        source.parent.clone_from(&staging.files);
+    }
+    Ok(staging)
+}
+
+fn create_through(
+    through: Option<&Path>,
+    sources: &[PathBuf],
+    target: &Path,
+    compression: &Compression,
+    tools: &Tools,
+    control: &Control,
+    progress: &dyn Fn(&Progress),
+) -> Result<PathBuf> {
     control.check()?;
     let format = compression.format;
     let password = check_password(compression)?;
@@ -456,7 +534,21 @@ pub(super) fn create(
     if with_seven_zip {
         sources = without_special(sources, &special, control)?;
     }
-    let staging = Staging::new(folder)?;
+    let _near = sources
+        .iter()
+        .any(is_read_in_order)
+        .then(|| {
+            bring_near(
+                &mut sources,
+                &places::cache_dir().join("zestfiles"),
+                control,
+            )
+        })
+        .transpose()?;
+    if let Some(through) = through {
+        fs::create_dir_all(through).at(through)?;
+    }
+    let staging = Staging::new(through.unwrap_or(folder))?;
     let output = staging.path("archive.part");
     let (mut command, input) = if with_seven_zip {
         seven_zip_command(
@@ -511,11 +603,17 @@ pub(super) fn create(
     if let Some(password) = password.filter(|_| size.files > 0) {
         confirm_password(&output, format, tools, password, control)?;
     }
-    File::open(&output)
-        .and_then(|file| file.sync_all())
-        .at(&target)?;
+    let carried = through
+        .map(|_| carry(&output, folder, name, control, progress))
+        .transpose()?;
+    let output = carried.as_ref().map_or(&output, |(_, carried)| carried);
+    if carried.is_none() {
+        File::open(output)
+            .and_then(|file| file.sync_all())
+            .at(&target)?;
+    }
     control.check()?;
-    let created = names::place(&output, folder, name, false)?;
+    let created = names::place(output, folder, name, false)?;
     meter.finish(size.items);
     Ok(created)
 }
@@ -523,6 +621,73 @@ pub(super) fn create(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_archive_for_a_server_is_built_on_this_computer() {
+        let folder = tempfile::tempdir().unwrap();
+        let base = folder.path().canonicalize().unwrap();
+        let (server, near) = (base.join("server"), base.join("cache/zestfiles"));
+        fs::create_dir_all(&server).unwrap();
+        fs::write(base.join("song"), vec![7; 300_000]).unwrap();
+        let tools = Tools::find();
+        for (format, name) in [(Format::Zip, "a.zip"), (Format::TarGz, "a.tar.gz")] {
+            let compression = Compression {
+                format,
+                level: None,
+                password: None,
+            };
+            let create = |control: &Control, progress: &dyn Fn(&Progress)| {
+                create_through(
+                    Some(&near),
+                    &[base.join("song")],
+                    &server.join(name),
+                    &compression,
+                    &tools,
+                    control,
+                    progress,
+                )
+            };
+            let seen = std::cell::RefCell::new(Vec::new());
+            let made = create(&Control::default(), &|progress| {
+                seen.borrow_mut().push(progress.current.clone());
+            });
+            assert_eq!(made.unwrap(), server.join(name));
+            let size = fs::metadata(server.join(name)).unwrap().len();
+            assert!(size > 0 && size < 300_000);
+            let seen = seen.borrow();
+            assert_eq!(seen.first().unwrap(), "song");
+            assert!(seen.iter().any(|current| current == name));
+            let control = Control::default();
+            let stopped = create(&control, &|progress| {
+                if progress.current == name {
+                    control.cancel();
+                }
+            });
+            assert!(matches!(stopped, Err(Error::Cancelled)));
+        }
+        let left = |folder: &Path| fs::read_dir(folder).unwrap().count();
+        assert_eq!((left(&server), left(&near)), (2, 0));
+    }
+
+    #[test]
+    fn sources_that_are_read_in_order_only_are_copied_first() {
+        let folder = tempfile::tempdir().unwrap();
+        let base = folder.path().canonicalize().unwrap();
+        fs::create_dir_all(base.join("server/songs")).unwrap();
+        fs::write(base.join("server/songs/one"), b"one").unwrap();
+        fs::write(base.join("server/two"), b"two").unwrap();
+        let paths = ["songs", "two"].map(|name| base.join("server").join(name));
+        let mut sources = collect(&paths).unwrap();
+        assert!(!sources.iter().any(is_read_in_order));
+        let cache = base.join("cache");
+        let staging = bring_near(&mut sources, &cache, &Control::default()).unwrap();
+        assert!(sources.iter().all(|source| source.parent == staging.files));
+        assert_eq!(fs::read(sources[0].path().join("one")).unwrap(), b"one");
+        assert_eq!(fs::read(sources[1].path()).unwrap(), b"two");
+        drop(staging);
+        assert_eq!(fs::read_dir(&cache).unwrap().count(), 0);
+        assert_eq!(fs::read(&paths[1]).unwrap(), b"two");
+    }
 
     #[test]
     fn sources_are_checked_and_flattened() {

@@ -19,8 +19,8 @@ const PREVIEW_READ_LIMIT: u64 = 64 << 20;
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug)]
-struct Run {
-    folder: PathBuf,
+pub(super) struct Run {
+    pub(super) folder: PathBuf,
     lock: PathBuf,
     _held: File,
 }
@@ -154,7 +154,7 @@ impl std::fmt::Debug for Visits {
     }
 }
 
-fn start_run(folder: &Path) -> Result<Run> {
+pub(super) fn start_run(folder: &Path) -> Result<Run> {
     DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -437,6 +437,7 @@ impl Visits {
         state.visits.clear();
         state.ready.clear();
         state.run = None;
+        super::near::forget();
     }
 }
 

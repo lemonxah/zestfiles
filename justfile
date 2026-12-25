@@ -14,6 +14,10 @@ check:
 test:
     cargo test --workspace --locked --no-fail-fast
 
+[doc("Run the tests with real drives and servers in a virtual machine")]
+test-real tests="real::":
+    tests/real/run.sh {{ quote(tests) }}
+
 [doc("Build the release binary")]
 build:
     cargo build --release --locked

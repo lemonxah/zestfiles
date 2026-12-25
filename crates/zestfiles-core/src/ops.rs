@@ -15,8 +15,8 @@ pub(crate) use engine::{Engine, remove_tree, transfer_exact};
 #[cfg(test)]
 pub(crate) use files::relocate;
 pub(crate) use files::{
-    RENAMED, explain, found, is_crossing, lstat, names_in, protect, relocated, rename_entry,
-    unmovable,
+    Method, RENAMED, copy_data, explain, found, is_crossing, lstat, names_in, protect, relocated,
+    rename_entry, unmovable,
 };
 pub use leftovers::{Leftover, clear_leftovers, is_leftover_name, leftover, put_back};
 pub(crate) use leftovers::{hold, is_being_written, reserve};

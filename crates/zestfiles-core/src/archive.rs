@@ -3,6 +3,7 @@ mod create;
 mod extract;
 mod listing;
 mod names;
+mod near;
 mod pick;
 mod room;
 mod stage;
@@ -131,7 +132,7 @@ pub fn first_volume(path: &Path) -> PathBuf {
     names::first_volume(path)
 }
 
-fn open(path: &Path, control: &Control) -> Result<(PathBuf, Format)> {
+fn open(path: &Path, control: &Control) -> Result<(near::Opened, Format)> {
     let path = std::path::absolute(path).map_err(|source| Error::Io {
         path: path.to_path_buf(),
         source,
@@ -144,8 +145,9 @@ fn open(path: &Path, control: &Control) -> Result<(PathBuf, Format)> {
         )));
     }
     listing::readable(&first)?;
-    let format = identify(&first, control)?;
-    Ok((first, format))
+    let opened = near::reach(first, control)?;
+    let format = identify(&opened, control)?;
+    Ok((opened, format))
 }
 
 fn identify(path: &Path, control: &Control) -> Result<Format> {

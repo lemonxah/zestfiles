@@ -20,6 +20,7 @@ use zestfiles_core::clipboard::Files;
 use zestfiles_core::config::{Config, KeepAwake, OneAtATime};
 use zestfiles_core::devices::Usage;
 use zestfiles_core::drives::{Drives, Place};
+use zestfiles_core::keymap::Command;
 use zestfiles_core::ops::{Again, Question};
 use zestfiles_core::session::Session;
 use zestfiles_core::trash::Trash;
@@ -555,6 +556,28 @@ fn a_job_that_waits_for_an_answer_does_not_hold_up_the_others() {
     screen.click("Replace");
     screen.wait("the first job", |app| app.jobs.is_empty());
     assert_eq!(text(screen.path("Music/alpha.txt")), "alpha\n");
+}
+
+#[test]
+fn undoing_a_copy_asks_when_there_is_no_trash() {
+    let mut screen = on(plain(), sample, |env| {
+        env.trash = Trash::with(PathBuf::from("/proc/zestfiles/Trash"), Vec::new());
+    });
+    paste(&mut screen, &["alpha.txt", "beta.txt"], "ctrl+c");
+    assert_eq!(listing(screen.path("Music")), ["alpha.txt", "beta.txt"]);
+    screen.command(Command::Undo);
+    assert!(asks(&screen));
+    assert!(screen.shows_part("cannot be moved to the trash"));
+    screen.key("escape");
+    screen.wait("the undo to stop", |app| app.jobs.is_empty());
+    assert_eq!(listing(screen.path("Music")), ["alpha.txt", "beta.txt"]);
+    screen.command(Command::Undo);
+    screen.click("Delete permanently");
+    screen.wait("the undo", |app| app.jobs.is_empty());
+    assert!(listing(screen.path("Music")).is_empty());
+    assert_eq!(text(screen.path("alpha.txt")), "alpha\n");
+    screen.command(Command::Redo);
+    assert_eq!(listing(screen.path("Music")), ["alpha.txt", "beta.txt"]);
 }
 
 fn awake_config(what: KeepAwake) -> Config {

@@ -856,6 +856,9 @@ A server that does not answer does not stop the window. A folder on it shows "Lo
 - A search in a folder on such a server keeps running until it is stopped. A search that comes to one from a local folder leaves it out and says so.
 - A task that copies from or to it ends when the server answers again or the system gives up.
 - Files with a tag are not searched on servers.
+- Servers have no trash. Deleting there, and undoing a copy or a new item that is not empty, asks whether to delete permanently.
+- An archive on a server is copied to `~/.cache/zestfiles` before it is opened when the server only allows reading a file in order, as FTP does. A new archive for a server is made there first and then copied. Both need free space for the archive on the local drive.
+- A server can refuse the modification time of a copied or extracted file, as WebDAV servers do. The file then has the time of the copy.
 - Folders on servers are not watched. Press `F5` to see changes that other programs made.
 
 An address, a server or a drive opens in the tab where it was chosen, also when another tab is shown by then. When that tab is closed, a new one opens.
@@ -1028,12 +1031,20 @@ just test
 
 `just check` runs rustfmt and clippy. The tests need no display. Some use the programs listed above, `dbus-run-session`, `desktop-file-validate`, bash, zsh and fish, and are skipped when those are missing.
 
+```sh
+just test-real
+```
+
+This runs the tests with real drives and servers: USB sticks with FAT, exFAT, NTFS, ext4 and LUKS, a stick that is pulled out during a copy, SMB, SFTP, FTP, WebDAV and NFS servers, and the password store. It starts an Arch Linux virtual machine with QEMU, installs what the tests need, and removes the drives of the machine at the end. It needs `/dev/kvm`, qemu, curl and ssh, 4 GB of memory, about 3 GB in `target/real` and an internet connection, and takes about five minutes. `just test-real NAME` runs the tests whose names contain NAME. With `ZESTFILES_TEST_KEEP=1` the machine keeps running after the tests, and the command to log in is shown. The tests do nothing to the computer they are started on.
+
 | Folder | Contents |
 | --- | --- |
 | `crates/zestfiles-core` | File operations, settings, themes and everything else without a window |
 | `crates/zestfiles-dnd` | Drag and drop with other programs |
 | `src/app` | Application logic |
 | `src/ui` | Widgets |
+| `tests/ui` | Tests of the interface without a display |
+| `tests/real` | The virtual machine for `just test-real` |
 | `data` | Desktop file, service files, portal file, icon and completions |
 | `pkg` | Packages |
 
@@ -1054,7 +1065,7 @@ The scripts in `pkg` build the packages in containers and need podman or docker.
 - Interface in English only
 - AFP servers cannot be opened
 - Tags need a file system with extended attributes, which FAT and most network addresses do not have. A message says so
-- Undo knows the last 100 changes made in the window. It does not bring back files that were deleted permanently or replaced
+- Undo knows the last 100 changes made in the window. It does not bring back files that were deleted permanently or replaced, also when an undo deleted them
 - Recent lists the last 200 files
 - Characters in names that turn the direction of the text are shown as `�`
 - Tag lists follow changes of other programs in the folders of the files shown, up to 256 folders. A file that another program tags in another folder appears after a reload (`F5`)

@@ -52,7 +52,10 @@ impl Place {
     }
 
     pub fn keeps_holes(&self) -> bool {
-        !matches!(self.file_system.as_str(), "vfat" | "msdos" | "exfat")
+        !matches!(
+            self.file_system.as_str(),
+            "vfat" | "msdos" | "exfat" | "fuse.gvfsd-fuse"
+        )
     }
 
     pub fn title(&self) -> Option<&'static str> {
