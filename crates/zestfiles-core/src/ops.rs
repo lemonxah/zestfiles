@@ -3,6 +3,8 @@ mod drive_tests;
 mod engine;
 mod files;
 mod leftovers;
+#[cfg(test)]
+mod loss_tests;
 pub(crate) mod names;
 mod question;
 #[cfg(test)]
@@ -62,6 +64,7 @@ pub struct Conflict {
     pub source: Entry,
     pub target: Entry,
     pub suggested_name: String,
+    pub own: bool,
 }
 
 impl Conflict {

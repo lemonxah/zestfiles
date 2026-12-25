@@ -28,6 +28,15 @@ impl Engine<'_> {
         }
     }
 
+    pub(super) fn settle(&self, folder: &Path) -> Result<()> {
+        let Ok(folder_file) = File::open(folder) else {
+            return Ok(());
+        };
+        self.drives
+            .settle(&folder_file)
+            .map_err(|error| explain(folder, error))
+    }
+
     pub(in crate::ops) fn write_out(&mut self, folder: &Path, shown: Progress) -> Result<bool> {
         let slow = self
             .drives

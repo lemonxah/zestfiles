@@ -14,7 +14,7 @@ use checks::{Checks, Naming, forbidden};
 use resume::Resume;
 use rustix::fs::{Access, AtFlags, CWD, FileType, Mode, OFlags};
 use rustix::io::Errno;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, File, Metadata, OpenOptions, Permissions};
 use std::io;
@@ -65,6 +65,16 @@ struct Rules {
     mixed: Option<Resolution>,
 }
 
+impl Rules {
+    fn of(&mut self, class: Class) -> &mut Option<Resolution> {
+        match class {
+            Class::Folders => &mut self.folders,
+            Class::Files => &mut self.files,
+            Class::Mixed => &mut self.mixed,
+        }
+    }
+}
+
 enum Choice {
     Skip,
     Replace,
@@ -92,6 +102,17 @@ impl Stamp {
     }
 }
 
+fn is_still(seen: &Metadata, now: &Metadata) -> bool {
+    let (before, after) = (Stamp::of(seen), Stamp::of(now));
+    files::same_file(seen, now) && seen.created().ok() == now.created().ok()
+        || seen.file_type() == now.file_type()
+            && (before.size, before.modified) == (after.size, after.modified)
+}
+
+fn folded(path: &Path) -> String {
+    path.to_string_lossy().to_lowercase()
+}
+
 struct Node {
     name: OsString,
     placed: OsString,
@@ -117,6 +138,9 @@ pub(crate) struct Engine<'a> {
     skip_failures: bool,
     stopping: bool,
     rules: Rules,
+    own_rules: Rules,
+    brought: HashSet<String>,
+    sources: Vec<PathBuf>,
     merging: usize,
     older: usize,
     scanned: bool,
@@ -146,6 +170,9 @@ impl<'a> Engine<'a> {
             skip_failures: false,
             stopping: false,
             rules: Rules::default(),
+            own_rules: Rules::default(),
+            brought: HashSet::new(),
+            sources: Vec::new(),
             merging: 0,
             older: 0,
             scanned: false,
@@ -371,6 +398,7 @@ impl<'a> Engine<'a> {
     pub(super) fn transfer(&mut self, sources: &[PathBuf], folder: &Path) -> Result<()> {
         self.remote = files::is_remote(folder, self.moving());
         self.resume.active = !self.strict && self.kind != Transfer::Link;
+        self.sources = sources.to_vec();
         self.aim(folder);
         self.run(
             sources,
@@ -441,7 +469,7 @@ impl<'a> Engine<'a> {
                 wanted = names::free(folder, &wanted, metadata.is_dir());
             }
             let target = folder.join(&wanted);
-            let mut replace = false;
+            let mut replace = None;
             if let Some(existing) = found(&target)? {
                 if automatic {
                     continue;
@@ -486,16 +514,17 @@ impl<'a> Engine<'a> {
                     }
                     Choice::Replace => {
                         self.check_replace(source, &target, &existing)?;
-                        replace = true;
+                        replace = Some(existing);
                     }
                 }
             }
-            let delivered = self.deliver(source, &metadata, &target, replace);
+            let delivered = self.deliver(source, &metadata, &target, replace.as_ref());
             self.resume.held = None;
             let gone = match delivered {
                 Err(Error::Exists(_)) if automatic => continue,
                 result => result?,
             };
+            self.brought.insert(folded(&target));
             if top {
                 self.resume.landing = is_folder.then(|| target.clone());
                 self.outcome.targets.push(target);
@@ -520,10 +549,13 @@ impl<'a> Engine<'a> {
             return Ok(());
         }
         files::protect(target, std::env::home_dir().as_deref(), "replaced")?;
-        if source
-            .parent()
-            .is_some_and(|parent| files::is_inside(parent, target))
-        {
+        let waiting = self.sources.iter().skip(self.resume.at + 1);
+        let holds = |source: &Path| {
+            source
+                .parent()
+                .is_some_and(|parent| files::is_inside(parent, target))
+        };
+        if holds(source) || waiting.map(PathBuf::as_path).any(holds) {
             return Err(Error::Invalid(format!(
                 "The folder {} cannot be replaced because it contains the item to be {}",
                 target.display(),
@@ -531,6 +563,13 @@ impl<'a> Engine<'a> {
             )));
         }
         Ok(())
+    }
+
+    fn has_brought(&self, target: &Path) -> bool {
+        !self.brought.is_empty()
+            && target
+                .ancestors()
+                .any(|path| self.brought.contains(&folded(path)))
     }
 
     fn decide(
@@ -556,9 +595,20 @@ impl<'a> Engine<'a> {
             }
             Class::Files => self.rules.files.clone(),
         };
+        let replaces = match standing {
+            Some(Resolution::Overwrite) => true,
+            Some(Resolution::OverwriteOlder) => class != Class::Folders,
+            _ => false,
+        };
+        let own = self.has_brought(target);
+        let standing = if replaces && own {
+            self.own_rules.of(class).clone()
+        } else {
+            standing
+        };
         let resolution = match standing {
             Some(resolution) => resolution,
-            None => self.ask(source, metadata, target, class)?,
+            None => self.ask(source, metadata, target, (class, own))?,
         };
         Ok(match (resolution, class) {
             (Resolution::Cancel, _) => return Err(Error::Cancelled),
@@ -588,7 +638,7 @@ impl<'a> Engine<'a> {
         source: &Path,
         metadata: &Metadata,
         target: &Path,
-        class: Class,
+        (class, own): (Class, bool),
     ) -> Result<Resolution> {
         let folder = target.parent().unwrap_or(Path::new("/"));
         let name = names::free(folder, name_of(target)?, metadata.is_dir());
@@ -596,6 +646,7 @@ impl<'a> Engine<'a> {
             source: entry::read(source)?,
             target: entry::read(target)?,
             suggested_name: name.to_string_lossy().into_owned(),
+            own,
         };
         let decision = self.observer.conflict(&conflict);
         self.control.check()?;
@@ -604,12 +655,12 @@ impl<'a> Engine<'a> {
             Resolution::Rename(_) | Resolution::Cancel
         );
         if decision.for_all && sticky {
-            let rule = match class {
-                Class::Folders => &mut self.rules.folders,
-                Class::Files => &mut self.rules.files,
-                Class::Mixed => &mut self.rules.mixed,
+            let rules = if own {
+                &mut self.own_rules
+            } else {
+                &mut self.rules
             };
-            *rule = Some(decision.resolution.clone());
+            *rules.of(class) = Some(decision.resolution.clone());
         }
         Ok(decision.resolution)
     }
@@ -671,7 +722,7 @@ impl<'a> Engine<'a> {
         source: &Path,
         metadata: &Metadata,
         target: &Path,
-        replace: bool,
+        replace: Option<&Metadata>,
     ) -> Result<bool> {
         match self.kind {
             Transfer::Link => {
@@ -679,7 +730,7 @@ impl<'a> Engine<'a> {
                 Ok(false)
             }
             Transfer::Copy => {
-                self.begin(source, metadata, target, !replace);
+                self.begin(source, metadata, target, replace.is_none());
                 let built = self.build_part(source, target);
                 if Self::is_stopped(&built) {
                     self.keep_stopped(source, target);
@@ -713,7 +764,7 @@ impl<'a> Engine<'a> {
         }
     }
 
-    fn link(&mut self, source: &Path, target: &Path, replace: bool) -> Result<()> {
+    fn link(&mut self, source: &Path, target: &Path, replace: Option<&Metadata>) -> Result<()> {
         let folder = target.parent().unwrap_or(Path::new("/"));
         let create = |path: &Path| {
             symlink(source, path).map_err(|error| match error.kind() {
@@ -721,11 +772,11 @@ impl<'a> Engine<'a> {
                 _ => explain_new(folder, &label(target), error),
             })
         };
-        if replace {
+        if replace.is_some() {
             let path = hidden(folder, name_of(target)?, PART);
             create(&path)?;
             let part = Part::own(path);
-            self.install(&part.path, target, true)?;
+            self.install(&part.path, target, replace)?;
             part.keep();
         } else {
             create(target)?;
@@ -743,7 +794,7 @@ impl<'a> Engine<'a> {
         source: &Path,
         metadata: &Metadata,
         target: &Path,
-        replace: bool,
+        replace: Option<&Metadata>,
     ) -> Result<bool> {
         if let Some(parent) = source.parent() {
             rustix::fs::access(parent, Access::WRITE_OK | Access::EXEC_OK).at(parent)?;
@@ -770,6 +821,13 @@ impl<'a> Engine<'a> {
         self.control.check()?;
         self.install(&part.path, target, replace)?;
         part.keep();
+        if let Err(error) = self.settle(folder) {
+            self.outcome.changes.push(Change::Copied {
+                from: source.to_path_buf(),
+                to: target.to_path_buf(),
+            });
+            return Err(error);
+        }
         match self.sweep(&node, source, target)? {
             Swept::Gone => {
                 self.outcome.changes.push(Change::Moved {
@@ -789,11 +847,20 @@ impl<'a> Engine<'a> {
         }
     }
 
-    fn install(&mut self, fresh: &Path, target: &Path, replace: bool) -> Result<()> {
-        let old = if replace { found(target)? } else { None };
-        let Some(old) = old else {
+    fn install(&mut self, fresh: &Path, target: &Path, replace: Option<&Metadata>) -> Result<()> {
+        let old = match replace {
+            Some(seen) => found(target)?.map(|old| (seen, old)),
+            None => None,
+        };
+        let Some((seen, old)) = old else {
             return files::relocated(fresh, target);
         };
+        if !is_still(seen, &old) {
+            return Err(Error::Invalid(format!(
+                "{} is not the item any more that was to be replaced",
+                label(target)
+            )));
+        }
         let new = lstat(fresh).at(fresh)?;
         if !new.is_dir() && !old.is_dir() {
             let result = if files::same_file(&new, &old) {
@@ -1240,7 +1307,7 @@ pub(crate) fn transfer_exact(engine: &mut Engine<'_>, source: &Path, target: &Pa
         files::protect(source, None, "moved")?;
     }
     engine.remote = files::is_remote(folder, engine.moving());
-    engine.deliver(source, &metadata, target, false).map(drop)
+    engine.deliver(source, &metadata, target, None).map(drop)
 }
 
 #[cfg(test)]
