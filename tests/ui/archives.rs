@@ -760,6 +760,18 @@ fn a_late_count_does_not_reach_the_properties_of_another_item() {
     assert_eq!((totals(&screen).files, totals(&screen).folders), (1, 0));
     screen.let_go();
     assert_eq!((totals(&screen).files, totals(&screen).folders), (1, 0));
+    screen.key("escape");
+
+    screen.hold_back(|effect| matches!(effect, Effect::Totals(paths, _) if paths.len() == 2));
+    screen.select(&["docs", "top.txt"]);
+    screen.key("alt+enter");
+    assert_eq!(screen.held.len(), 1);
+    screen.key("escape");
+    screen.select(&["docs"]);
+    screen.key("alt+enter");
+    assert_eq!((totals(&screen).files, totals(&screen).folders), (3, 1));
+    screen.let_go();
+    assert_eq!((totals(&screen).files, totals(&screen).folders), (3, 1));
 }
 
 #[test]

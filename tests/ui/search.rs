@@ -499,6 +499,23 @@ fn a_saved_search_for_everywhere_opens_from_any_place_and_goes_back() {
 }
 
 #[test]
+fn a_saved_search_keeps_the_choice_between_the_index_and_the_disks() {
+    for read in [false, true] {
+        let mut screen = searched(indexed, "report");
+        choose_scope(&mut screen, 2);
+        if read {
+            screen.click("Read the disks");
+        }
+        save_as(&mut screen, "Reports");
+        screen.key("escape");
+        screen.go(screen.path("Music"));
+        screen.click("Reports");
+        assert_eq!(found(&screen).len(), if read { 3 } else { 2 });
+        assert_eq!(screen.shows("The disks are read."), read);
+    }
+}
+
+#[test]
 fn saved_searches_are_replaced_renamed_and_removed() {
     let mut screen = searched(sample, "alpha");
     save_as(&mut screen, "One");
