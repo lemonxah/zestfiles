@@ -2,7 +2,7 @@ use crate::app::App;
 use crate::app::dialog::DialogMessage;
 use crate::app::message::Message;
 use crate::ui::kit::{self, Element, GAP, Look};
-use iced::widget::{column, container, row, space, tooltip};
+use iced::widget::{column, container, row, tooltip};
 use iced::{Alignment, Size};
 
 pub const MARGIN: f32 = 48.0;
@@ -112,17 +112,13 @@ pub fn tool<'a>(app: &App, symbol: &str, text: &'a str, message: Option<Message>
     .into()
 }
 
-pub fn absent<'a>() -> Element<'a> {
-    space().into()
-}
-
 pub fn slots<'a>(shown: usize, count: usize, content: Element<'a>) -> Element<'a> {
     let mut content = Some(content);
     column((0..count).map(|slot| {
         if slot == shown {
-            content.take().unwrap_or_else(absent)
+            content.take().unwrap_or_else(kit::nothing)
         } else {
-            absent()
+            kit::nothing()
         }
     }))
     .height(iced::Length::Fill)

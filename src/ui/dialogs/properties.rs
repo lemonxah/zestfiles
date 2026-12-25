@@ -1,4 +1,4 @@
-use super::sheet::{EDGE, absent, one_line, room, sheet, shorten, slots, small_button, tool};
+use super::sheet::{EDGE, one_line, room, sheet, shorten, slots, small_button, tool};
 use crate::app::dialog::{DialogMessage, Facts, Properties, PropertiesPage};
 use crate::app::message::Message;
 use crate::app::{App, Thumb, ids};
@@ -213,12 +213,12 @@ fn general<'a>(app: &'a App, state: &'a Properties) -> Element<'a> {
     .align_y(Alignment::Center);
 
     let time = |title: &str, time: fn(&Entry) -> Option<SystemTime>| {
-        entry.map_or_else(absent, |entry| {
+        entry.map_or_else(nothing, |entry| {
             fact(style, title, date(time(entry), config))
         })
     };
     let owned = |title: &str, name: fn(&Facts) -> Option<String>| {
-        state.facts.as_ref().map_or_else(absent, |facts| {
+        state.facts.as_ref().map_or_else(nothing, |facts| {
             fact(
                 style,
                 title,
@@ -232,16 +232,16 @@ fn general<'a>(app: &'a App, state: &'a Properties) -> Element<'a> {
         state
             .mime
             .as_ref()
-            .map_or_else(absent, |kind| fact(style, "Type", kind.clone())),
+            .map_or_else(nothing, |kind| fact(style, "Type", kind.clone())),
         location(app, state),
         contents(style, state),
         size(style, state, units),
         if state.totals.disk_bytes > 0 {
             fact(style, "Size on disk", sizes(state.totals.disk_bytes, units))
         } else {
-            absent()
+            nothing()
         },
-        entry.map_or_else(absent, |entry| target(style, entry)),
+        entry.map_or_else(nothing, |entry| target(style, entry)),
         opens_with(style, state),
         column(state.details.iter().map(|(name, value)| fact(
             style,
@@ -258,7 +258,7 @@ fn general<'a>(app: &'a App, state: &'a Properties) -> Element<'a> {
             .as_ref()
             .and_then(|facts| facts.usage)
             .filter(|usage| usage.total > 0)
-            .map_or_else(absent, |usage| free(style, usage, units)),
+            .map_or_else(nothing, |usage| free(style, usage, units)),
     ]
     .into()
 }
@@ -307,7 +307,7 @@ fn contents<'a>(style: Style, state: &'a Properties) -> Element<'a> {
         .map(|entry| entry.path.as_path())
         .collect();
     let chosen = match state.entries.len() {
-        1 if folders.is_empty() => return absent(),
+        1 if folders.is_empty() => return nothing(),
         1 => 0,
         _ => folders
             .iter()
@@ -339,7 +339,7 @@ fn contents<'a>(style: Style, state: &'a Properties) -> Element<'a> {
 
 fn size<'a>(style: Style, state: &'a Properties, units: Units) -> Element<'a> {
     let bytes = match state.entries.as_slice() {
-        [entry] if entry.is_dir() && entry.is_symlink() => return absent(),
+        [entry] if entry.is_dir() && entry.is_symlink() => return nothing(),
         [entry] if !entry.is_dir() => entry.size,
         _ => state.totals.bytes,
     };
@@ -348,7 +348,7 @@ fn size<'a>(style: Style, state: &'a Properties, units: Units) -> Element<'a> {
 
 fn target<'a>(style: Style, entry: &'a Entry) -> Element<'a> {
     let Some(target) = &entry.link_target else {
-        return absent();
+        return nothing();
     };
     line(
         style,
@@ -368,7 +368,7 @@ fn target<'a>(style: Style, entry: &'a Entry) -> Element<'a> {
 
 fn opens_with<'a>(style: Style, state: &'a Properties) -> Element<'a> {
     if state.applications.is_empty() {
-        return absent();
+        return nothing();
     }
     let options: Vec<Application> = state
         .applications

@@ -7,7 +7,7 @@ mod sidebar;
 mod toolbar;
 mod view;
 
-use super::sheet::{EDGE, absent, room, sheet, slots};
+use super::sheet::{EDGE, room, sheet, slots};
 use crate::app::dialog::{DialogMessage, Preferences, PreferencesPage};
 use crate::app::message::Message;
 use crate::app::{App, ids};
@@ -50,13 +50,13 @@ pub fn view<'a>(app: &'a App, state: &'a Preferences) -> Element<'a> {
         stacked: size.width - list < style.size * STACKED,
     };
     let (top, rows) = match state.page {
-        PreferencesPage::Appearance => (absent(), appearance::view(page)),
-        PreferencesPage::View => (absent(), view::view(page)),
-        PreferencesPage::Behaviour => (absent(), behaviour::view(page)),
-        PreferencesPage::Sidebar => (absent(), sidebar::view(page)),
-        PreferencesPage::Toolbar => (absent(), toolbar::view(page)),
+        PreferencesPage::Appearance => (nothing(), appearance::view(page)),
+        PreferencesPage::View => (nothing(), view::view(page)),
+        PreferencesPage::Behaviour => (nothing(), behaviour::view(page)),
+        PreferencesPage::Sidebar => (nothing(), sidebar::view(page)),
+        PreferencesPage::Toolbar => (nothing(), toolbar::view(page)),
         PreferencesPage::Shortcuts => (shortcuts::top(page), shortcuts::view(page)),
-        PreferencesPage::Actions => (absent(), actions::view(page)),
+        PreferencesPage::Actions => (nothing(), actions::view(page)),
     };
     let editing = state.action.is_some() || state.server.is_some();
     let body = row![
