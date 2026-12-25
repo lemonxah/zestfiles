@@ -6,10 +6,11 @@ use std::collections::HashMap;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
+use std::time::Duration;
 use zestfiles::app::dialog::{Confirm, Dialog};
 use zestfiles::app::effect::Effect;
 use zestfiles::app::ids;
-use zestfiles::app::message::{DropAction, DropZone, Message, PaneMessage};
+use zestfiles::app::message::{DropAction, DropZone, Loaded, Message, PaneMessage};
 use zestfiles_core::clipboard::Contents;
 use zestfiles_core::config::{Column, ColumnWidth, Config, FolderSizes, ViewMode};
 use zestfiles_core::keymap::Command;
@@ -264,9 +265,7 @@ fn a_new_file_inside_an_open_folder_appears() {
     let mut screen = deep();
     write(screen.path("one/deep/new.txt"), "x");
     let changed = vec![screen.path("one/deep/new.txt")];
-    screen.send(Message::Loaded(zestfiles::app::message::Loaded::Changed(
-        changed,
-    )));
+    screen.send(Message::Loaded(Loaded::Changed(changed)));
     assert!(screen.names().contains(&"new.txt".to_string()));
     let watched = screen
         .performed
@@ -567,6 +566,88 @@ fn both_panes_of_a_split_view_have_their_own_levels() {
     assert_eq!(panes.len(), 2);
     let counts: Vec<usize> = panes.iter().map(|pane| pane.len()).collect();
     assert!(counts.contains(&9) && counts.contains(&4), "{counts:?}");
+}
+
+#[test]
+fn properties_count_a_file_inside_a_selected_folder_once() {
+    let mut screen = deep();
+    screen.select(&["two", "one", "deep", "x.txt", "a.txt"]);
+    screen.command(Command::Properties);
+    let outer = [screen.path("one"), screen.path("two")];
+    let counted = screen
+        .performed
+        .iter()
+        .rev()
+        .find_map(|effect| match effect {
+            Effect::Totals(paths, _) => Some(paths.clone()),
+            _ => None,
+        });
+    assert_eq!(counted.unwrap(), outer);
+    let Some(Dialog::Properties(properties)) = screen.app.dialogs.last() else {
+        panic!("no properties");
+    };
+    assert_eq!(properties.totals.files, 5);
+}
+
+#[test]
+fn the_summary_of_the_folder_leaves_out_the_levels() {
+    let mut screen = deep();
+    screen.resize(1400.0, 800.0);
+    screen.command(Command::TogglePreview);
+    screen.settle();
+    assert!(screen.shows("Size of files"));
+    let summaries = screen
+        .texts()
+        .iter()
+        .filter(|(text, _)| text == "2 folders, 2 files")
+        .count();
+    assert_eq!(summaries, 2);
+    assert!(screen.shows("8 B"));
+}
+
+#[test]
+fn the_details_view_of_the_config_file_brings_the_levels_back() {
+    let mut screen = deep();
+    let config = screen.app.config.clone();
+    let mut icons = config.clone();
+    icons.view.mode = ViewMode::Icons;
+    screen.send(Message::Loaded(Loaded::Config(Ok((
+        Box::new(icons),
+        Vec::new(),
+    )))));
+    assert_eq!(rows(&screen).len(), 4);
+    write(screen.path("one/deep/new.txt"), "x");
+    screen.send(Message::Loaded(Loaded::Config(Ok((
+        Box::new(config),
+        Vec::new(),
+    )))));
+    assert_eq!(rows(&screen).len(), 10);
+    assert!(screen.names().contains(&"new.txt".to_string()));
+}
+
+#[test]
+fn a_slow_folder_shows_that_it_is_loading() {
+    let mut screen = open();
+    let id = screen.app.pane().id;
+    let one = screen.path("one");
+    screen
+        .app
+        .handle(Message::Pane(id, PaneMessage::ToggleFolder(one.clone())));
+    let held = screen.app.take_effects();
+    assert!(
+        held.iter()
+            .any(|effect| matches!(effect, Effect::Branch { folder, .. } if *folder == one))
+    );
+    let arrow = ids::arrow(id, &one);
+    assert!(screen.is_shown(&arrow));
+    assert!(screen.app.tick_every().is_some());
+    screen.later(Duration::from_secs(2));
+    assert!(screen.app.pane().is_slow(&one, screen.app.now));
+    assert!(!screen.is_shown(&arrow));
+    screen.key("f5");
+    assert!(screen.is_shown(&arrow));
+    assert_eq!(rows(&screen).len(), 7);
+    assert!(!screen.app.pane().is_slow(&one, screen.app.now));
 }
 
 #[test]
