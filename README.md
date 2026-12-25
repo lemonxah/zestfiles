@@ -34,30 +34,48 @@ A file browser for Wayland, written in Rust with iced. The interface is small, s
 
 ## Install
 
-To build, zestfiles needs Rust 1.97 or newer, a C compiler and [just](https://github.com/casey/just).
+Packages for 64-bit Intel and AMD are attached to each [release](https://github.com/lemonxah/zestfiles/releases).
+
+| System | How |
+| --- | --- |
+| Arch | `zestfiles` in the AUR, or `makepkg -si` in `pkg/arch/zestfiles-git` for the latest code |
+| Debian 12, Ubuntu 22.04 and newer | `sudo apt install ./zestfiles_*-debian12_amd64.deb` |
+| Debian 13, Ubuntu 24.04 and newer | `sudo apt install ./zestfiles_*-debian13_amd64.deb` |
+| Fedora | `sudo dnf install ./zestfiles-*.rpm` |
+| Nix | `nix profile install github:lemonxah/zestfiles` |
+| Other systems | The AppImage: make it executable and run it |
+| Without a package manager | Unpack `zestfiles-*-linux-x86_64.tar.xz` and run `./install.sh`, which installs into `~/.local` |
+
+The packages contain the files for ["Show in folder"](#default-file-browser) and for the [file dialogs of other programs](#file-dialogs-of-other-programs). Which program other programs use for these, and which one opens folders, is chosen in the preferences, under Behaviour. The AppImage has no menu entry, so it cannot be the default file browser.
+
+To change from `just install` to a package, run `just uninstall` first. Settings are kept.
+
+fish and bash (with the package bash-completion) find their completions by themselves. For zsh, add this line to `~/.zshrc` after `compinit`. For a build in `~/.local`, the file is `~/.local/share/zestfiles/zestfiles.zsh`:
+
+```sh
+source /usr/share/zestfiles/zestfiles.zsh
+```
+
+### From source
+
+This needs Rust 1.97 or newer, a C compiler and [just](https://github.com/casey/just).
 
 ```sh
 just install
 ```
 
-This builds the program and installs it into `~/.local`. It adds the program, the desktop file, the icon and completions for bash, zsh and fish. The default file browser stays as it is, see [Default file browser](#default-file-browser).
+This builds the program and installs it into `~/.local`. It adds the program, the desktop file, the icon and completions for bash, zsh and fish.
 
 | Command | What it does |
 | --- | --- |
 | `just install` | Build and install into `~/.local` |
 | `sudo just prefix=/usr/local install` | Install for all users |
 | `just prefix=/usr destdir=pkg install` | Put the files into the folder `pkg` to make a package |
-| `just install-service` | Answer other programs that ask to show a file |
+| `just install-service` | Open zestfiles for "Show in folder" of other programs |
 | `just install-portal` | Show the [file dialogs of other programs](#file-dialogs-of-other-programs) |
 | `just uninstall` | Remove the installed files. Settings and folder icons are kept |
 
 Use the same `prefix` for all of them. `PREFIX` and `DESTDIR` in the environment do the same.
-
-fish and bash (with the package bash-completion) find their completions by themselves. For zsh, add this line to `~/.zshrc` after `compinit`:
-
-```sh
-source ~/.local/share/zestfiles/zestfiles.zsh
-```
 
 ### Programs it uses
 
@@ -1008,6 +1026,18 @@ just test
 | `src/app` | Application logic |
 | `src/ui` | Widgets |
 | `data` | Desktop file, service files, portal file, icon and completions |
+| `pkg` | Packages |
+
+### Packages
+
+The scripts in `pkg` build the packages in containers and need podman or docker. The results are in `target/packages`.
+
+| Command | What it does |
+| --- | --- |
+| `pkg/build-all.sh` | Build the AppImage, the tarball, both Debian packages and the Fedora package |
+| `pkg/try.sh debian:13 fedora:latest` | Install the built packages on clean systems and start the program |
+| `just release` | Set the version, tag it and push it. GitHub then tests it, builds the packages and publishes the release. After that the AUR is updated. `--alpha`, `--beta`, `--dry-run` and a version such as `0.2.0` can be added |
+| `just aur` | Update only the AUR, for a release that is already published |
 
 ## Limits
 
