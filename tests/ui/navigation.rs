@@ -277,7 +277,7 @@ fn the_last_session_comes_back() {
 fn a_fresh_window_ignores_the_session() {
     let mut config = plain();
     config.behaviour.start_in = StartIn::LastSession;
-    let mut session = Session {
+    let session = Session {
         tabs: vec![Default::default(), Default::default()],
         ..Session::default()
     };
