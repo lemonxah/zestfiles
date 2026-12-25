@@ -10,7 +10,7 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Means {
+pub(super) enum Means {
     Bsdtar,
     SevenZip,
     Unrar,
@@ -53,7 +53,12 @@ impl<'a> Meter<'a> {
     }
 }
 
-fn means(format: Format, split: bool, details: &Details, tools: &Tools) -> Result<Vec<Means>> {
+pub(super) fn means(
+    format: Format,
+    split: bool,
+    details: &Details,
+    tools: &Tools,
+) -> Result<Vec<Means>> {
     if tool::stream_program(format).is_some() {
         return Ok(vec![Means::Stream(format)]);
     }
@@ -88,15 +93,16 @@ fn means(format: Format, split: bool, details: &Details, tools: &Tools) -> Resul
     Err(Error::MissingProgram(missing.into()))
 }
 
-struct Work<'a> {
-    archive: &'a Path,
-    format: Format,
-    folder: &'a Path,
-    password: Option<&'a str>,
-    details: &'a Details,
-    tools: &'a Tools,
-    staging: &'a Staging,
-    control: &'a Control,
+pub(super) struct Work<'a> {
+    pub(super) archive: &'a Path,
+    pub(super) format: Format,
+    pub(super) folder: &'a Path,
+    pub(super) password: Option<&'a str>,
+    pub(super) details: &'a Details,
+    pub(super) tools: &'a Tools,
+    pub(super) staging: &'a Staging,
+    pub(super) wanted: &'a [String],
+    pub(super) control: &'a Control,
 }
 
 impl Work<'_> {
@@ -131,6 +137,11 @@ impl Work<'_> {
                     command.args(["--options", &format!("zip:hdrcharset={charset}")]);
                 }
                 command.arg("-f").arg(self.archive);
+                if !self.wanted.is_empty() {
+                    command
+                        .arg("--")
+                        .args(self.wanted.iter().map(|name| tool::literal_pattern(name)));
+                }
                 command
             }
             Means::SevenZip => {
@@ -138,6 +149,7 @@ impl Work<'_> {
                 command
                     .args(["x", "-y", "-aou", "-snld", "-spd", "-bso0", "-bsp0"])
                     .arg(format!("-x!{}", listing::BOOT_FOLDER))
+                    .args(self.wanted.iter().map(|name| format!("-i!{name}")))
                     .arg("--")
                     .arg(self.archive);
                 input = listing::password_input(self.password);
@@ -188,7 +200,11 @@ impl Work<'_> {
         })
     }
 
-    fn unpack(&self, chain: &[Means], meter: &mut Meter) -> Result<(Means, Vec<super::Skipped>)> {
+    pub(super) fn unpack(
+        &self,
+        chain: &[Means],
+        meter: &mut Meter,
+    ) -> Result<(Means, Vec<super::Skipped>)> {
         let mut first = None;
         for means in chain {
             if first.is_some() {
@@ -240,7 +256,7 @@ impl Target {
     }
 }
 
-fn keep_stream_details(archive: &Path, output: &Path) {
+pub(super) fn keep_stream_details(archive: &Path, output: &Path) {
     let Ok(metadata) = fs::metadata(archive) else {
         return;
     };
@@ -295,6 +311,7 @@ pub(super) fn extract(
             details: &details,
             tools,
             staging: &staging,
+            wanted: &[],
             control,
         };
         finish(&work, &chain, destination, progress)
@@ -305,7 +322,7 @@ pub(super) fn extract(
     result
 }
 
-fn survey(
+pub(super) fn survey(
     path: &Path,
     format: Format,
     tools: &Tools,

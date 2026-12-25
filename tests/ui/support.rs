@@ -20,6 +20,7 @@ use zestfiles::app::message::{DragMessage, DropZone, Message};
 use zestfiles::app::{App, Start, ids};
 use zestfiles::shell;
 use zestfiles::ui;
+use zestfiles_core::archive::Visits;
 use zestfiles_core::config::Config;
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
@@ -87,6 +88,7 @@ pub fn test_env(root: &Path) -> Env {
             cache: root.join("cache/thumbnails"),
             programs: Vec::new(),
         }),
+        archives: Arc::new(Visits::new(root.join("cache/archives"))),
         system: false,
         clipboard: Arc::new(Mutex::new(None)),
         home,

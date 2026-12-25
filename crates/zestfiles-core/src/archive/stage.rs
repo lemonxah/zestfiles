@@ -424,7 +424,24 @@ fn redirect_links(
     Ok(())
 }
 
-fn restore_modes(contents: &Contents, locate: impl Fn(&Path) -> Option<PathBuf>) {
+impl Contents {
+    pub(super) fn keep_only(&mut self, folder: &Path, names: &HashSet<OsString>) {
+        let chosen = |path: &Path| {
+            let rest = path.strip_prefix(folder).ok()?;
+            names
+                .contains(rest.iter().next()?)
+                .then(|| rest.to_path_buf())
+        };
+        self.links = self.links.iter().filter_map(|link| chosen(link)).collect();
+        self.modes = self
+            .modes
+            .iter()
+            .filter_map(|(path, mode)| Some((chosen(path)?, *mode)))
+            .collect();
+    }
+}
+
+pub(super) fn restore_modes(contents: &Contents, locate: impl Fn(&Path) -> Option<PathBuf>) {
     for (path, mode) in contents.modes.iter().rev() {
         if let Some(current) = locate(path) {
             let _ = fs::set_permissions(current, Permissions::from_mode(*mode));

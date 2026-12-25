@@ -1,3 +1,4 @@
+use crate::app::archives::Purpose;
 use crate::app::effect::{Answer, Answers, JobSpec};
 use crate::app::message::JobId;
 use std::collections::VecDeque;
@@ -128,6 +129,15 @@ impl JobSpec {
                 zestfiles_core::format::count(items.len(), "item", "items")
             ),
             Self::Extract { archive, .. } => format!("Extract “{}”", name(archive)),
+            Self::Unpack {
+                choice, purpose, ..
+            } => match purpose {
+                Purpose::Folder(folder) => {
+                    let folder = Location::Path(folder.clone()).title(home);
+                    format!("Extract {} to {folder}", count(&choice.paths()))
+                }
+                _ => format!("Extract {}", count(&choice.paths())),
+            },
             Self::Compress { target, .. } => format!("Create “{}”", name(target)),
             Self::Gather { name, .. } => format!("Move to new folder “{name}”"),
             Self::Mode(changes) => format!(

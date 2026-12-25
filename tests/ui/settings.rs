@@ -206,6 +206,7 @@ fn fields(config: &Config) -> Vec<(String, String)> {
             confirm_trash,
             confirm_delete,
             executables,
+            archives,
             terminal,
             remember_folders,
             middle_click_opens_tab,
@@ -338,6 +339,7 @@ const CONTROLS: &[(PreferencesPage, &str, Use)] = &[
         toggle,
     ),
     (PreferencesPage::Behaviour, "behaviour.executables", second),
+    (PreferencesPage::Behaviour, "behaviour.archives", second),
     (
         PreferencesPage::Behaviour,
         "behaviour.terminal",

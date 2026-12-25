@@ -58,6 +58,9 @@ impl App {
     }
 
     pub(super) fn job_done(&mut self, job: Job, done: JobDone) {
+        let Some((job, done)) = self.unpacked(job, done) else {
+            return;
+        };
         let mut folders = touched(&done.changes);
         match &job.spec {
             JobSpec::Transfer {
@@ -247,6 +250,7 @@ impl App {
             .flat_map(|tab| &tab.panes)
             .filter(|pane| match pane.location() {
                 Location::Path(path) => pane.search.is_none() && folders.contains(path),
+                Location::Archive { file, .. } => folders.contains(file),
                 Location::Trash => folders
                     .iter()
                     .any(|folder| trash.iter().any(|trash| folder.starts_with(trash))),

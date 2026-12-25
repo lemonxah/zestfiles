@@ -203,10 +203,16 @@ fn marks<'a>(app: &App, pane: &Pane) -> Element<'a> {
             everywhere.then_some(Message::Command(Command::ToggleHidden)),
         ),
         mark(
-            pane.folder().is_some() && !pane.writable && pane.status == Status::Ready,
+            app.place_of(pane.location()).is_some()
+                && !pane.writable
+                && pane.status == Status::Ready,
             locked_id(),
             "lock",
-            "This folder is read-only",
+            if pane.folder().is_some() {
+                "This folder is read-only"
+            } else {
+                "Archives are read-only"
+            },
             None,
         ),
     ]

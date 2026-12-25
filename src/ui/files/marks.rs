@@ -67,7 +67,11 @@ pub struct Marks<'a> {
 
 impl<'a> Marks<'a> {
     pub fn of(pane: &'a Pane, entry: &Entry, git: Option<vcs::Status>) -> Self {
-        let elsewhere = pane.shows_folders() || !matches!(pane.location(), Location::Path(_));
+        let elsewhere = pane.shows_folders()
+            || !matches!(
+                pane.location(),
+                Location::Path(_) | Location::Archive { .. }
+            );
         let locked = entry.kind != Kind::BrokenLink
             && pane.trashed.is_empty()
             && (pane.writable || elsewhere)

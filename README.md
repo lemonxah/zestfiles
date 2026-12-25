@@ -9,7 +9,7 @@ A file browser for Wayland, written in Rust with iced. The interface is small, s
 - Sidebar with places, bookmarks, devices, network and tags
 - Copy, move, link, duplicate and delete, with progress, pause, conflict questions, undo and redo
 - Trash shared with other programs, on every disk, with restore
-- Archives: look inside, extract, and create zip, 7z and tar files
+- Archives: browse them like folders, extract, and create zip, 7z and tar files
 - Search by name or contents, with regular expressions and filters for type, size and date
 - Renaming many files at once: replace text, insert, remove, number, date, change case and templates
 - Drag and drop, and a clipboard shared with other programs
@@ -53,7 +53,7 @@ zestfiles starts other programs for some tasks. Without them only that task is m
 
 | Program | Arch package | Ubuntu package | Used for |
 | --- | --- | --- | --- |
-| `bsdtar` | libarchive | libarchive-tools | Archives |
+| `bsdtar` | libarchive | libarchive-tools | Archives and ISO files |
 | `7z` | 7zip | 7zip | 7z archives and passwords |
 | `unrar` | unrar | unrar | RAR archives |
 | `gio` | glib2, gvfs | libglib2.0-bin, gvfs | Network addresses and phones |
@@ -103,6 +103,29 @@ The location bar takes the same locations. `Ctrl+L` starts editing it, and it co
 | Back and forward buttons | Back and forward |
 
 Dropping files moves them on the same disk and copies them to another disk or the network. Hold `Shift` to move, `Ctrl` to copy, and `Ctrl+Shift` or `Alt` to link. With `ask-on-drop = true`, a menu asks when no key is held.
+
+### Archives
+
+Opening an archive shows its contents in the same tab. `archives` in [`[behaviour]`](#behaviour) changes this to extracting it or to starting the default application, and the context menu always has "Browse", "Extract here", "Extract to" and "Open with". In the location bar, the path of an archive with a `/` at the end shows its contents, and `/path/files.zip/docs` shows the folder `docs` in it.
+
+| Action in an archive | Result |
+| --- | --- |
+| Open a file | It is extracted to a private folder in `~/.cache/zestfiles/archives` and opened from there. The copy is read-only |
+| Extract here, Extract to | The selected items are extracted. Without a selection, everything is |
+| Copy and paste, Copy to other pane, drag | The selected items are extracted to the target. Undo moves them to the trash |
+| Search | Filters the names in the shown folder |
+
+Limits:
+
+- Archives are read-only here. Nothing can be added, renamed or deleted in them, and items in them have no tags, bookmarks or own commands
+- Copied items can be pasted when "Copy" has finished extracting them, and until the window is closed. The private folder is removed then, also when a program still shows a file from it
+- Items of up to 256 MiB can be dragged to other programs. For larger ones use "Extract to"
+- Files of up to 8 MiB are previewed. In formats other than zip and ISO, the archive itself can have up to 64 MiB
+- The password of an archive is asked once and forgotten when no tab shows the archive. Dragging to other programs works after it was entered
+- Links that point out of the archive, or to an item that is not extracted with them, are left out and named in a message
+- The last session keeps the folder of an archive that is itself inside an archive, not the place in it
+
+"Compress" makes an archive of the selected items.
 
 ### Shortcuts
 
@@ -233,6 +256,7 @@ uri = "smb://media/films"
 | `confirm-trash` | `false` | Ask before moving to the trash |
 | `confirm-delete` | `true` | Ask before deleting permanently |
 | `executables` | `"ask"` | What opening a program or script does: `ask`, `run` or `open` |
+| `archives` | `"browse"` | What opening an archive does: `browse` shows its contents, `extract` extracts it to a new folder beside it, `open` starts the default application. A `.jar` file always starts its application |
 | `terminal` | `"auto"` | Command of the terminal, such as `"foot"`. `auto` uses `$TERMINAL`, then the first one installed of zestterm, kitty, ghostty, foot, alacritty, wezterm, konsole, gnome-terminal, xfce4-terminal and xterm |
 | `remember-folders` | `true` | Remember view, sorting and zoom for each folder |
 | `middle-click-opens-tab` | `true` | Middle click opens a tab. When false, it opens a window |

@@ -1,9 +1,10 @@
+use crate::app::archives::Purpose;
 use crate::app::message::{DropAction, Failure, JobId, PaneId};
 use std::path::PathBuf;
 use std::time::Instant;
 use zestfiles_core::Entry;
 use zestfiles_core::actions::Action;
-use zestfiles_core::archive::{Destination, Format};
+use zestfiles_core::archive::{Choice, Destination, Format};
 use zestfiles_core::devices::{Device, Usage};
 use zestfiles_core::keymap::Command;
 use zestfiles_core::network::{Credentials, Host, Protocol, Server};
@@ -256,6 +257,10 @@ pub enum PasswordFor {
         destination: Destination,
     },
     Unlock(Box<Device>),
+    Archive {
+        file: PathBuf,
+        waiting: Option<(Choice, Purpose)>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]

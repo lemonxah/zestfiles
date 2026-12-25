@@ -1,12 +1,19 @@
+mod browse;
 mod create;
 mod extract;
 mod listing;
 mod names;
+mod pick;
 mod stage;
 #[cfg(test)]
 mod tests;
 mod tool;
+mod visits;
 mod zip;
+
+pub use browse::{Catalog, opens_as_folder, split};
+pub use pick::{Choice, Unpacked, take_out};
+pub use visits::{Visits, is_quick, sweep};
 
 use crate::entry::display_name;
 use crate::{Control, Error, Progress, Result};

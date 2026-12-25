@@ -735,6 +735,10 @@ impl App {
                         }
                         self.effects.push(Effect::Unlock(device, password.password));
                     }
+                    PasswordFor::Archive { file, waiting } => {
+                        self.dialogs.pop();
+                        self.unlock_archive(&file, waiting, password.password);
+                    }
                 }
             }
             Dialog::Connect(connect) => {
@@ -879,6 +883,9 @@ impl App {
     }
 
     pub fn may_ask_again(&self, job: JobId, conflict: &Conflict) -> bool {
+        if let Some(several) = self.takes_several(job) {
+            return several || self.can_merge(job, conflict);
+        }
         let sources = self
             .jobs
             .iter()

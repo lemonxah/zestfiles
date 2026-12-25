@@ -2,7 +2,7 @@ use super::page::{Page, named, text};
 use crate::app::ids;
 use crate::ui::kit::{self, Element};
 use iced::widget::column;
-use zestfiles_core::config::{Executables, StartIn};
+use zestfiles_core::config::{Archives, Executables, StartIn};
 use zestfiles_core::format::count;
 
 const DELAYS: [u64; 7] = [0, 5, 10, 30, 60, 300, 1800];
@@ -72,6 +72,16 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a> {
                     ],
                     behaviour.executables,
                     |config, action| config.behaviour.executables = action,
+                ),
+                page.pick(
+                    text("behaviour.archives", "Opening an archive", ""),
+                    vec![
+                        named(Archives::Browse, "Shows its contents"),
+                        named(Archives::Extract, "Extracts it to a new folder"),
+                        named(Archives::Open, "Opens it with its application"),
+                    ],
+                    behaviour.archives,
+                    |config, action| config.behaviour.archives = action,
                 ),
                 terminal(page),
             ],

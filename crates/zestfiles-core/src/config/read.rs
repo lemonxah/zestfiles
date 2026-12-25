@@ -457,6 +457,7 @@ fn behaviour(behaviour: &mut Behaviour) -> impl FnOnce(&mut Fields) {
         fields.read("confirm-trash", &mut behaviour.confirm_trash, flag);
         fields.read("confirm-delete", &mut behaviour.confirm_delete, flag);
         fields.read("executables", &mut behaviour.executables, choice);
+        fields.read("archives", &mut behaviour.archives, choice);
         fields.read("terminal", &mut behaviour.terminal, text);
         fields.read("remember-folders", &mut behaviour.remember_folders, flag);
         fields.read(

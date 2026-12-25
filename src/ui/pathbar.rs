@@ -40,6 +40,8 @@ pub fn symbol_for(location: &Location, home: &Path) -> &'static str {
         Location::Network => "network",
         Location::Search { .. } => "edit-find",
         Location::Tag(_) => "tag",
+        Location::Archive { inside, .. } if inside.as_os_str().is_empty() => "package-x-generic",
+        Location::Archive { .. } => "folder",
     }
 }
 
@@ -161,6 +163,10 @@ fn places<'a>(app: &'a App, pane: &'a Pane, width: f32) -> Element<'a> {
     let room = (width - taken - FREE - INSET * 2.0).max(style.size * 2.0);
     let trail = match location {
         Location::Path(path) => trail(app, crumbs(path, &app.env.home), room),
+        Location::Archive { .. } => {
+            let place = app.place_of(location).unwrap_or_default();
+            trail(app, crumbs(&place, &app.env.home), room)
+        }
         special => {
             let bold = Style {
                 font: strong(style),

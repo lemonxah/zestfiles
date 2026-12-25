@@ -1,3 +1,5 @@
+mod browsing;
+
 use super::tool::Tools;
 use super::zip::tests::{Sample, build as build_zip};
 use super::*;

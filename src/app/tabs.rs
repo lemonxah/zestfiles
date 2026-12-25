@@ -200,6 +200,7 @@ impl App {
     }
 
     pub fn go(&mut self, open: OpenIn, location: Location) {
+        let location = self.settled(location);
         match open {
             OpenIn::Here => {
                 let id = self.pane().id;
@@ -214,7 +215,7 @@ impl App {
             },
             OpenIn::NewWindow => self
                 .effects
-                .push(Effect::NewWindow(Some(location.to_text()))),
+                .push(Effect::NewWindow(Some(self.lasting(&location).to_text()))),
         }
     }
 }

@@ -1,3 +1,4 @@
+use crate::app::archives::{self, Purpose};
 use crate::app::dialog::{DialogMessage, Facts, Folders, ModeChange};
 use crate::app::message::{
     DropAction, DropZone, Dropped, Failure, Generation, JobDone, JobId, JobMessage, Listing,
@@ -15,7 +16,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use zestfiles_core::actions::Action;
 use zestfiles_core::apps::Apps;
-use zestfiles_core::archive::{self, Compression, Destination};
+use zestfiles_core::archive::{self, Choice, Compression, Destination, Visits};
 use zestfiles_core::clipboard::{self, Contents, Files};
 use zestfiles_core::config::{self, Config};
 use zestfiles_core::devices::{self, Device};
@@ -53,6 +54,11 @@ pub enum JobSpec {
         archive: PathBuf,
         destination: Destination,
         password: Option<String>,
+    },
+    Unpack {
+        choice: Choice,
+        password: Option<String>,
+        purpose: Purpose,
     },
     Compress {
         sources: Vec<PathBuf>,
@@ -206,6 +212,7 @@ pub enum Effect {
     SaveBookmarks(Vec<Bookmark>),
     SaveSession(Box<Session>),
     ClearRecent,
+    SweepArchives,
     Tree(PathBuf, bool),
     Mount(Box<Device>, OpenIn),
     Unmount(Box<Device>),
@@ -249,6 +256,7 @@ pub struct Env {
     pub templates: PathBuf,
     pub trash: Trash,
     pub thumbnailer: Arc<Thumbnailer>,
+    pub archives: Arc<Visits>,
     pub system: bool,
     pub clipboard: Arc<Mutex<Option<Contents>>>,
 }
@@ -271,6 +279,7 @@ impl Env {
             templates,
             trash: Trash::system(),
             thumbnailer: Arc::new(Thumbnailer::system()),
+            archives: Arc::new(Visits::new(places::cache_dir().join("zestfiles/archives"))),
             system: true,
             clipboard: Arc::default(),
             home,
@@ -504,6 +513,7 @@ impl Runtime {
         self.saver.write(&self.env.config_file, &self.emit);
         self.saver.changed.notify_all();
         self.finish_saves();
+        self.env.archives.close();
     }
 
     fn thumbnails(&self, wanted: Vec<(Entry, thumbs::Size)>) {
@@ -631,7 +641,7 @@ impl Observer for JobObserver<'_> {
     }
 }
 
-fn empty_done() -> JobDone {
+pub(super) fn empty_done() -> JobDone {
     JobDone {
         targets: Vec::new(),
         changes: Vec::new(),
@@ -663,7 +673,7 @@ fn finish(result: Result<ops::Outcome, Error>) -> JobDone {
     }
 }
 
-fn failed(error: Error) -> JobDone {
+pub(super) fn failed(error: Error) -> JobDone {
     let failure = Failure::from(error);
     JobDone {
         cancelled: failure.kind == crate::app::message::FailureKind::Cancelled,
@@ -789,6 +799,18 @@ fn job(id: JobId, spec: JobSpec, control: &Control, answers: &Answers, env: &Env
             },
             Err(error) => failed(error),
         },
+        JobSpec::Unpack {
+            choice,
+            password,
+            purpose,
+        } => archives::unpack(
+            &choice,
+            password.as_deref(),
+            &purpose,
+            control,
+            &observer,
+            env,
+        ),
         JobSpec::Compress {
             sources,
             target,
@@ -867,6 +889,10 @@ fn list(location: &Location, control: &Control, env: &Env) -> Result<Listing, Er
         Location::Tag(tag) => Ok(plain(tags::find(&env.home, tag, control)?)),
         Location::Network => Ok(plain(Vec::new())),
         Location::Search { root, .. } => Ok(plain(entry::list(root, control)?)),
+        Location::Archive { file, inside } => {
+            let catalog = env.archives.catalog(file, control)?;
+            Ok(plain(catalog.entries(&env.archives.shown(file), inside)?))
+        }
     }
 }
 
@@ -1012,6 +1038,9 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
             ));
         }
         Effect::Preview(entry, picture, control) => {
+            if archives::show_preview(&entry, picture, &control, env, &loaded) {
+                return;
+            }
             let preview = preview::load(&entry, &control).unwrap_or_else(|error| {
                 let text = error.to_string();
                 let place = format!("{}: ", entry.path.display());
@@ -1274,6 +1303,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         }
         Effect::SaveSession(session) => saved(session::save(&env.session_file, &session)),
         Effect::ClearRecent => saved(places::clear_recent(&env.recent_file)),
+        Effect::SweepArchives => archive::sweep(env.archives.folder()),
         Effect::Tree(folder, hidden) => {
             let folders = subfolders(&folder, hidden).unwrap_or_default();
             loaded(Loaded::Tree(folder, folders));
@@ -1380,6 +1410,10 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
             )));
         }
         Effect::Totals(paths, control) => {
+            if let Some(totals) = archives::totals(&paths, env) {
+                emit(Message::Dialog(DialogMessage::Totals(totals, false)));
+                return;
+            }
             let report = |totals| emit(Message::Dialog(DialogMessage::Totals(totals, true)));
             if let Ok(totals) = properties::totals(&paths, &control, &report) {
                 emit(Message::Dialog(DialogMessage::Totals(totals, false)));
@@ -1408,7 +1442,10 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         Effect::Checksums(path, control) => {
             let report =
                 |fraction| emit(Message::Dialog(DialogMessage::ChecksumProgress(fraction)));
-            let result = properties::checksums(&path, &control, &report);
+            let result = match archives::copy_of(&path, env, &control) {
+                Some(copy) => copy.and_then(|copy| properties::checksums(&copy, &control, &report)),
+                None => properties::checksums(&path, &control, &report),
+            };
             if !control.is_cancelled() {
                 emit(Message::Dialog(DialogMessage::Checksums(
                     result.map_err(Failure::from),
@@ -1511,7 +1548,9 @@ fn open(
             .or_else(|| installed.default_for(mime));
         match app {
             Some(app) => {
-                let _ = places::add_recent(&env.recent_file, path, &exact);
+                if !path.starts_with(env.archives.folder()) {
+                    let _ = places::add_recent(&env.recent_file, path, &exact);
+                }
                 match groups.iter_mut().find(|(known, _)| known.id == app.id) {
                     Some((_, paths)) => paths.push(path.clone()),
                     None => groups.push((app, vec![path.clone()])),

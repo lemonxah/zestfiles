@@ -76,7 +76,7 @@ fn check(label: impl Into<String>, checked: bool, message: Message) -> MenuEntry
 }
 
 impl MenuEntry {
-    fn when(mut self, condition: bool) -> Self {
+    pub(super) fn when(mut self, condition: bool) -> Self {
         if let Self::Item { enabled, .. } = &mut self {
             *enabled &= condition;
         }
@@ -148,7 +148,7 @@ impl App {
         self.entry_as(command, command.title())
     }
 
-    fn entry_as(&self, command: Command, label: &str) -> MenuEntry {
+    pub(super) fn entry_as(&self, command: Command, label: &str) -> MenuEntry {
         MenuEntry::Item {
             label: label.into(),
             icon: command_icon(command),
@@ -165,6 +165,9 @@ impl App {
         let selected = self.pane().selected();
         if *self.pane().location() == Location::Trash {
             return self.trash_menu(&selected);
+        }
+        if let Some(entries) = self.archive_menu(&selected) {
+            return entries;
         }
         if selected.is_empty() {
             self.background_menu()
@@ -264,6 +267,13 @@ impl App {
         entries.push(MenuEntry::Separator);
         let archives = self.selected_archives();
         if !archives.is_empty() && archives.len() == selected.len() {
+            if one {
+                entries.push(item(
+                    "Browse",
+                    "folder-open",
+                    Message::Go(OpenIn::Here, super::archives::browse(&archives[0])),
+                ));
+            }
             entries.push(self.entry_for(Command::ExtractHere).when(writable));
             let label = if one {
                 format!(
@@ -359,7 +369,7 @@ impl App {
         }
     }
 
-    fn open_with_menu(&self, selected: &[&Entry]) -> MenuEntry {
+    pub(super) fn open_with_menu(&self, selected: &[&Entry]) -> MenuEntry {
         let paths: Vec<PathBuf> = selected.iter().map(|entry| entry.path.clone()).collect();
         let mime = selected
             .first()
