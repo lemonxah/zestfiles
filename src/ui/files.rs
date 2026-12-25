@@ -6,6 +6,7 @@ mod icon;
 mod item;
 mod marks;
 mod names;
+mod place;
 mod watch;
 
 use crate::app::layout::{GROUP_HEADER, Geometry, PADDING, Row};
@@ -19,6 +20,7 @@ use iced::border::{Border, Radius};
 use iced::widget::{column, container, keyed_column, pin, row, stack};
 use iced::{Alignment, Color, Length, Padding, Point, Rectangle, Size};
 use item::{GAP, List, MARGIN};
+pub use place::is_grip;
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::time::SystemTime;

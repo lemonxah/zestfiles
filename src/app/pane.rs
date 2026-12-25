@@ -1,5 +1,6 @@
 use crate::app::layout::{Geometry, cell_size, with_details};
 use crate::app::message::{Generation, PaneId};
+use iced::keyboard::Modifiers;
 use iced::{Point, Rectangle, Size};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -103,6 +104,7 @@ pub struct Press {
     pub path: PathBuf,
     pub start: Point,
     pub collapse: bool,
+    pub frame: Option<(Point, Vec<PathBuf>)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -340,6 +342,17 @@ impl Pane {
             .into_iter()
             .map(|entry| entry.path.clone())
             .collect()
+    }
+
+    pub fn band_base(&self, modifiers: Modifiers) -> Vec<PathBuf> {
+        if modifiers.control() || modifiers.shift() {
+            self.selected()
+                .into_iter()
+                .map(|entry| entry.path.clone())
+                .collect()
+        } else {
+            Vec::new()
+        }
     }
 
     pub fn with_selection<T>(&mut self, work: impl FnOnce(&mut Selection, &[&Path]) -> T) -> T {

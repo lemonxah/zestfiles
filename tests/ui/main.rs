@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 mod bottom;
+mod details;
 mod dialogs;
 mod files;
 mod menus;

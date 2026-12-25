@@ -5,6 +5,7 @@ use super::message::{
 };
 use super::pane::{Band, Press};
 use super::{App, Drag, DropTarget, ids};
+use crate::ui::files::is_grip;
 use crate::ui::pointer::{Kind, Pointer};
 use iced::keyboard::Modifiers;
 use iced::mouse::Button;
@@ -40,6 +41,12 @@ impl App {
             .map(|entry| entry.path.clone());
         match pointer.kind {
             Kind::Press(Button::Left) => {
+                let framed = path.as_ref().is_some_and(|path| {
+                    self.find_pane(id).is_some_and(|pane| {
+                        !pane.selection.contains(path)
+                            && !is_grip(self, pane, &geometry, index, content)
+                    })
+                });
                 self.focus_pane(id);
                 self.menu = None;
                 self.commit_rename(id);
@@ -48,6 +55,7 @@ impl App {
                 };
                 match path {
                     Some(path) => {
+                        let frame = framed.then(|| (content, pane.band_base(modifiers)));
                         let mut collapse = false;
                         if modifiers.shift() {
                             pane.with_selection(|selection, order| {
@@ -64,6 +72,7 @@ impl App {
                             path,
                             start: pointer.window,
                             collapse,
+                            frame,
                         });
                     }
                     None => {
@@ -74,7 +83,7 @@ impl App {
                         pane.band = Some(Band {
                             start: content,
                             end: content,
-                            base: pane.selected_paths(),
+                            base: pane.band_base(modifiers),
                             pull: 0.0,
                         });
                     }
@@ -140,15 +149,25 @@ impl App {
         let Some(pane) = self.find_pane_mut(id) else {
             return;
         };
-        if let Some(press) = &pane.press {
-            if press.start.distance(pointer.window) > DRAG_DISTANCE {
-                pane.press = None;
+        if let Some(press) = &mut pane.press {
+            if press.start.distance(pointer.window) <= DRAG_DISTANCE {
+                return;
+            }
+            let frame = press.frame.take();
+            pane.press = None;
+            let Some((start, base)) = frame else {
                 let paths = pane.selected_paths();
                 if !paths.is_empty() {
                     self.start_drag(paths, pointer.window);
                 }
-            }
-            return;
+                return;
+            };
+            pane.band = Some(Band {
+                start,
+                end: content,
+                base,
+                pull: 0.0,
+            });
         }
         let Some(mut band) = pane.band.take() else {
             return;
@@ -172,9 +191,12 @@ impl App {
         let Some(band) = &pane.band else {
             return;
         };
+        let mut area = band.area();
+        area.width = area.width.max(1.0);
+        area.height = area.height.max(1.0);
         let mut paths: Vec<PathBuf> = pane
             .geometry(config)
-            .within(band.area())
+            .within(area)
             .into_iter()
             .filter_map(|index| pane.entry(index).map(|entry| entry.path.clone()))
             .collect();
