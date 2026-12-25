@@ -99,7 +99,7 @@ impl<'a> List<'a, '_> {
         };
         let git = git_status(self.app, self.pane, entry);
         let look = self.look(index, entry, git);
-        let marks = Marks::of(self.pane, entry, git);
+        let marks = Marks::of(self.app, self.pane, entry, git);
         let content = match self.geometry.mode {
             ViewMode::Icons => self.tile(entry, &look, &marks),
             ViewMode::Compact => self.short_row(entry, &look, &marks),
@@ -149,7 +149,7 @@ impl<'a> List<'a, '_> {
         }
     }
 
-    fn tile(&self, entry: &'a Entry, look: &Look, marks: &Marks<'_>) -> Element<'a> {
+    fn tile(&self, entry: &'a Entry, look: &Look, marks: &Marks) -> Element<'a> {
         let style = self.app.style;
         let size = self.pane.zoom as f32;
         let (folder, line) = self.details(entry);
@@ -195,7 +195,7 @@ impl<'a> List<'a, '_> {
         &self,
         entry: &'a Entry,
         look: &Look,
-        marks: &Marks<'_>,
+        marks: &Marks,
         room: f32,
         git: bool,
     ) -> Element<'a> {
@@ -244,13 +244,13 @@ impl<'a> List<'a, '_> {
         .into()
     }
 
-    fn short_row(&self, entry: &'a Entry, look: &Look, marks: &Marks<'_>) -> Element<'a> {
+    fn short_row(&self, entry: &'a Entry, look: &Look, marks: &Marks) -> Element<'a> {
         container(self.name(entry, look, marks, self.geometry.cell.width, true))
             .padding([0.0, MARGIN - 1.0])
             .into()
     }
 
-    fn long_row(&self, entry: &'a Entry, look: &Look, marks: &Marks<'_>) -> Element<'a> {
+    fn long_row(&self, entry: &'a Entry, look: &Look, marks: &Marks) -> Element<'a> {
         let style = self.app.style;
         let status = self
             .slots

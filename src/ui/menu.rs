@@ -7,6 +7,7 @@ use crate::app::message::Message;
 use crate::ui::kit::{Element, fade, label, line, nothing, panel, rounded, symbol, themed};
 use crate::ui::pointer::area;
 use crate::ui::shorten;
+use crate::ui::tags;
 use iced::mouse::ScrollDelta;
 use iced::widget::{column, container, mouse_area, opaque, pin, row, space, stack};
 use iced::{Alignment, Color, Length};
@@ -119,6 +120,18 @@ fn entry_row<'a>(app: &'a App, entry: &'a MenuEntry, marked: bool) -> Element<'a
     };
 
     let picture = match entry {
+        MenuEntry::Item {
+            checked: Some(on),
+            message: Message::ToggleTag(tag),
+            ..
+        } => {
+            let colour = tags::colour(app, tag);
+            if *on {
+                tags::ticked(colour, side)
+            } else {
+                tags::small_dot(colour, side)
+            }
+        }
         MenuEntry::Item {
             checked: Some(true),
             ..

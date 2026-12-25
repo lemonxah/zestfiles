@@ -13,6 +13,7 @@ pub mod properties;
 mod rename;
 mod sheet;
 mod shorten;
+mod tag;
 
 use crate::app::App;
 use crate::app::dialog::Dialog;
@@ -42,5 +43,6 @@ pub fn view<'a>(app: &'a App, dialog: &'a Dialog) -> Element<'a> {
         Dialog::BookmarkName { uri, name } => name::bookmark(app, uri, name),
         Dialog::Properties(state) => properties::view(app, state),
         Dialog::Preferences(state) => preferences::view(app, state),
+        Dialog::Tag(state) => tag::view(app, state),
     }
 }

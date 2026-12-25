@@ -4975,6 +4975,7 @@ dependencies = [
  "image",
  "resvg",
  "tempfile",
+ "xattr",
  "zbus",
  "zestfiles-core",
  "zestfiles-dnd",

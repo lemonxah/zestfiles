@@ -78,6 +78,7 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a> {
             )],
         ),
         page.group("Places", vec![places(page)]),
+        page.group("Tags", vec![super::tags::list(page)]),
         page.group("Servers", vec![servers(page)]),
     ]
     .into()

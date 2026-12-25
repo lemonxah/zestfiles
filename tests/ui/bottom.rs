@@ -1156,9 +1156,9 @@ fn tags_and_the_git_state_belong_to_the_file() {
         ..Repository::default()
     });
     pick(&mut screen, &["alpha.txt"]);
-    assert!(screen.shows("red") && screen.shows("work"));
+    assert!(screen.shows("Red") && screen.shows("work"));
     assert_eq!(detail(&mut screen, "Git").as_deref(), Some("Modified"));
-    let red = screen.text_at("red");
+    let red = screen.text_at("Red");
     let dot = pixel(&mut screen, Point::new(red.x - 8.0, red.center().y));
     assert!(dot.r > 0.7 && dot.r > dot.g * 1.5, "{dot:?}");
     pick(&mut screen, &["beta.txt"]);

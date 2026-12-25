@@ -65,6 +65,10 @@ pub enum JobSpec {
         sources: Vec<PathBuf>,
     },
     Mode(Vec<ModeChange>),
+    Retag {
+        change: tags::Change,
+        known: Vec<PathBuf>,
+    },
     Undo(Box<Record>),
     Redo(Box<Record>),
 }
@@ -227,7 +231,7 @@ pub enum Effect {
     Details(Box<Entry>, Control),
     Facts(Vec<Entry>, Control),
     Checksums(PathBuf, Control),
-    ToggleTag(Vec<PathBuf>, String),
+    Tag(Vec<PathBuf>, tags::Change),
     PreferencesLists,
     ImportThunar,
     Notify {
@@ -830,6 +834,21 @@ fn job(id: JobId, spec: JobSpec, control: &Control, answers: &Answers, env: &Env
             }
             done
         }
+        JobSpec::Retag { change, known } => {
+            match tags::change_everywhere(&env.home, &known, &change, control, &progress) {
+                Ok(changed) => JobDone {
+                    touched: changed.paths,
+                    failed: changed
+                        .failed
+                        .into_iter()
+                        .map(|(path, error)| (path, error.to_string()))
+                        .collect(),
+                    cancelled: changed.cancelled,
+                    ..empty_done()
+                },
+                Err(error) => failed(error),
+            }
+        }
         JobSpec::Undo(record) => revert(undo::undo_with(&env.trash, *record, control)),
         JobSpec::Redo(record) => revert(undo::redo_with(&env.trash, *record, control)),
     };
@@ -864,7 +883,12 @@ fn list(location: &Location, control: &Control, env: &Env) -> Result<Listing, Er
             Ok(listing)
         }
         Location::Recent => Ok(plain(places::read_recent(&env.recent_file, 200)?)),
-        Location::Tag(tag) => Ok(plain(tags::find(&env.home, tag, control)?)),
+        Location::Tag(tag) => Ok(plain(tags::find(
+            &env.home,
+            &env.trash.folders(),
+            tag,
+            control,
+        )?)),
         Location::Network => Ok(plain(Vec::new())),
         Location::Search { root, .. } => Ok(plain(entry::list(root, control)?)),
     }
@@ -1415,15 +1439,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
                 )));
             }
         }
-        Effect::ToggleTag(paths, tag) => {
-            let paths: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
-            match tags::toggle(&paths, &tag) {
-                Ok(_) => loaded(Loaded::Changed(
-                    paths.iter().map(|path| path.to_path_buf()).collect(),
-                )),
-                Err(error) => launched(Err(error)),
-            }
-        }
+        Effect::Tag(paths, change) => loaded(crate::app::tags::change(paths, &change)),
         Effect::PreferencesLists => emit(Message::Dialog(DialogMessage::PreferencesLists {
             themes: theme::available(&env.themes)
                 .into_iter()

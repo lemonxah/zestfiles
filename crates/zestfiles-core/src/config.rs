@@ -5,6 +5,7 @@ mod store;
 use crate::actions::Action;
 use crate::format::{DateStyle, Units};
 use crate::network::Server;
+use crate::tags::Tags;
 use crate::view::{GroupKey, Sort, SortKey};
 use crate::{Error, IoContext, Result};
 use serde::{Deserialize, Serialize};
@@ -339,6 +340,7 @@ pub struct Config {
     pub keys: BTreeMap<String, Vec<String>>,
     pub servers: Vec<Server>,
     pub actions: Vec<Action>,
+    pub tags: Tags,
 }
 
 impl Config {
@@ -401,6 +403,8 @@ impl Config {
         );
         remove_repeats(&mut interface.sections);
         remove_repeats(&mut interface.toolbar);
+
+        self.tags.normalise();
 
         for action in &mut self.actions {
             action.min = action.min.min(i64::MAX as usize);
@@ -487,6 +491,7 @@ pub fn example() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tags::{Colour, Tag};
     use std::fs;
     use std::os::unix::fs::{PermissionsExt, symlink};
     use tempfile::tempdir;
@@ -652,6 +657,16 @@ uri = "sftp://web"
                     ..Action::default()
                 },
             ],
+            tags: Tags(vec![
+                Tag {
+                    name: "to do".into(),
+                    colour: Colour::Accent,
+                },
+                Tag {
+                    name: "größe".into(),
+                    colour: Colour::parse("#3daee9").unwrap(),
+                },
+            ]),
         }
     }
 

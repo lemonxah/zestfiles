@@ -121,6 +121,9 @@ impl App {
             self.effects.push(Effect::ClearClipboard);
         }
 
+        if let JobSpec::Retag { change, .. } = &job.spec {
+            self.follow_tag(change);
+        }
         let folders: Vec<PathBuf> = folders.into_iter().collect();
         self.reload_showing(&folders, &done.targets);
         self.effects.push(Effect::LoadPlaces);
@@ -177,6 +180,10 @@ impl App {
             (JobSpec::Redo(record), _) => {
                 self.toast(ToastKind::Success, format!("Redid {}", record.label));
             }
+            (JobSpec::Retag { change, .. }, _) => self.toast(
+                ToastKind::Success,
+                super::tags::result(change, done.touched.len()),
+            ),
             (JobSpec::Extract { .. }, _) if self.config.behaviour.open_extracted => {
                 self.go_to_archive_result(&done.targets);
             }
@@ -498,6 +505,7 @@ impl App {
                 self.toast(ToastKind::Info, text);
                 self.effects.push(Effect::LoadDevices);
             }
+            Loaded::Tagged { files, problems } => self.tagged(files, &problems),
         }
     }
 

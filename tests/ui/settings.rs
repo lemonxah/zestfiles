@@ -20,6 +20,7 @@ use zestfiles_core::config::{
 use zestfiles_core::format::{DateStyle, Units};
 use zestfiles_core::keymap::Command;
 use zestfiles_core::network::Server;
+use zestfiles_core::tags::{Colour, Tag};
 use zestfiles_core::theme::Theme;
 use zestfiles_core::view::Sort;
 
@@ -180,7 +181,7 @@ macro_rules! fields {
 
 fn fields(config: &Config) -> Vec<(String, String)> {
     let mut list = Vec::new();
-    fields!(list, "", config, Config { keys, servers, actions; appearance, behaviour, view, interface });
+    fields!(list, "", config, Config { keys, servers, actions, tags; appearance, behaviour, view, interface });
     fields!(
         list,
         "appearance.",
@@ -394,6 +395,9 @@ const CONTROLS: &[(PreferencesPage, &str, Use)] = &[
         screen.write("Files");
         input(screen, "servers:address", "smb://server/files");
         screen.click("Add server");
+    }),
+    (PreferencesPage::Sidebar, "tags", |screen, name| {
+        click(screen, &format!("{name}:0:down"));
     }),
     (PreferencesPage::Toolbar, "interface.toolbar-labels", toggle),
     (
@@ -1673,6 +1677,13 @@ fn crowded(theme: &str, font: f32) -> Config {
         command: "sh -c \"echo %F\" ".repeat(30),
         ..Action::default()
     });
+    config.tags.insert(
+        0,
+        Tag {
+            name: "Long name ".repeat(25).trim().into(),
+            colour: Colour::Accent,
+        },
+    );
     config
 }
 

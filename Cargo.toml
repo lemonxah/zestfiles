@@ -48,3 +48,4 @@ zestfiles-dnd = { path = "crates/zestfiles-dnd" }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 iced_test = "0.14.0"
 tempfile = "3.27.0"
+xattr = "1.7.0"

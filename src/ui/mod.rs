@@ -25,6 +25,7 @@ pub mod strip;
 pub mod style;
 pub mod symbols;
 pub mod tabs;
+pub mod tags;
 pub mod toasts;
 pub mod toolbar;
 mod weight;

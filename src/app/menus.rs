@@ -62,7 +62,7 @@ pub fn item(label: impl Into<String>, icon: &'static str, message: Message) -> M
     }
 }
 
-fn check(label: impl Into<String>, checked: bool, message: Message) -> MenuEntry {
+pub(super) fn check(label: impl Into<String>, checked: bool, message: Message) -> MenuEntry {
     MenuEntry::Item {
         label: label.into(),
         icon: "",
@@ -76,14 +76,14 @@ fn check(label: impl Into<String>, checked: bool, message: Message) -> MenuEntry
 }
 
 impl MenuEntry {
-    fn when(mut self, condition: bool) -> Self {
+    pub(super) fn when(mut self, condition: bool) -> Self {
         if let Self::Item { enabled, .. } = &mut self {
             *enabled &= condition;
         }
         self
     }
 
-    fn dangerous(mut self) -> Self {
+    pub(super) fn dangerous(mut self) -> Self {
         if let Self::Item { danger, .. } = &mut self {
             *danger = true;
         }
@@ -334,29 +334,6 @@ impl App {
             self.entry_for(Command::MoveToOtherPane)
                 .when(split && writable),
         ]
-    }
-
-    fn tag_menu(&self, selected: &[&Entry]) -> MenuEntry {
-        let pane = self.pane();
-        MenuEntry::Submenu {
-            label: "Tags".into(),
-            icon: "tag",
-            entries: zestfiles_core::tags::COLOURS
-                .iter()
-                .map(|colour| {
-                    let on = selected.iter().all(|entry| {
-                        pane.tags
-                            .get(&entry.path)
-                            .is_some_and(|tags| tags.iter().any(|tag| tag == colour))
-                    });
-                    check(
-                        title_case(colour),
-                        on,
-                        Message::ToggleTag((*colour).to_string()),
-                    )
-                })
-                .collect(),
-        }
     }
 
     fn open_with_menu(&self, selected: &[&Entry]) -> MenuEntry {
@@ -816,7 +793,7 @@ impl App {
                     Message::CopyText(host.uri.clone()),
                 ));
             }
-            SidebarItem::Tag(_) => {}
+            SidebarItem::Tag(tag) => entries.extend(self.sidebar_tag_menu(tag)),
             SidebarItem::Folder(folder) => {
                 let uri = places::Bookmark::for_path(folder).uri;
                 let known = self.sidebar.bookmarks.iter().any(|known| known.uri == uri);

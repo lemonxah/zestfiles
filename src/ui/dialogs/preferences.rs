@@ -4,6 +4,7 @@ mod behaviour;
 mod page;
 mod shortcuts;
 mod sidebar;
+mod tags;
 mod toolbar;
 mod view;
 

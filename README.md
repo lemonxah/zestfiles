@@ -17,7 +17,7 @@ A file browser for Wayland, written in Rust with iced. The interface is small, s
 - Network: SMB, SFTP, NFS, FTP, FTPS and WebDAV servers, and phones with MTP
 - Properties with permissions, owner and checksums (MD5, SHA-1, SHA-256, BLAKE3)
 - Own commands in the context menu, with import from Thunar
-- Colour tags, new files from templates, and git status in lists
+- Tags with own names and colours, new files from templates, and git status in lists
 - Shortcuts for every command can be changed
 - Settings, themes and icon themes are read again when their files change
 
@@ -326,6 +326,25 @@ Each block adds a command to the context menu. See [Own commands](#own-commands)
 | `shortcut` | `""` | Shortcut, such as `"Ctrl+Alt+R"` |
 | `terminal` | `false` | Run it in the terminal |
 
+### `[[tags]]`
+
+Each block is a tag in the menu of files and in the sidebar. Without any block there are seven tags: `red`, `orange`, `yellow`, `green`, `blue`, `purple` and `grey`. The first block replaces them. `tags = []` before the first group leaves the list empty. See [Tagging files](#tagging-files).
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `name` | `""` | Name of the tag, up to 255 bytes and without commas. Needed |
+| `colour` | `"grey"` | `red`, `orange`, `yellow`, `green`, `blue`, `purple`, `grey`, `accent`, or a value such as `"#3daee9"` |
+
+```toml
+[[tags]]
+name = "to do"
+colour = "accent"
+
+[[tags]]
+name = "invoice 2026"
+colour = "#3daee9"
+```
+
 ## Own commands
 
 ```toml
@@ -355,6 +374,20 @@ The command is run by `sh` in the current folder. These placeholders are replace
 Values are quoted for the shell, with or without quotes around the placeholder. In the menu of the folder itself, the folder is the only item. A command is refused when a placeholder stands where a file name could be run as code, for example inside `$(( ))`.
 
 The preferences window can import the custom actions of Thunar from `~/.config/Thunar/uca.xml`.
+
+## Tagging files
+
+The Tags menu of the selected files lists the [tags of the settings](#tags). A tag that all selected files have is ticked. Choosing it takes it off, choosing another one puts it on all of them. "New tag" at the end asks for a name and a colour and puts the tag on the files.
+
+A click on a tag in the sidebar lists its files in the home folder, without those in the trash. The menu of a tag there and the sidebar page of the preferences edit, add and remove tags.
+
+- Renaming a tag also renames it on the files, unless "Rename it on the files" is switched off
+- Removing a tag takes it off the list. The files keep it, unless "Remove it from the files" is chosen
+- Both work on files in the home folder and on those shown in open tabs. Links in the home folder are not followed. Files elsewhere keep the tag as it was
+- Tags of other programs, such as Dolphin, are shown in the menu and the preview panel of the files that have them, with a grey dot. The menu takes them off. They stay as they are when other tags of the file change
+- A name cannot contain a comma, because commas separate the tags of a file, and no line breaks. It can have 255 bytes, which is fewer letters in scripts that need several bytes for a letter
+- Upper and lower case are different. The seven standard tags are stored in lower case and shown with a capital
+- Changes to tags cannot be undone with `Ctrl+Z`
 
 ## Themes
 
@@ -478,7 +511,7 @@ dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP
 | `~/.local/share/recently-used.xbel` | Recent files, shared with GTK programs |
 | `~/.local/share/Trash` | Trash, shared with other programs |
 
-Tags are stored in the extended attribute `user.xdg.tags` of each file.
+Tags are stored in the extended attribute `user.xdg.tags` of each file, separated by commas. Dolphin uses the same attribute.
 
 ## Build and test
 
@@ -503,7 +536,7 @@ just test
 - Made for Wayland. The clipboard needs a compositor with the data control protocol
 - Interface in English only
 - AFP servers cannot be opened
-- Tags need a file system with extended attributes
+- Tags need a file system with extended attributes, which FAT and most network addresses do not have. A message says so
 - Undo does not bring back files that were deleted permanently
 - A window has at most 100 tabs
 - The activation token of other programs is passed on, but new windows do not use it. The compositor decides about the focus

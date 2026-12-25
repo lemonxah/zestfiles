@@ -13,4 +13,5 @@ mod settings;
 mod sidebar;
 mod start;
 mod support;
+mod tags;
 mod top;

@@ -17,6 +17,7 @@ pub mod panes;
 pub mod pointer;
 mod sidebar;
 mod tabs;
+pub mod tags;
 pub mod toolbar;
 
 use crate::ui::icons::Icons;
@@ -535,13 +536,7 @@ impl App {
                 self.menu = None;
                 self.set_view_default();
             }
-            Message::ToggleTag(tag) => {
-                self.menu = None;
-                let paths = self.pane().selected_paths();
-                if !paths.is_empty() {
-                    self.effects.push(Effect::ToggleTag(paths, tag));
-                }
-            }
+            Message::ToggleTag(tag) => self.toggle_tag(tag),
             Message::Restore(items) => {
                 self.menu = None;
                 self.start_job(JobSpec::Restore(items));
