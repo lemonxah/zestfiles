@@ -2,7 +2,7 @@
 %{!?cargo_target:%global cargo_target target}
 
 Name:           zestfiles
-Version:        0.1.1
+Version:        0.1.2
 Release:        1%{?dist}
 Summary:        File browser for Wayland desktops
 
