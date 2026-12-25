@@ -2,7 +2,7 @@ use crate::app::chooser::ChooserMessage;
 use crate::app::effect::{Effect, Emit, Env, Runtime};
 use crate::app::message::{DragMessage, DropZone, Message};
 use crate::app::windows::{self, WindowMessage};
-use crate::app::{App, Start, ids};
+use crate::app::{App, Start, ids, keys};
 use crate::drag_icon;
 use crate::native_drag::NativeDrag;
 use crate::ui;
@@ -42,12 +42,13 @@ pub fn translate(event: &Event, status: event::Status, id: window::Id) -> Option
         Event::Keyboard(keyboard::Event::KeyPressed {
             key,
             modified_key,
+            physical_key,
             modifiers,
             text,
             ..
         }) if status == event::Status::Ignored || *key == Key::Named(Named::Escape) => {
             Some(Message::Key {
-                key: key.clone(),
+                key: keys::on_layout(key, *physical_key, *modifiers),
                 modified: modified_key.clone(),
                 modifiers: *modifiers,
                 text: text.as_ref().map(ToString::to_string),

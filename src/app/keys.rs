@@ -1,4 +1,4 @@
-use iced::keyboard::key::Named;
+use iced::keyboard::key::{Named, Physical};
 use iced::keyboard::{Key, Modifiers};
 use zestfiles_core::keymap::Shortcut;
 use zestfiles_core::selection::Motion;
@@ -34,6 +34,18 @@ fn named(key: Named) -> Option<String> {
             Named::F10 => "F10",
             Named::F11 => "F11",
             Named::F12 => "F12",
+            Named::F13 => "F13",
+            Named::F14 => "F14",
+            Named::F15 => "F15",
+            Named::F16 => "F16",
+            Named::F17 => "F17",
+            Named::F18 => "F18",
+            Named::F19 => "F19",
+            Named::F20 => "F20",
+            Named::F21 => "F21",
+            Named::F22 => "F22",
+            Named::F23 => "F23",
+            Named::F24 => "F24",
             _ => return None,
         }
         .into(),
@@ -49,6 +61,14 @@ fn text(key: &Key) -> Option<String> {
     }
 }
 
+pub fn on_layout(key: &Key, physical: Physical, modifiers: Modifiers) -> Key {
+    let held = modifiers.control() || modifiers.alt() || modifiers.logo();
+    match key.to_latin(physical) {
+        Some(letter) if held => Key::Character(letter.to_string().into()),
+        _ => key.clone(),
+    }
+}
+
 pub fn shortcuts(key: &Key, modified: &Key, modifiers: Modifiers) -> Vec<Shortcut> {
     let make = |key: String, shift: bool| Shortcut {
         ctrl: modifiers.control(),
@@ -58,12 +78,14 @@ pub fn shortcuts(key: &Key, modified: &Key, modifiers: Modifiers) -> Vec<Shortcu
         key,
     };
     let mut found = Vec::new();
+    let same = key == modified;
     if let Some(key) = text(key) {
         found.push(make(key, modifiers.shift()));
     }
     if modifiers.shift()
         && let Key::Character(symbol) = modified
-        && !symbol.chars().any(char::is_alphanumeric)
+        && !symbol.chars().any(char::is_alphabetic)
+        && !(same && symbol.chars().any(char::is_numeric))
     {
         found.push(make(symbol.to_string(), false));
     }
@@ -115,6 +137,21 @@ mod tests {
         assert!(found[0].shift);
         assert_eq!(found[1].key, "+");
         assert!(!found[1].shift);
+    }
+
+    #[test]
+    fn every_function_key_that_a_setting_can_name_is_read() {
+        let keys = [
+            (Named::F1, "F1"),
+            (Named::F12, "F12"),
+            (Named::F13, "F13"),
+            (Named::F24, "F24"),
+        ];
+        for (key, name) in keys {
+            let key = Key::Named(key);
+            let wanted = Shortcut::parse(name).unwrap();
+            assert_eq!(shortcuts(&key, &key, Modifiers::empty()), [wanted]);
+        }
     }
 
     #[test]

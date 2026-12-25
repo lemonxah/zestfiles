@@ -594,7 +594,7 @@ This can also be written as `sort = { key = "size" }` in `[view]`.
 
 Each line gives a command its shortcuts and replaces the default ones: `reload = ["F5", "Ctrl+R"]`, or `reload = "F5"` for one. An empty list removes them. The commands are in the [table of shortcuts](#shortcuts).
 
-A shortcut is a key with any of `Ctrl`, `Alt`, `Shift` and `Super` before it, joined with `+`. Keys are letters, digits, symbols, `F1` to `F12`, and names such as `Enter`, `Escape`, `Space`, `Delete`, `Home`, `PageUp` and `Left`.
+A shortcut is a key with any of `Ctrl`, `Alt`, `Shift` and `Super` before it, joined with `+`. Keys are letters, digits, symbols, `F1` to `F24`, and names such as `Enter`, `Escape`, `Space`, `Delete`, `Home`, `PageUp` and `Left`. While the keyboard is set to another alphabet, a shortcut with a letter or digit is on the key that has it on an English keyboard. Where digits need `Shift`, press it too for a shortcut with a digit.
 
 ### `[[servers]]`
 
