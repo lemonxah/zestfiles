@@ -1106,13 +1106,20 @@ fn hostile_zip_and_rar_archives_stay_inside() {
                 None,
                 &Control::default(),
                 &quiet,
-            )
-            .unwrap();
-            let bad = &report.created[0];
+            );
             assert_eq!(fs::read(&victim).unwrap(), b"precious");
             assert_eq!(names_in(&base.path().join("victim")), ["file"]);
             assert_eq!(names_in(base.path()), ["area", "victim"]);
             assert_eq!(names_in(&base.path().join("area")), ["deep"]);
+            let report = match report {
+                Ok(report) => report,
+                Err(error) => {
+                    assert!(tools.seven_zip.is_some(), "{error}");
+                    assert!(names_in(&area).iter().all(|name| name.starts_with("bad.")));
+                    continue;
+                }
+            };
+            let bad = &report.created[0];
             assert_eq!(fs::read(bad.join("ok.txt")).unwrap(), b"fine");
             for entry in walkdir::WalkDir::new(bad) {
                 let entry = entry.unwrap();
@@ -1310,6 +1317,25 @@ fn split_archives_open_from_any_part_and_need_the_first() {
             unpack(&second, Destination::Here).unwrap_err().to_string(),
             format!("The first part, {name}.001, is missing")
         );
+    }
+}
+
+#[test]
+fn names_in_utf8_without_a_mark_are_kept() {
+    if !has(&["7z"]) {
+        return;
+    }
+    for host in [0, 3] {
+        let base = folder();
+        let sample = Sample {
+            host,
+            ..Sample::file("日本/é.txt".as_bytes(), b"1")
+        };
+        let archive = write(base.path(), "a.zip", build_zip(&[sample]));
+        assert_eq!(paths(&contents(&archive)), ["日本/é.txt"]);
+        let created = unpack(&archive, Destination::Here).unwrap();
+        assert_eq!(created, [base.path().join("日本")]);
+        assert_eq!(names_in(&created[0]), ["é.txt"]);
     }
 }
 

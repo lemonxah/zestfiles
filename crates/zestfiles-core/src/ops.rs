@@ -670,9 +670,9 @@ mod tests {
         assert_clean(&outcome);
         assert_eq!(outcome.changes, [copied(&source, &target)]);
         assert_eq!(outcome.targets, std::slice::from_ref(&target));
+        let metadata = lstat(&target).unwrap();
         assert_eq!(text(&target), "hello");
         assert_eq!(mode(&target), 0o440);
-        let metadata = lstat(&target).unwrap();
         assert_eq!(at(metadata.mtime(), metadata.mtime_nsec()), modified);
         assert_eq!(at(metadata.atime(), metadata.atime_nsec()), read);
         if has_xattr {

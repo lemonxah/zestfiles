@@ -137,9 +137,11 @@ impl Work<'_> {
                 let mut command = tool::command(self.tools.seven_zip()?);
                 command
                     .args(["x", "-y", "-aou", "-snld", "-spd", "-bso0", "-bsp0"])
-                    .arg(format!("-x!{}", listing::BOOT_FOLDER))
-                    .arg("--")
-                    .arg(self.archive);
+                    .arg(format!("-x!{}", listing::BOOT_FOLDER));
+                if self.format == Format::Zip {
+                    command.arg("-mcp=65001");
+                }
+                command.arg("--").arg(self.archive);
                 input = listing::password_input(self.password);
                 command
             }

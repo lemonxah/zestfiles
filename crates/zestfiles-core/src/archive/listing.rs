@@ -206,7 +206,7 @@ fn with_bsdtar(tools: &Tools, path: &Path, control: &Control) -> Result<Details>
     let mut source = std::ffi::OsString::from("@");
     source.push(path);
     command
-        .args(["--passphrase", "-", "-cf", "-", "--format=mtree"])
+        .args(["-cf", "-", "--format=mtree"])
         .args(["--options", "!all,type,size,time"])
         .arg(source);
     let output = run(&mut command, path, None, control)?;
