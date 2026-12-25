@@ -1,7 +1,7 @@
 use super::tool::{self, Failure, Tools};
 use super::{Format, Item, Listing, names, zip};
 use crate::entry::display_name;
-use crate::process::{self, Output};
+use crate::process::{self, Limits, Output};
 use crate::{Control, Error, IoContext, Result};
 use chrono::{Local, NaiveDateTime, TimeZone};
 use std::fs;
@@ -10,6 +10,8 @@ use std::process::Command;
 use std::time::SystemTime;
 
 const PROBE_LIMIT: u64 = 256 << 20;
+const LISTING_MEMORY: u64 = 4 << 30;
+const NO_MEMORY: [&str; 2] = ["Out of memory", "allocate required memory"];
 pub(super) const BOOT_FOLDER: &str = "[BOOT]";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -190,15 +192,43 @@ fn run(
     if output.success {
         return Ok(output);
     }
-    let program = display_name(Path::new(command.get_program()));
-    Err(Failure {
-        program: &program,
+    Err(failure(command, path, password, &output))
+}
+
+fn failure(command: &Command, path: &Path, password: Option<&str>, output: &Output) -> Error {
+    Failure {
+        program: &display_name(Path::new(command.get_program())),
         archive: &display_name(path),
         folder: path,
         has_password: password.is_some(),
         creating: false,
     }
-    .describe(&output))
+    .describe(output)
+}
+
+fn print_items(
+    command: &mut Command,
+    path: &Path,
+    password: Option<&str>,
+    control: &Control,
+) -> Result<String> {
+    let limits = Limits {
+        memory: Some(LISTING_MEMORY),
+        ..Limits::default()
+    };
+    let input = password_input(password);
+    let output = process::capture_within(command, input.as_deref(), control, limits)?;
+    if output.success {
+        return Ok(output.stdout_text());
+    }
+    let message = output.stderr_text();
+    if output.cut || NO_MEMORY.iter().any(|text| message.contains(text)) {
+        return Err(Error::Invalid(format!(
+            "{} has too many items to be listed",
+            display_name(path)
+        )));
+    }
+    Err(failure(command, path, password, &output))
 }
 
 fn with_bsdtar(tools: &Tools, path: &Path, control: &Control) -> Result<Details> {
@@ -209,9 +239,9 @@ fn with_bsdtar(tools: &Tools, path: &Path, control: &Control) -> Result<Details>
         .args(["-cf", "-", "--format=mtree"])
         .args(["--options", "!all,type,size,time"])
         .arg(source);
-    let output = run(&mut command, path, None, control)?;
+    let text = print_items(&mut command, path, None, control)?;
     Ok(Details {
-        items: parse_mtree(&output.stdout_text()),
+        items: parse_mtree(&text),
         ..Details::default()
     })
 }
@@ -224,8 +254,8 @@ fn with_seven_zip(
 ) -> Result<Details> {
     let mut command = tool::command(tools.seven_zip()?);
     command.args(["l", "-slt", "-spd", "--"]).arg(path);
-    let output = run(&mut command, path, password, control)?;
-    Ok(parse_seven_zip(&output.stdout_text()))
+    let text = print_items(&mut command, path, password, control)?;
+    Ok(parse_seven_zip(&text))
 }
 
 fn with_unrar(
@@ -238,8 +268,7 @@ fn with_unrar(
     command
         .args(["lt", if password.is_some() { "-p" } else { "-p-" }, "--"])
         .arg(path);
-    let output = run(&mut command, path, password, control)?;
-    let text = output.stdout_text();
+    let text = print_items(&mut command, path, password, control)?;
     let refused = text.lines().any(|line| {
         line.ends_with(" is not RAR archive") && !line.trim_start().starts_with("Name: ")
     });
