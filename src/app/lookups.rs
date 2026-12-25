@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::thread;
 use std::time::Duration;
+use zestfiles_core::common::is_writable;
 use zestfiles_core::entry::{self, Entry, display_name};
 use zestfiles_core::nav::{self, Input, Location};
 use zestfiles_core::{Error, archive, ops};
@@ -75,7 +76,12 @@ pub enum Next {
     Unpacked(PaneId),
 }
 
-pub type Opened = (Entry, Option<PathBuf>);
+#[derive(Clone, Debug)]
+pub struct Opened {
+    pub entry: Entry,
+    pub archive: Option<PathBuf>,
+    pub locked: bool,
+}
 
 #[derive(Clone, Debug)]
 pub enum Answer {
@@ -228,8 +234,14 @@ impl Lookup {
                     .iter()
                     .map(|file| {
                         env.outside.visit(&file.path);
-                        let opens = archive::opens_as_folder(&file.path);
-                        (file.clone(), opens.then(|| first_part(&file.path)))
+                        let archive =
+                            archive::opens_as_folder(&file.path).then(|| first_part(&file.path));
+                        let folder = archive.as_deref().and_then(Path::parent);
+                        Opened {
+                            locked: folder.is_some_and(|folder| !is_writable(folder)),
+                            entry: file.clone(),
+                            archive,
+                        }
                     })
                     .collect(),
             ),

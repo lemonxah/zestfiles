@@ -296,7 +296,7 @@ Limits:
 - Archives are read-only here. Nothing can be added, renamed or deleted in them, and items in them have no tags, bookmarks or own commands
 - Copied items can be pasted when "Copy" has finished extracting them, and until the window is closed. The private folder is removed then, also when a program still shows a file from it. "Paste as link" does not work with them
 - Launchers and web links in an archive are extracted and then ask like others. Programs and scripts in an archive are not run
-- With `archives = "extract"`, archives in the trash are browsed. "Extract here" is grey for them and for archives in a read-only folder
+- With `archives = "extract"`, archives in the trash and in a read-only folder are browsed. "Extract here" is grey for them
 - Items of up to 256 MiB can be dragged to other programs. For larger ones use "Extract to"
 - Files of up to 8 MiB are shown in the preview and the large preview. In formats other than zip and ISO, the archive itself can have up to 64 MiB
 - The password of an archive is asked once and forgotten when no tab shows the archive. Dragging to other programs works after it was entered

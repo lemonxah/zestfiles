@@ -657,6 +657,31 @@ fn an_archive_in_the_trash_is_not_extracted_there() {
 }
 
 #[test]
+fn an_archive_in_a_read_only_folder_is_browsed_instead_of_extracted() {
+    let mut config = plain();
+    config.behaviour.archives = Archives::Extract;
+    let mut screen = Screen::with(config, |home| {
+        files(home);
+        fs::create_dir(home.join("Locked")).unwrap();
+        fs::copy(home.join("bundle.zip"), home.join("Locked/locked.zip")).unwrap();
+        lock(&home.join("Locked"));
+    });
+    let folder = screen.path("Locked");
+    go(&mut screen, Location::Path(folder.clone()));
+    if !screen.app.pane().writable {
+        screen.open_file("locked.zip");
+        assert!(inside(&screen).is_some());
+        assert_eq!(screen.names(), ["docs", "top.txt"]);
+        assert!(screen.app.jobs.is_empty() && screen.app.dialogs.is_empty());
+        assert!(screen.toasts().is_empty(), "{:?}", screen.toasts());
+        screen.key("alt+up");
+        screen.open_file("locked.zip");
+    }
+    unlock(&folder);
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+}
+
+#[test]
 fn archives_in_recent_are_extracted_in_their_own_folder() {
     let mut screen = Screen::with(plain(), |home| {
         sample(home);

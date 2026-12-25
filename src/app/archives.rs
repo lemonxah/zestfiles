@@ -7,6 +7,7 @@ use super::menu::MenuEntry;
 use super::message::{DropAction, FailureKind, JobDone, JobId, Loaded, OpenIn, PaneId};
 use super::pane::{Pane, Status};
 use super::{App, ToastKind, ids, lookups};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use zestfiles_core::archive::{self, Choice, Destination};
 use zestfiles_core::clipboard::Files;
@@ -502,8 +503,8 @@ impl App {
 
     pub(super) fn sort_archives(&mut self, files: Vec<Entry>, next: Next) {
         if files.is_empty() || self.config.behaviour.archives == Archives::Open {
-            let files = files.into_iter().map(|file| (file, None)).collect();
-            self.archives_found(files, next);
+            self.open_files(files);
+            self.archives_found(Vec::new(), next);
         } else {
             self.look_up(Lookup::Archives { files, next });
         }
@@ -512,24 +513,32 @@ impl App {
     pub(super) fn archives_found(&mut self, found: Vec<Opened>, next: Next) {
         let mut files = Vec::new();
         let mut archives: Vec<PathBuf> = Vec::new();
-        for (file, archive) in found {
-            match archive {
+        let mut locked: HashSet<PathBuf> = HashSet::new();
+        for found in found {
+            match found.archive {
                 Some(archive) if archives.contains(&archive) => {}
-                Some(archive) => archives.push(archive),
-                None => files.push(file),
+                Some(archive) => {
+                    if found.locked {
+                        locked.insert(archive.clone());
+                    }
+                    archives.push(archive);
+                }
+                None => files.push(found.entry),
             }
         }
         self.open_files(files);
         match next {
             Next::Open { from, folders } => {
-                let trashed = archives.iter().any(|file| self.is_in_trash(file));
-                let folders = folders.into_iter().map(Location::Path);
-                if self.config.behaviour.archives == Archives::Extract && !trashed {
-                    self.extract(archives, &Destination::OwnFolder);
-                    self.open_places(folders, &from);
-                } else {
-                    self.open_places(folders.chain(archives.into_iter().map(browse)), &from);
+                let extracts = self.config.behaviour.archives == Archives::Extract;
+                let (extracted, browsed): (Vec<_>, Vec<_>) =
+                    archives.into_iter().partition(|file| {
+                        extracts && !locked.contains(file) && !self.is_in_trash(file)
+                    });
+                if !extracted.is_empty() {
+                    self.extract(extracted, &Destination::OwnFolder);
                 }
+                let folders = folders.into_iter().map(Location::Path);
+                self.open_places(folders.chain(browsed.into_iter().map(browse)), &from);
             }
             Next::Unpacked(id) => self.browse_unpacked(id, archives),
         }

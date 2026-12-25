@@ -48,11 +48,7 @@ fn odd_names_in_a_tar_are_listed_and_unpacked() {
     .into_iter()
     .enumerate()
     {
-        let archive = write(
-            base.path(),
-            "odd.tar",
-            build_tar(&[tar_file(name, b"12")]),
-        );
+        let archive = write(base.path(), "odd.tar", build_tar(&[tar_file(name, b"12")]));
         let items = contents(&archive);
         assert_eq!(paths(&items), [name]);
         assert_eq!(items[0].size, 2);
