@@ -1022,6 +1022,7 @@ fn an_archive_password_can_be_wrong_and_is_hidden() {
             destination: Destination::Here,
         },
         password: String::new(),
+        shown: false,
         wrong: true,
         busy: false,
     }));
@@ -1039,6 +1040,100 @@ fn connect(screen: &Screen) -> &Connect {
     match top(screen) {
         Dialog::Connect(connect) => connect,
         other => panic!("{other:?}"),
+    }
+}
+
+fn asks_for_password(name: &str) -> Screen {
+    let mut screen = match name {
+        "drive" => unlock_dialog(),
+        _ => Screen::new(),
+    };
+    match name {
+        "archive" => {
+            let archive = screen.path("photos.zip");
+            screen.app.dialogs.push(Dialog::Password(Password {
+                purpose: PasswordFor::Extract {
+                    archive,
+                    destination: Destination::Here,
+                },
+                password: String::new(),
+                shown: false,
+                wrong: false,
+                busy: false,
+            }));
+        }
+        "server" => {
+            screen.command(Command::ConnectServer);
+            pick(&mut screen, "Ask when needed", 2, 3);
+        }
+        "new archive" => {
+            screen.select(&["alpha.txt"]);
+            screen.command(Command::Compress);
+        }
+        _ => {}
+    }
+    screen
+}
+
+fn password_fields(name: &str) -> Vec<(Id, Id)> {
+    let first = (ids::dialog_secret(), ids::dialog_show());
+    match name {
+        "drive" | "archive" => vec![(ids::dialog(), ids::dialog_show())],
+        "new archive" => vec![first, (ids::dialog_repeat(), ids::dialog_show_repeat())],
+        _ => vec![first],
+    }
+}
+
+#[test]
+fn a_typed_password_is_shown_and_hidden_on_request() {
+    for name in ["drive", "archive", "server", "new archive"] {
+        let mut screen = asks_for_password(name);
+        for (field, button) in password_fields(name) {
+            fill(&mut screen, field.clone(), "hunter");
+            assert!(screen.shows("••••••") && !screen.shows("hunter"), "{name}");
+            screen.click_id(button.clone());
+            assert!(screen.shows("hunter") && !screen.shows("••••••"), "{name}");
+            assert_eq!(focused(&mut screen), Some(field.clone()), "{name}");
+            screen.write("2");
+            assert!(screen.shows("hunter2"), "{name}");
+            screen.key("tab");
+            assert_eq!(focused(&mut screen), Some(button.clone()), "{name}");
+            screen.key("space");
+            assert!(
+                screen.shows("•••••••") && !screen.shows("hunter2"),
+                "{name}"
+            );
+            assert_eq!(focused(&mut screen), Some(button), "{name}");
+            fill(&mut screen, field, "");
+        }
+    }
+}
+
+#[test]
+fn a_new_dialog_hides_the_password_again() {
+    for name in ["drive", "archive", "server", "new archive"] {
+        let mut screen = asks_for_password(name);
+        let (field, button) = password_fields(name).remove(0);
+        fill(&mut screen, field.clone(), "hunter");
+        screen.click_id(button);
+        assert!(screen.shows("hunter"), "{name}");
+        screen.key("escape");
+        assert!(closed(&screen), "{name}");
+        match name {
+            "drive" => screen.send(Message::Sidebar(SidebarMessage::Open(
+                OpenIn::Here,
+                SidebarItem::Device(Box::new(locked_drive())),
+            ))),
+            "server" => {
+                screen.command(Command::ConnectServer);
+                pick(&mut screen, "Ask when needed", 2, 3);
+            }
+            "new archive" => screen.command(Command::Compress),
+            _ => continue,
+        }
+        assert!(!screen.shows("hunter"), "{name}");
+        fill(&mut screen, field, "hunter");
+        assert!(screen.shows("••••••") && !screen.shows("hunter"), "{name}");
     }
 }
 
@@ -1869,6 +1964,7 @@ const OPENINGS: [Opening; 17] = [
             Dialog::Password(Password {
                 purpose: PasswordFor::Unlock(Box::new(device)),
                 password: "x".repeat(200),
+                shown: false,
                 wrong: true,
                 busy: false,
             }),

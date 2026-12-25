@@ -1,5 +1,5 @@
 use super::frame::{frame, labelled, problem, problem_maybe, unit};
-use super::pieces::{choice_button, unless, veil};
+use super::pieces::{Secret, choice_button, secret, unless, veil};
 use super::shorten::shortened;
 use crate::app::App;
 use crate::app::dialog::{Connect, DialogMessage, PROTOCOLS, list_row};
@@ -112,21 +112,26 @@ fn login<'a>(
     vault: bool,
 ) -> Element<'a> {
     let credentials = &connect.credentials;
-    let password = {
-        let input = kit::input(
+    let password = labelled(
+        style,
+        "Password",
+        secret(
             style,
-            ids::dialog_secret(),
-            "Password",
-            &credentials.password,
+            Secret {
+                id: ids::dialog_secret(),
+                button: ids::dialog_show(),
+                hint: "Password",
+                text: &credentials.password,
+                shown: connect.shown,
+                busy: connect.busy,
+            },
             move |text| {
                 let mut connect = connect.clone();
                 connect.credentials.password = text;
                 publish(connect)
             },
-        )
-        .secure(true);
-        labelled(style, "Password", unless(connect.busy, input))
-    };
+        ),
+    );
     let domain = if protocol == Some(Protocol::Smb) {
         container(field(
             style,

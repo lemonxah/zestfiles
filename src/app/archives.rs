@@ -691,6 +691,7 @@ impl App {
                 waiting,
             },
             password: String::new(),
+            shown: false,
             wrong: kind == FailureKind::WrongPassword,
             busy: false,
         }));

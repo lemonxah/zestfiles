@@ -160,6 +160,7 @@ impl App {
                         destination: destination.clone(),
                     },
                     password: String::new(),
+                    shown: false,
                     wrong: *kind == FailureKind::WrongPassword,
                     busy: false,
                 }));

@@ -1,5 +1,5 @@
 use super::frame::{frame, labelled, problem_maybe, unit};
-use super::pieces::unless;
+use super::pieces::{Secret, secret};
 use super::shorten::brief;
 use crate::app::App;
 use crate::app::dialog::{DialogMessage, Password, PasswordFor};
@@ -35,19 +35,23 @@ pub fn view<'a>(app: &'a App, password: &'a Password) -> Element<'a> {
             "Unlocking",
         ),
     };
-    let input = kit::input(
+    let input = secret(
         style,
-        ids::dialog(),
-        "Password",
-        &password.password,
+        Secret {
+            id: ids::dialog(),
+            button: ids::dialog_show(),
+            hint: "Password",
+            text: &password.password,
+            shown: password.shown,
+            busy: password.busy,
+        },
         |text| Message::Dialog(DialogMessage::Text(text)),
-    )
-    .secure(true);
+    );
     let wrong = password.wrong.then_some("The password is wrong");
     frame(title, 400.0 * unit(style))
         .mark("lock", style.muted)
         .part(kit::wrapped(style, text))
-        .part(labelled(style, "Password", unless(password.busy, input)))
+        .part(labelled(style, "Password", input))
         .close_part_maybe(problem_maybe(style, wrong))
         .cancel(app)
         .submit(

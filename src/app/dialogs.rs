@@ -1,6 +1,6 @@
 use super::dialog::{
-    ChooseFolder, ChooseFor, Confirm, Connect, Dialog, DialogMessage, NewKind, PasswordFor,
-    Preferences, Properties, PropertiesPage, RunChoice, conflict_name,
+    ChooseFolder, ChooseFor, Compress, Confirm, Connect, Dialog, DialogMessage, NewKind, Password,
+    PasswordFor, Preferences, Properties, PropertiesPage, RunChoice, conflict_name,
 };
 use super::effect::{Answer, Effect, JobSpec};
 use super::errands::Errand;
@@ -455,6 +455,15 @@ impl App {
                     new.problem = Some(format!("“{text}” already exists"));
                 }
                 new.name = text;
+            }
+            (
+                Dialog::Password(Password { shown, .. })
+                | Dialog::Connect(Connect { shown, .. })
+                | Dialog::Compress(Compress { shown, .. }),
+                DialogMessage::ShowPassword { on, field },
+            ) => {
+                *shown = on;
+                self.effects.extend(field.map(Effect::Focus));
             }
             (Dialog::BulkRename(rename), DialogMessage::Rename(form)) => {
                 if rename.form.mode != form.mode {

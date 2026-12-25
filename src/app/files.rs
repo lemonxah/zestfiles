@@ -499,6 +499,7 @@ impl App {
             level: 6,
             password: String::new(),
             repeated: String::new(),
+            shown: false,
             problem: None,
         }));
         self.effects

@@ -70,6 +70,8 @@ zestfiles starts other programs for some tasks. Without them only that task is m
 | `unrar` | unrar | unrar | RAR archives |
 | `gio` | glib2, gvfs | libglib2.0-bin, gvfs | Network addresses and phones |
 | `udisksctl`, `lsblk` | udisks2, util-linux | udisks2, util-linux | Drives and disk images |
+| `eject` | util-linux | eject | Opening the tray of a disc drive |
+| `mount`, `umount`, `fusermount3` | util-linux, fuse3 | mount, fuse3 | Network folders that gvfs did not mount |
 | `pdftoppm`, `pdfinfo` | poppler | poppler-utils | Thumbnails and details of PDF files |
 | `pdftotext` | poppler | poppler-utils | Searching in PDF files |
 | `plocate` | plocate | plocate | Faster searches for names on all disks |
@@ -466,14 +468,15 @@ The current item has a thin outline when it is not selected or when several item
 - In the path bar, `Enter` opens the folder, `Menu` shows its menu, and `F2` renames it
 - In the tabs, `Enter` goes to the tab, `Ctrl+W` closes the tab with the ring, and `Menu` shows its menu
 - Outside the files, keys that act on selected files do nothing, so that a file is not deleted by mistake
+- The button with the eye beside a password shows and hides what was typed, for the passwords of servers, archives and drives. `Tab` goes to it from the field, and `Space` presses it. The next dialog hides the password again
 - In a dialog, a button that deletes or replaces files is never the first one that `Tab` or `Shift+Tab` reaches. `Enter` in a text field confirms the dialog
 - `Tab` in the name field stores the name and goes to the next file. The files are sorted again when renaming ends. If the name is taken, the field stays open
 
 ## Settings
 
-Settings are in `~/.config/zestfiles/config.toml`, or in `$XDG_CONFIG_HOME/zestfiles/config.toml` when that variable is set. The file is not needed, and keys that are missing have their default. The preferences window (`Ctrl+,`) changes the same file and keeps the comments in it.
+Settings are in `~/.config/zestfiles/config.toml`, or in `$XDG_CONFIG_HOME/zestfiles/config.toml` when that variable is set. The file is not needed, and keys that are missing have their default. The preferences window (`Ctrl+,`) changes the same file and keeps the comments in it. Only the settings that were changed in the window are written, so changes made in the file at the same time are kept.
 
-A wrong value is reported and the default or the nearest allowed value is used. A file with broken syntax is reported and never overwritten.
+A wrong value is reported and the default or the nearest allowed value is used. A file with broken syntax is reported and never overwritten, and so is a file larger than 4 MiB.
 
 ```toml
 [appearance]
@@ -756,6 +759,8 @@ Open windows follow changes of these without a restart:
 - bookmarks, saved searches, drives and mounted network folders
 - the folders that are open
 - the chosen folder icons
+
+The system limits how many folders can be watched. When the limit is used up, a message names it, and `F5` shows the changes.
 
 ## Drives
 

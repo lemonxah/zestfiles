@@ -1585,6 +1585,7 @@ fn passwords_of_archives_are_given_by_key() {
     reach_id(&mut screen, ids::dialog_secret());
     screen.write("sesame");
     screen.key("tab");
+    screen.key("tab");
     let repeat = screen.bounds(ids::dialog_repeat());
     assert!(repeat.contains(stop(&mut screen).unwrap().center()));
     screen.write("sesame");
@@ -1595,7 +1596,7 @@ fn passwords_of_archives_are_given_by_key() {
 
     screen.open_file("alpha.zip");
     screen.open_file("alpha.txt");
-    assert_eq!(round(&mut screen, "tab"), ["Cancel", "Password"]);
+    assert_eq!(round(&mut screen, "tab"), ["", "Cancel", "Password"]);
     screen.send(Message::Dialog(DialogMessage::Close));
     screen.open_file("alpha.txt");
     screen.write("sesame");

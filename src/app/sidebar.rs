@@ -331,6 +331,7 @@ impl App {
                     self.dialogs.push(Dialog::Password(Password {
                         purpose: PasswordFor::Unlock(device),
                         password: String::new(),
+                        shown: false,
                         wrong: false,
                         busy: false,
                     }));
