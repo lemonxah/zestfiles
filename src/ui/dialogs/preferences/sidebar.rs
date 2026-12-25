@@ -1,5 +1,6 @@
 use super::page::{Item, Page, text};
 use crate::app::dialog::DialogMessage;
+use crate::app::hidden::{hide_device, show_device};
 use crate::app::ids;
 use crate::app::menus::section_title;
 use crate::app::message::Message;
@@ -8,8 +9,7 @@ use crate::ui::kit::{self, Element, GAP, Look, nothing};
 use iced::widget::text::Wrapping;
 use iced::widget::{column, container, row, space};
 use iced::{Alignment, Length};
-use zestfiles_core::config::{SIDEBAR_WIDTH, Section};
-use zestfiles_core::nav::Location;
+use zestfiles_core::config::{Config, SIDEBAR_WIDTH, Section};
 use zestfiles_core::network::{Server, normalise_uri};
 
 const SECTIONS: [(Section, &str); 5] = [
@@ -78,6 +78,7 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a> {
             )],
         ),
         page.group("Places", vec![places(page)]),
+        page.group("Drives and servers", vec![devices(page)]),
         page.group("Servers", vec![servers(page)]),
     ]
     .into()
@@ -85,45 +86,68 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a> {
 
 fn places(page: Page<'_>) -> Element<'_> {
     let hidden = &page.config().interface.hidden_places;
-    let home = Location::Path(page.app.env.home.clone());
-    let mut known: Vec<(String, String)> = page
+    let places = page.app.known_places().into_iter().map(|place| {
+        let shown = !hidden.contains(&place.entry);
+        (place.entry, place.name, shown)
+    });
+    switches(
+        page,
+        "interface.hidden-places",
+        places,
+        |config, place, on| {
+            let hidden = &mut config.interface.hidden_places;
+            hidden.retain(|known| known != place);
+            if !on {
+                hidden.push(place.to_string());
+            }
+        },
+    )
+}
+
+fn devices(page: Page<'_>) -> Element<'_> {
+    let devices: Vec<_> = page
         .app
-        .sidebar
-        .places
-        .iter()
-        .map(|place| {
-            (
-                Location::Path(place.path.clone()).to_text(),
-                place.label.clone(),
-            )
+        .known_devices()
+        .into_iter()
+        .map(|device| {
+            let shown = !page.app.hides_device(&device.entry);
+            (device.entry, device.name, shown)
         })
         .collect();
-    if known.iter().all(|(place, _)| *place != home.to_text()) {
-        known.insert(0, (home.to_text(), "Home".into()));
+    if devices.is_empty() {
+        let note = kit::small(page.style(), "No drives or servers");
+        return container(note)
+            .id(ids::setting("interface.hidden-devices"))
+            .into();
     }
-    known.extend([
-        (Location::Recent.to_text(), "Recent".into()),
-        (Location::Trash.to_text(), "Trash".into()),
-        (Location::Network.to_text(), "Network".into()),
-    ]);
-    for place in hidden {
-        if known.iter().all(|(known, _)| known != place) {
-            known.push((place.clone(), place.clone()));
-        }
-    }
-    let rows = known.into_iter().map(|(place, title)| {
+    switches(
+        page,
+        "interface.hidden-devices",
+        devices.into_iter(),
+        |config, device, on| {
+            let interface = &mut config.interface;
+            if on {
+                show_device(interface, device);
+            } else {
+                hide_device(interface, device);
+            }
+        },
+    )
+}
+
+fn switches<'a>(
+    page: Page<'a>,
+    name: &str,
+    entries: impl Iterator<Item = (String, String, bool)>,
+    change: fn(&mut Config, &str, bool),
+) -> Element<'a> {
+    let rows = entries.map(|(entry, title, shown)| {
         let style = page.style();
-        let shown = !hidden.contains(&place);
-        let id = ids::setting(&format!("interface.hidden-places:{title}"));
+        let id = ids::setting(&format!("{name}:{title}"));
         container(
             row![
-                kit::switch(style, shown, move |on| page.change(|config| {
-                    let hidden = &mut config.interface.hidden_places;
-                    hidden.retain(|known| *known != place);
-                    if !on {
-                        hidden.push(place.clone());
-                    }
-                })),
+                kit::switch(style, shown, move |on| page
+                    .change(|config| change(config, &entry, on))),
                 kit::clipped(
                     kit::label(style, page.fit(&title, style.size * 2.8 + 12.0, 1.0))
                         .color(if shown { style.text } else { style.muted })
@@ -136,9 +160,7 @@ fn places(page: Page<'_>) -> Element<'_> {
         .id(id)
         .into()
     });
-    container(column(rows))
-        .id(ids::setting("interface.hidden-places"))
-        .into()
+    container(column(rows)).id(ids::setting(name)).into()
 }
 
 fn servers(page: Page<'_>) -> Element<'_> {

@@ -10,12 +10,13 @@ mod spinner;
 pub mod tags;
 
 use crate::app::App;
+use crate::app::hidden::HiddenMessage;
 use crate::app::menus::section_title;
 use crate::app::message::{DropZone, Message, SidebarMessage};
 use crate::ui::kit::{self, Element, nothing};
 use iced::border::Border;
-use iced::widget::{button, column, container, row};
-use iced::{Alignment, Color, Length, Padding};
+use iced::widget::{button, column, container, mouse_area, row};
+use iced::{Alignment, Color, Length, Padding, Point};
 use std::path::Path;
 use zestfiles_core::config::Section;
 
@@ -32,17 +33,19 @@ pub fn view(app: &App) -> Element<'_> {
         .chain(interface.sections.iter().copied())
         .map(|section| view_section(app, section, follow.as_deref()))
         .collect::<Vec<_>>();
+    let sections = kit::scroll(
+        app.style,
+        column(sections)
+            .spacing(12)
+            .padding(PADDING)
+            .width(Length::Fill),
+    )
+    .id(ids::scroll())
+    .width(Length::Fill)
+    .height(Length::Fill);
+    let menu = HiddenMessage::Menu(Point::ORIGIN);
     frame::frame(
-        kit::scroll(
-            app.style,
-            column(sections)
-                .spacing(12)
-                .padding(PADDING)
-                .width(Length::Fill),
-        )
-        .id(ids::scroll())
-        .width(Length::Fill)
-        .height(Length::Fill),
+        mouse_area(sections).on_right_press(Message::Sidebar(SidebarMessage::Hidden(menu))),
         follow,
     )
 }

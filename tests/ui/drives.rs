@@ -1,4 +1,5 @@
 mod far;
+mod hidden;
 pub mod server;
 
 use crate::support::{Screen, plain, sample, write};

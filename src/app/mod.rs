@@ -5,6 +5,7 @@ pub mod drives;
 pub mod effect;
 pub mod errands;
 pub mod files;
+pub mod hidden;
 pub mod ids;
 pub mod jobs;
 pub mod keys;

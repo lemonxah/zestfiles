@@ -523,6 +523,7 @@ fn interface(interface: &mut Interface) -> impl FnOnce(&mut Fields) {
         );
         fields.read("sections", &mut interface.sections, choices);
         fields.read("hidden-places", &mut interface.hidden_places, texts);
+        fields.read("hidden-devices", &mut interface.hidden_devices, texts);
         fields.read("toolbar", &mut interface.toolbar, choices);
         fields.read("toolbar-labels", &mut interface.toolbar_labels, flag);
         fields.read("tree", &mut interface.tree, flag);

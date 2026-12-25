@@ -721,15 +721,6 @@ impl App {
                             .when(!self.sidebar.trash_empty),
                     );
                 }
-                entries.push(sidebar(
-                    "Hide this place",
-                    "",
-                    SidebarMessage::HidePlace(location.to_text()),
-                ));
-                entries.push(
-                    sidebar("Show hidden places", "", SidebarMessage::ShowHiddenPlaces)
-                        .when(!self.config.interface.hidden_places.is_empty()),
-                );
             }
             SidebarItem::Bookmark(bookmark) => {
                 let uri = bookmark.uri.clone();
@@ -838,6 +829,16 @@ impl App {
                     .when(!known),
                 );
             }
+        }
+        if let SidebarItem::Place(_)
+        | SidebarItem::Device(_)
+        | SidebarItem::Share(_)
+        | SidebarItem::Host(_) = target
+        {
+            if !matches!(entries.last(), Some(MenuEntry::Separator)) {
+                entries.push(MenuEntry::Separator);
+            }
+            entries.extend([self.hide_entry(target), self.show_hidden_entry()]);
         }
         entries
     }

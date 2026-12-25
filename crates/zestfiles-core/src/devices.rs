@@ -392,6 +392,9 @@ impl Walk {
             self.visit(child, disk, passed);
         }
         let partitioned = self.volumes.len() > before;
+        if node.encrypted() && self.volumes.len() == before + 1 {
+            self.volumes[before].device.uuid.clone_from(&node.uuid);
+        }
         let locked = node.encrypted() && node.children.is_empty();
         if !locked && !node.holds_files() {
             return;

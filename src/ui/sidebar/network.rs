@@ -46,15 +46,20 @@ pub fn network(app: &App) -> Vec<Element<'_>> {
     let mut rows: Vec<Element<'_>> = sidebar
         .shares
         .iter()
+        .filter(|share| app.shows_address(&share.source))
         .map(|share| view_share(app, share))
         .collect();
-    rows.extend(servers.into_iter().map(|server| view_host(app, server)));
-    rows.extend(hosts.iter().map(|host| view_host(app, (*host).clone())));
+    let others = servers.into_iter().chain(hosts.iter().copied().cloned());
+    rows.extend(
+        others
+            .filter(|host| app.shows_address(&host.uri))
+            .map(|host| view_host(app, host)),
+    );
     let nothing_found = sidebar.discovered && !sidebar.discovering && hosts.is_empty();
     if nothing_found {
         rows.push(note(
             app,
-            if rows.is_empty() {
+            if known.is_empty() {
                 "No servers found"
             } else {
                 "No other servers found"

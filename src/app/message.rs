@@ -1,6 +1,7 @@
 use crate::app::dialog::DialogMessage;
 use crate::app::drives::DriveMessage;
 use crate::app::errands::ErrandMessage;
+use crate::app::hidden::HiddenMessage;
 use crate::app::menu::MenuMessage;
 use crate::app::pane::SearchForm;
 use crate::app::signin::SecretMessage;
@@ -199,8 +200,8 @@ pub enum SidebarMessage {
     OpenBehind(SidebarItem),
     Menu(SidebarItem, Point),
     ToggleSection(Section),
-    HidePlace(String),
-    ShowHiddenPlaces,
+    Hidden(HiddenMessage),
+    Preferences,
     AddBookmark(PathBuf),
     RemoveBookmark(String),
     RenameBookmark(String),

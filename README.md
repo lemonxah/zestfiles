@@ -283,7 +283,8 @@ This can also be written as `sort = { key = "size" }` in `[view]`.
 | `sidebar-width` | `210` | Width of the sidebar, from 120 to 480 |
 | `sidebar-icon-size` | `20` | Icon size in the sidebar, from 16 to 256 |
 | `sections` | `["places", "bookmarks", "devices", "network", "tags"]` | Sections of the sidebar in order: `places`, `bookmarks`, `devices`, `network`, `tags` |
-| `hidden-places` | `[]` | Entries hidden from the sidebar. The menu of the sidebar fills this list |
+| `hidden-places` | `[]` | Places hidden from the sidebar. "Hide" in the menu of a place fills this list |
+| `hidden-devices` | `[]` | Drives, servers and shares hidden from the sidebar. "Hide" in their menu fills this list. An entry is the UUID of a drive (its device node when it has none) or the address of a server or share, and can be followed by a space and a name |
 | `toolbar` | `["back", "forward", "up", "location", "search", "view-mode", "split-view", "preview", "menu"]` | Buttons in order: `back`, `forward`, `up`, `home`, `reload`, `location`, `search`, `new-folder`, `view-mode`, `split-view`, `preview`, `hidden`, `undo`, `terminal`, `menu` |
 | `toolbar-labels` | `false` | Show text next to the icons of the toolbar |
 | `tree` | `false` | Show the folder tree |
@@ -436,6 +437,10 @@ A drive that is connected while a window is open is announced with a message tha
 - drives with the udev property `UDISKS_AUTO=0`
 
 Volumes with the udev property `UDISKS_IGNORE=1`, internal disks, disk images and drives that were connected before the window opened are not announced. Phones are noticed when the window gets the focus.
+
+## Sidebar
+
+"Hide" in the menu of a place, a drive, a server or a share takes it out of the sidebar. "Show hidden" in the same menu, and in the menu of an empty part of the sidebar, lists what is hidden and brings it back. A hidden drive stays hidden when it is connected again, and nothing happens when it is connected, whatever `on-connect` says.
 
 ## Network
 

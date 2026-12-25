@@ -151,7 +151,7 @@ impl App {
         }
         let mut arrivals: Vec<Arrival> = Vec::new();
         for (device, _) in &self.sidebar.devices {
-            if !announced(device) {
+            if !announced(device) || !self.shows_device(device) {
                 continue;
             }
             let late = match known.get(disk(device)) {

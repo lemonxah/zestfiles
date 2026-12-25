@@ -16,11 +16,17 @@ pub fn devices(app: &App) -> Vec<Element<'_>> {
     if app.sidebar.devices.is_empty() {
         return vec![note(app, "No devices")];
     }
-    app.sidebar
+    let rows: Vec<Element<'_>> = app
+        .sidebar
         .devices
         .iter()
+        .filter(|(device, _)| app.shows_device(device))
         .map(|(device, usage)| view_device(app, device, usage.as_ref()))
-        .collect()
+        .collect();
+    if rows.is_empty() {
+        return vec![note(app, "All devices are hidden")];
+    }
+    rows
 }
 
 fn icon(kind: DeviceKind) -> (Vec<String>, &'static str) {

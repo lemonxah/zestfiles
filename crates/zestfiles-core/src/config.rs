@@ -297,6 +297,7 @@ pub struct Interface {
     pub sidebar_icon_size: u32,
     pub sections: Vec<Section>,
     pub hidden_places: Vec<String>,
+    pub hidden_devices: Vec<String>,
     pub toolbar: Vec<ToolbarItem>,
     pub toolbar_labels: bool,
     pub tree: bool,
@@ -320,6 +321,7 @@ impl Default for Interface {
                 Section::Tags,
             ],
             hidden_places: Vec::new(),
+            hidden_devices: Vec::new(),
             toolbar: vec![
                 ToolbarItem::Back,
                 ToolbarItem::Forward,
@@ -621,6 +623,7 @@ uri = "sftp://web"
                 sidebar_icon_size: 24,
                 sections: vec![Section::Tags, Section::Places],
                 hidden_places: vec!["Music".into(), "a, \"b\"\n#c".into()],
+                hidden_devices: vec!["12AB-34CD Backup".into(), "smb://nas/films".into()],
                 toolbar: vec![ToolbarItem::Terminal, ToolbarItem::Back],
                 toolbar_labels: true,
                 tree: true,

@@ -1,4 +1,4 @@
-use super::dialog::{Dialog, Password, PasswordFor};
+use super::dialog::{Dialog, Password, PasswordFor, PreferencesPage};
 use super::effect::Effect;
 use super::ids;
 use super::menu::Menu;
@@ -149,15 +149,10 @@ impl App {
                 self.menu = Some(Menu::new(point, self.sidebar_menu(&item)));
             }
             SidebarMessage::ToggleSection(section) => self.toggle_section(section),
-            SidebarMessage::HidePlace(place) => {
-                self.change_config(|config| {
-                    if !config.interface.hidden_places.contains(&place) {
-                        config.interface.hidden_places.push(place);
-                    }
-                });
-            }
-            SidebarMessage::ShowHiddenPlaces => {
-                self.change_config(|config| config.interface.hidden_places.clear());
+            SidebarMessage::Hidden(message) => self.hidden_message(message),
+            SidebarMessage::Preferences => {
+                self.menu = None;
+                self.open_preferences(PreferencesPage::Sidebar);
             }
             SidebarMessage::AddBookmark(path) => {
                 let bookmark = Bookmark::for_path(&path);
