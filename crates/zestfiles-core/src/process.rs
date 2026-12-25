@@ -1,10 +1,14 @@
 use crate::{Control, Error, IoContext, Result};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::io::Errno;
 use std::ffi::OsStr;
 use std::io::{Read, Write};
+use std::os::fd::AsFd;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::thread;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::{self, ScopedJoinHandle};
 use std::time::Duration;
 
 #[derive(Clone, Debug, Default)]
@@ -57,6 +61,33 @@ fn spawn_error(command: &Command, source: std::io::Error) -> Error {
     }
 }
 
+fn read_pipe(mut pipe: impl Read + AsFd, ended: &AtomicBool, control: &Control) -> Vec<u8> {
+    let quiet = Timespec {
+        tv_sec: 0,
+        tv_nsec: 100_000_000,
+    };
+    let mut bytes = Vec::new();
+    let mut part = [0; 16 * 1024];
+    loop {
+        let over = ended.load(Ordering::SeqCst);
+        if over && control.is_cancelled() {
+            break;
+        }
+        match poll(&mut [PollFd::new(&pipe, PollFlags::IN)], Some(&quiet)) {
+            Ok(0) if over => break,
+            Ok(0) | Err(Errno::INTR) => {}
+            Err(_) => break,
+            Ok(_) => match pipe.read(&mut part) {
+                Ok(0) => break,
+                Ok(length) => bytes.extend_from_slice(&part[..length]),
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => break,
+            },
+        }
+    }
+    bytes
+}
+
 pub fn capture(command: &mut Command, input: Option<&[u8]>, control: &Control) -> Result<Output> {
     control.check()?;
     command
@@ -73,9 +104,11 @@ pub fn capture(command: &mut Command, input: Option<&[u8]>, control: &Control) -
         .map_err(|source| spawn_error(command, source))?;
     let group = rustix::process::Pid::from_child(&child);
     let mut stdin = child.stdin.take();
-    let mut stdout = child.stdout.take();
-    let mut stderr = child.stderr.take();
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
     let program = label(command);
+    let ended = AtomicBool::new(false);
+    let ended = &ended;
     let (status, stdout, stderr, cancelled) = thread::scope(|scope| {
         scope.spawn(move || {
             if let (Some(pipe), Some(input)) = (stdin.as_mut(), input) {
@@ -83,20 +116,8 @@ pub fn capture(command: &mut Command, input: Option<&[u8]>, control: &Control) -
             }
             drop(stdin);
         });
-        let out = scope.spawn(move || {
-            let mut bytes = Vec::new();
-            if let Some(pipe) = stdout.as_mut() {
-                let _ = pipe.read_to_end(&mut bytes);
-            }
-            bytes
-        });
-        let err = scope.spawn(move || {
-            let mut bytes = Vec::new();
-            if let Some(pipe) = stderr.as_mut() {
-                let _ = pipe.read_to_end(&mut bytes);
-            }
-            bytes
-        });
+        let out = scope.spawn(move || stdout.map(|pipe| read_pipe(pipe, ended, control)));
+        let err = scope.spawn(move || stderr.map(|pipe| read_pipe(pipe, ended, control)));
         let mut cancelled = false;
         let mut stopped = false;
         let mut wait = 1;
@@ -122,12 +143,11 @@ pub fn capture(command: &mut Command, input: Option<&[u8]>, control: &Control) -
             thread::sleep(Duration::from_millis(wait));
             wait = (wait * 2).min(40);
         };
-        (
-            status,
-            out.join().unwrap_or_default(),
-            err.join().unwrap_or_default(),
-            cancelled,
-        )
+        ended.store(true, Ordering::SeqCst);
+        let text = |reader: ScopedJoinHandle<Option<Vec<u8>>>| {
+            reader.join().ok().flatten().unwrap_or_default()
+        };
+        (status, text(out), text(err), cancelled)
     });
     if cancelled {
         return Err(Error::Cancelled);
@@ -187,6 +207,36 @@ mod tests {
         .unwrap();
         assert!(output.success);
         assert_eq!(output.stdout, b"hello");
+    }
+
+    #[test]
+    fn a_program_left_in_the_background_is_not_waited_for() {
+        let folder = tempfile::tempdir().unwrap();
+        let go = folder.path().join("go");
+        assert!(Command::new("mkfifo").arg(&go).status().unwrap().success());
+        let script = "(read line <\"$1\"; echo late) & echo done; echo wrong >&2";
+        let output = capture(
+            Command::new("sh").args(["-c", script, "sh"]).arg(&go),
+            None,
+            &Control::default(),
+        )
+        .unwrap();
+        std::fs::write(&go, "x\n").unwrap();
+        assert_eq!(output.stdout_text(), "done\n");
+        assert_eq!(output.stderr_text(), "wrong");
+    }
+
+    #[test]
+    fn long_output_is_read_to_the_end() {
+        let script = "head -c 3000000 /dev/zero; head -c 200000 /dev/zero >&2";
+        let output = capture(
+            Command::new("sh").args(["-c", script]),
+            None,
+            &Control::default(),
+        )
+        .unwrap();
+        assert_eq!(output.stdout.len(), 3_000_000);
+        assert_eq!(output.stderr.len(), 200_000);
     }
 
     #[test]
