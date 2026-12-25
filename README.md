@@ -117,7 +117,7 @@ The location bar takes the same locations. `Ctrl+L` starts editing it, and it co
 | Double click | Open. A single click with `single-click = true` |
 | Middle click on a folder | Open in a new tab, or in a new window with `middle-click-opens-tab = false` |
 | Middle click on Back, Forward, Up or Home in the toolbar | Open the target in a new tab behind the present one, or in a new window with `middle-click-opens-tab = false` |
-| Right click | Context menu |
+| Right click | Context menu, also while another one is open |
 | Drag a bookmark in the sidebar | Put the bookmarks in another order. `Escape` cancels |
 | Drop a folder between two bookmarks | Add a bookmark at that place, or move the bookmark of the folder there |
 | Drag on empty space | Select items inside the frame. In the details view, the part of a row beside the icon and the name counts as empty space when the row is not selected |

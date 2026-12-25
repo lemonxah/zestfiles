@@ -451,3 +451,36 @@ fn dragging_files_to_an_edge_scrolls_until_the_pointer_leaves_it() {
         screen.key("escape");
     }
 }
+
+#[test]
+fn a_right_click_beside_an_open_menu_opens_the_next_one() {
+    let mut screen = Screen::new();
+    let empty = screen.empty_point();
+    screen.click_at(empty, Button::Right);
+    assert_eq!(screen.app.menu.as_ref().unwrap().position, empty);
+    assert!(screen.shows("New folder"));
+    let file = screen.file_point("Documents");
+    screen.click_at(file, Button::Right);
+    let menu = screen.app.menu.as_ref().unwrap();
+    assert_eq!(menu.position, file);
+    assert_eq!(screen.selected(), ["Documents"]);
+    assert!(screen.shows_part("Rename"));
+    assert!(!screen.shows("New folder"));
+    screen.click_at(empty, Button::Left);
+    assert!(screen.app.menu.is_none());
+    assert_eq!(screen.selected(), ["Documents"]);
+}
+
+#[test]
+fn files_behind_an_open_menu_do_not_react() {
+    let mut screen = Screen::new();
+    let file = screen.file_point("Documents");
+    let empty = screen.empty_point();
+    screen.click_at(empty, Button::Right);
+    screen.move_to(file);
+    assert!(screen.app.menu.is_some());
+    assert!(screen.app.pane().hovered.is_none());
+    screen.click_at(file, Button::Left);
+    assert!(screen.app.menu.is_none());
+    assert!(screen.selected().is_empty());
+}

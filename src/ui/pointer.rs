@@ -26,6 +26,7 @@ pub struct Pointer {
 pub struct Area<'a, Message, Theme, Renderer> {
     content: Element<'a, Message, Theme, Renderer>,
     message: Box<dyn Fn(Pointer) -> Message + 'a>,
+    beside: Option<Box<dyn Fn(Point) -> bool + 'a>>,
 }
 
 pub fn area<'a, Message, Theme, Renderer>(
@@ -35,6 +36,16 @@ pub fn area<'a, Message, Theme, Renderer>(
     Area {
         content: content.into(),
         message: Box::new(message),
+        beside: None,
+    }
+}
+
+impl<'a, Message, Theme, Renderer> Area<'a, Message, Theme, Renderer> {
+    pub fn covering(self, beside: impl Fn(Point) -> bool + 'a) -> Self {
+        Self {
+            beside: Some(Box::new(beside)),
+            ..self
+        }
     }
 }
 
@@ -44,6 +55,7 @@ struct State {
     inside: bool,
     held: bool,
     control: bool,
+    passing: bool,
     wheel: Steps,
     click: Option<mouse::Click>,
 }
@@ -107,6 +119,7 @@ where
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        tree.state.downcast_mut::<State>().passing = false;
         if let Event::Keyboard(iced::keyboard::Event::ModifiersChanged(modifiers)) = event {
             let state = tree.state.downcast_mut::<State>();
             if state.control != modifiers.control() {
@@ -183,6 +196,11 @@ where
                 };
                 state.inside = true;
                 shell.publish((self.message)(make(Kind::Press(*button), position)));
+                state.passing = *button == mouse::Button::Right
+                    && self.beside.as_ref().is_some_and(|beside| beside(position));
+                if state.passing {
+                    return;
+                }
                 if *button == mouse::Button::Left {
                     state.held = true;
                     let click = mouse::Click::new(position, *button, state.click);
@@ -229,13 +247,21 @@ where
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        self.content.as_widget().mouse_interaction(
+        let found = self.content.as_widget().mouse_interaction(
             &tree.children[0],
             layout,
             cursor,
             viewport,
             renderer,
-        )
+        );
+        let covers = self.beside.is_some()
+            && !tree.state.downcast_ref::<State>().passing
+            && cursor.is_over(layout.bounds());
+        if covers && found == mouse::Interaction::None {
+            mouse::Interaction::Idle
+        } else {
+            found
+        }
     }
 
     fn draw(

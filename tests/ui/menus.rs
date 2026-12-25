@@ -235,7 +235,7 @@ fn an_entry_that_cannot_work_is_not_chosen() {
 
 #[test]
 fn a_click_outside_only_closes_the_menu() {
-    for button in [Button::Left, Button::Right, Button::Middle] {
+    for button in [Button::Left, Button::Middle] {
         let mut screen = Screen::new();
         select_and_open_menu(&mut screen, &["alpha.txt"]);
         let bounds = screen.app.menu_levels()[0].bounds;

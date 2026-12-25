@@ -1,7 +1,7 @@
 use crate::app::App;
 use crate::app::menu::{
-    Level, Menu, MenuEntry, MenuMessage, PADDING, SEPARATOR, SPACE, STRIP, icon_size, row_height,
-    shortcut_size,
+    Level, Menu, MenuEntry, MenuMessage, PADDING, SEPARATOR, SPACE, STRIP, Spot, icon_size,
+    row_height, shortcut_size, spot,
 };
 use crate::app::message::Message;
 use crate::ui::kit::{Element, fade, label, line, nothing, panel, rounded, solid, symbol, themed};
@@ -9,7 +9,7 @@ use crate::ui::pointer::area;
 use crate::ui::shorten;
 use crate::ui::tags;
 use iced::mouse::ScrollDelta;
-use iced::widget::{column, container, mouse_area, opaque, pin, row, space, stack};
+use iced::widget::{column, container, mouse_area, pin, row, space, stack};
 use iced::{Alignment, Color, Length};
 
 const PIXELS_PER_ROW: f32 = 30.0;
@@ -26,7 +26,7 @@ pub fn view<'a>(app: &'a App, menu: &'a Menu) -> Element<'a> {
                 .y(shown.bounds.y),
         );
     }
-    opaque(area(
+    area(
         mouse_area(layers).on_scroll(|delta| {
             Message::Menu(MenuMessage::Scroll(match delta {
                 ScrollDelta::Lines { y, .. } => y,
@@ -34,7 +34,9 @@ pub fn view<'a>(app: &'a App, menu: &'a Menu) -> Element<'a> {
             }))
         }),
         |pointer| Message::Menu(MenuMessage::Pointer(pointer)),
-    ))
+    )
+    .covering(move |point| spot(&levels, point) == Spot::Outside)
+    .into()
 }
 
 fn level<'a>(app: &'a App, menu: &'a Menu, depth: usize, shown: &Level) -> Element<'a> {
