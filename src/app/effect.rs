@@ -1184,7 +1184,7 @@ fn job(
             let mut done = empty_done();
             for item in items {
                 match env.trash.erase(&item, control) {
-                    Ok(()) => {}
+                    Ok(()) => done.touched.push(item.original),
                     Err(Error::Cancelled) => {
                         done.cancelled = true;
                         break;

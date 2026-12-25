@@ -143,6 +143,7 @@ impl Store {
             Edit::Deleted(paths) => {
                 let gone: Vec<&PathBuf> = paths
                     .iter()
+                    .filter(|path| path.is_absolute())
                     .filter(|path| {
                         fs::symlink_metadata(path)
                             .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
@@ -393,6 +394,14 @@ mod tests {
         let gone = Edit::Deleted(vec![here.clone(), "/nowhere/at".into()]);
         let chosen = change(&store, gone);
         assert_eq!(chosen.keys().collect::<Vec<_>>(), [&here]);
+    }
+
+    #[test]
+    fn a_place_that_is_not_known_forgets_nothing() {
+        let (_folder, store) = store();
+        change(&store, icon("/nowhere/at/all", "one"));
+        let gone = Edit::Deleted(vec!["".into(), "nowhere".into()]);
+        assert_eq!(list(&change(&store, gone)), [("/nowhere/at/all", "one")]);
     }
 
     #[test]

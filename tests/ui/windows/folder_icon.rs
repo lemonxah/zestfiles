@@ -1,16 +1,19 @@
 use crate::support::{Screen, plain, sample, write};
 use iced::Color;
+use std::fs::Permissions;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use zestfiles::app::dialog::Dialog;
-use zestfiles::app::effect::Effect;
+use zestfiles::app::effect::{Effect, JobSpec};
 use zestfiles::app::folder_icon::{FolderIconMessage, Shelf, Task};
 use zestfiles::app::ids;
-use zestfiles::app::message::{Loaded, Message};
+use zestfiles::app::message::{Loaded, Message, OpenIn};
 use zestfiles::ui::icons::Icons;
 use zestfiles_core::folder_icons::Edit;
 use zestfiles_core::icons::IconTheme;
 use zestfiles_core::keymap::Command;
+use zestfiles_core::nav::Location;
 
 pub fn theme(screen: &mut Screen) {
     let root = screen.home().parent().unwrap().join("icons");
@@ -301,6 +304,47 @@ fn the_icon_of_a_folder_goes_when_old_items_are_removed_from_the_trash() {
     screen.click("Remove");
     assert!(screen.app.env.trash.is_empty());
     assert_eq!(chosen(&screen), []);
+}
+
+#[test]
+fn icons_stay_when_the_trash_had_an_item_from_an_unknown_place() {
+    for whole in [true, false] {
+        let mut screen = themed();
+        change(&mut screen, "Music");
+        screen.click_id(ids::folder_icon("folder-red"));
+        screen.select(&["Pictures"]);
+        screen.key("delete");
+        let item = screen.app.env.trash.list().unwrap().remove(0).item;
+        std::fs::remove_file(&item.info).unwrap();
+        if whole {
+            screen.command(Command::EmptyTrash);
+        } else {
+            screen.send(Message::Go(OpenIn::Here, Location::Trash));
+            screen.command(Command::SelectAll);
+            screen.key("shift+delete");
+        }
+        screen.key("enter");
+        assert!(screen.app.env.trash.is_empty());
+        assert_eq!(chosen(&screen), [choice("Music", "folder-red")]);
+    }
+}
+
+#[test]
+fn the_icon_stays_when_a_folder_cannot_be_removed_from_the_trash() {
+    let mut screen = themed();
+    change(&mut screen, "Music");
+    screen.click_id(ids::folder_icon("folder-red"));
+    screen.select(&["Music"]);
+    screen.key("delete");
+    let item = screen.app.env.trash.list().unwrap().remove(0).item;
+    let files = item.file.parent().unwrap();
+    std::fs::set_permissions(files, Permissions::from_mode(0o500)).unwrap();
+    screen.app.start_job(JobSpec::Erase(vec![item.clone()]));
+    screen.send(Message::Nothing);
+    screen.settle();
+    std::fs::set_permissions(files, Permissions::from_mode(0o700)).unwrap();
+    assert!(item.file.exists());
+    assert_eq!(chosen(&screen), [choice("Music", "folder-red")]);
 }
 
 #[test]

@@ -346,11 +346,7 @@ impl App {
                 deleted.retain(|path| !trashed.contains(path.as_path()));
                 self.forget_icons(&deleted);
             }
-            JobSpec::Erase(items) => {
-                let paths: Vec<PathBuf> = items.iter().map(|item| item.original.clone()).collect();
-                self.forget_icons(&paths);
-            }
-            JobSpec::EmptyTrash => self.forget_icons(&done.touched),
+            JobSpec::Erase(_) | JobSpec::EmptyTrash => self.forget_icons(&done.touched),
             _ => {}
         }
     }
