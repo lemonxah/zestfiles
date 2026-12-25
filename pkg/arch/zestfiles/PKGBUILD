@@ -31,6 +31,7 @@ optdepends=(
   'libarchive: archives and ISO files'
   'librsvg: thumbnails of SVG files'
   'plocate: faster searches for names on all disks'
+  'polkit: changing files of root and other users'
   'poppler: thumbnails, details and contents of PDF files'
   'udisks2: drives and disk images'
   'unrar: RAR archives'

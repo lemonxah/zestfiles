@@ -198,6 +198,7 @@ fn blocked(command: Command) -> bool {
             | Command::About
             | Command::ChangeIcon
             | Command::SetWallpaper
+            | Command::Administrator
     )
 }
 

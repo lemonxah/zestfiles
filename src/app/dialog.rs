@@ -18,7 +18,7 @@ use zestfiles_core::devices::{Device, Usage};
 use zestfiles_core::keymap::Command;
 use zestfiles_core::network::{Credentials, Host, Protocol, Server};
 use zestfiles_core::ops::{Conflict, OnFailure, Resolution};
-use zestfiles_core::ownership::Group;
+use zestfiles_core::ownership::{Accounts, Group};
 use zestfiles_core::properties::{Checksums, Totals};
 use zestfiles_core::rename::media::{Found, Wanted};
 use zestfiles_core::rename::{Case, DateSource, Part, Place, Preview, Rule};
@@ -464,6 +464,8 @@ pub struct Properties {
     pub octal: String,
     pub locked: Option<String>,
     pub recursive: bool,
+    pub accounts: Option<Accounts>,
+    pub new_owner: Option<u32>,
     pub new_group: Option<u32>,
     pub group_inside: bool,
     pub checksums: Option<Checksums>,
@@ -713,6 +715,7 @@ pub enum DialogMessage {
     Octal(String),
     Recursive(bool),
     Group(Option<u32>),
+    Owner(Option<u32>),
     GroupInside(bool),
     Facts(PathBuf, Box<Facts>),
     OpensWith(String),

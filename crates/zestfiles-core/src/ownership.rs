@@ -1,4 +1,4 @@
-use crate::properties::{Handle, MODE_BITS, group_name};
+use crate::properties::{self, Handle, MODE_BITS, group_name};
 use crate::undo::Change;
 use crate::view::natural_cmp;
 use crate::{Control, Error, IoContext, Result};
@@ -17,6 +17,27 @@ pub struct Group {
 impl fmt::Display for Group {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.name)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Accounts {
+    pub users: Vec<Group>,
+    pub groups: Vec<Group>,
+}
+
+fn sorted(mut names: Vec<Group>) -> Vec<Group> {
+    names.sort_by(|one, two| natural_cmp(&one.name, &two.name, false));
+    names.dedup_by_key(|name| name.id);
+    names
+}
+
+pub fn accounts() -> Accounts {
+    let (users, groups) = properties::accounts_of_the_system();
+    let named = |(id, name)| Group { id, name };
+    Accounts {
+        users: sorted(users.into_iter().map(named).collect()),
+        groups: sorted(groups.into_iter().map(named).collect()),
     }
 }
 

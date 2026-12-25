@@ -614,10 +614,14 @@ impl App {
         let folder = target?.folder?;
         let locked = self
             .panes()
-            .any(|pane| !pane.writable && pane.folder() == Some(&*folder) && pane.is_listed());
+            .any(|pane| !pane.can_change() && pane.folder() == Some(&*folder) && pane.is_listed());
         if locked {
             let text = super::access::read_only(&folder);
-            self.toast(ToastKind::Error, text);
+            if self.pane().folder() == Some(&*folder) {
+                self.toast_read_only(text);
+            } else {
+                self.toast(ToastKind::Error, text);
+            }
             return None;
         }
         Some(folder)

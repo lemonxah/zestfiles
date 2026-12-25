@@ -7,14 +7,16 @@ use std::process::Command as Process;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use zestfiles::app::dialog::{Connect, Dialog, DialogMessage};
+use zestfiles::app::effect::JobSpec;
 use zestfiles::app::ids;
-use zestfiles::app::message::{Message, SidebarMessage};
+use zestfiles::app::message::{DropAction, Message, SidebarMessage};
 use zestfiles::app::outside::System;
 use zestfiles::app::pane::Status;
 use zestfiles::app::signin::SecretMessage;
 use zestfiles::app::{Start, ToastKind};
 use zestfiles::bus::Buses;
 use zestfiles_core::Control;
+use zestfiles_core::administrator::Caller;
 use zestfiles_core::archive::Format;
 use zestfiles_core::config::{Config, KeepAwake, OnConnect};
 use zestfiles_core::devices::Device;
@@ -22,6 +24,7 @@ use zestfiles_core::drives::Drives;
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
 use zestfiles_core::network::{self, Share};
+use zestfiles_core::ops::Resolution;
 use zestfiles_core::session::Session;
 use zestfiles_core::trash::Trash;
 
@@ -43,6 +46,10 @@ fn run(script: &str) -> String {
 }
 
 fn real_with(config: Config) -> Real {
+    real_as(config, "/usr/local/bin/zestfiles")
+}
+
+fn real_as(config: Config, program: &str) -> Real {
     assert!(
         Path::new(MARK).exists(),
         "these tests change drives and servers, {MARK} marks a machine made for them"
@@ -62,6 +69,7 @@ fn real_with(config: Config) -> Real {
             env.trash = Trash::system();
             env.buses = Buses::usual();
             env.system = true;
+            env.administrator = Some(Caller::of(program.into()).unwrap());
         },
         |_| Start::default(),
     );
@@ -931,4 +939,149 @@ fn the_trash_of_a_drive_is_listed_and_emptied() {
     assert_eq!(left.trim(), "0");
     assert!(!asks(screen));
     unmount(screen, "SMALL");
+}
+
+fn protected(real: &mut Real) -> PathBuf {
+    run(
+        "sudo rm -rf /opt/zestfiles-test; sudo mkdir /opt/zestfiles-test
+         echo old | sudo tee /opt/zestfiles-test/alpha.txt > /dev/null",
+    );
+    let folder = PathBuf::from("/opt/zestfiles-test");
+    real.screen.go(&folder);
+    assert!(!real.screen.app.pane().writable);
+    real.screen.command(Command::Administrator);
+    assert!(real.screen.app.pane().administrator);
+    real.screen.app.toasts.clear();
+    folder
+}
+
+fn copied_to(real: &mut Real, name: &str, folder: &Path) {
+    let source = real.screen.path(name);
+    real.screen.app.start_job(JobSpec::Transfer {
+        action: DropAction::Copy,
+        sources: vec![source],
+        folder: folder.to_path_buf(),
+    });
+    real.screen.pump();
+}
+
+fn ends(real: &mut Real) {
+    real.screen
+        .wait("the end of the task", |app| app.jobs.is_empty());
+    real.screen.settle();
+}
+
+fn owner(path: &Path) -> (u32, u32, u32) {
+    let found = fs::symlink_metadata(path).unwrap();
+    (found.uid(), found.gid(), found.mode() & 0o7777)
+}
+
+#[test]
+#[ignore = "needs the virtual machine of tests/real/run.sh"]
+fn files_of_root_are_changed_as_administrator() {
+    let mut real = real();
+    let folder = protected(&mut real);
+    copied_to(&mut real, "beta.txt", &folder);
+    ends(&mut real);
+    assert_eq!(real.screen.toasts(), Vec::<String>::new());
+    assert_eq!(text(folder.join("beta.txt")), "beta beta\n");
+    assert_eq!(owner(&folder.join("beta.txt")), (0, 0, 0o644));
+
+    copied_to(&mut real, "alpha.txt", &folder);
+    real.screen
+        .wait("a question", |app| !app.dialogs.is_empty());
+    assert_eq!(text(folder.join("alpha.txt")), "old\n");
+    real.screen.send(Message::Dialog(DialogMessage::Resolve(
+        Resolution::Overwrite,
+    )));
+    ends(&mut real);
+    assert_eq!(text(folder.join("alpha.txt")), "alpha\n");
+
+    real.screen.key("ctrl+shift+n");
+    real.screen.key("ctrl+a");
+    real.screen.write("made");
+    real.screen.key("enter");
+    ends(&mut real);
+    assert_eq!(owner(&folder.join("made")), (0, 0, 0o755));
+
+    real.screen.select(&["alpha.txt"]);
+    real.screen.command(Command::Properties);
+    for change in [
+        DialogMessage::Owner(Some(1000)),
+        DialogMessage::Group(Some(1000)),
+        DialogMessage::Octal("0640".into()),
+        DialogMessage::Submit,
+    ] {
+        real.screen.send(Message::Dialog(change));
+    }
+    ends(&mut real);
+    assert_eq!(real.screen.toasts(), Vec::<String>::new());
+    assert_eq!(owner(&folder.join("alpha.txt")), (1000, 1000, 0o640));
+
+    real.screen.select(&["alpha.txt", "made"]);
+    real.screen.key("delete");
+    real.screen.key("enter");
+    ends(&mut real);
+    assert_eq!(listing(&folder), ["beta.txt"]);
+    assert_eq!(run("pgrep -f '[-]-as-administrator' || true"), "");
+}
+
+#[test]
+#[ignore = "needs the virtual machine of tests/real/run.sh"]
+fn a_stopped_task_as_administrator_leaves_nothing() {
+    let mut real = real();
+    let folder = protected(&mut real);
+    let large = real.screen.path("large");
+    File::create(&large).unwrap().set_len(6 << 30).unwrap();
+    real.screen.impatient = true;
+    copied_to(&mut real, "large", &folder);
+    real.screen.wait("the first bytes", |app| {
+        app.jobs.iter().any(|job| job.progress.done_bytes > 0)
+    });
+    real.screen.app.jobs[0].control.cancel();
+    real.screen.impatient = false;
+    ends(&mut real);
+    assert_eq!(listing(&folder), ["alpha.txt"]);
+    assert!(real.screen.toasts()[0].ends_with("was cancelled"));
+    assert_eq!(run("pgrep -f '[-]-as-administrator' || true"), "");
+}
+
+#[test]
+#[ignore = "needs the virtual machine of tests/real/run.sh"]
+fn without_the_password_nothing_is_changed() {
+    for (program, expected) in [
+        (
+            "zestfiles-refused",
+            "The administrator rights were not given",
+        ),
+        ("zestfiles-asks", "asks for the password"),
+    ] {
+        let mut real = real_as(plain(), &format!("/usr/local/bin/{program}"));
+        let folder = protected(&mut real);
+        copied_to(&mut real, "beta.txt", &folder);
+        ends(&mut real);
+        let told = real.screen.toasts().join(" ");
+        assert!(told.contains(expected), "{told}");
+        assert_eq!(listing(&folder), ["alpha.txt"]);
+    }
+}
+
+#[test]
+#[ignore = "needs the virtual machine of tests/real/run.sh"]
+fn the_helper_does_nothing_for_others() {
+    let said = |command: &str| run(&format!("{command} < /dev/null 2>&1 || true"));
+    for command in [
+        "/usr/local/bin/zestfiles --as-administrator",
+        "PKEXEC_UID=0 /usr/local/bin/zestfiles --as-administrator",
+        "sudo /usr/local/bin/zestfiles --as-administrator",
+    ] {
+        assert!(said(command).contains("through pkexec"), "{command}");
+    }
+    let request = r#"[{"Delete":{"path":"/etc"}},{"Delete":{"path":"/home/tester"}}]"#;
+    let answer = run(&format!(
+        "(echo '{request}'; sleep 1) | pkexec --disable-internal-agent \
+         /usr/local/bin/zestfiles --as-administrator"
+    ));
+    assert_eq!(answer.matches("cannot be deleted").count(), 2, "{answer}");
+    assert!(Path::new("/etc/passwd").exists() && Path::new("/home/tester").exists());
 }

@@ -16,7 +16,7 @@ pub struct GoOn {
 
 impl JobSpec {
     pub fn copied(&self) -> Option<(Vec<&Path>, &Path)> {
-        match self {
+        match self.plain() {
             Self::Transfer {
                 sources, folder, ..
             } => Some((sources.iter().map(PathBuf::as_path).collect(), folder)),

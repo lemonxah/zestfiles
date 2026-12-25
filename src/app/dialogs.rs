@@ -594,6 +594,9 @@ impl App {
                 DialogMessage::Group(group) => {
                     properties.new_group = group.filter(|_| group != properties.group());
                 }
+                DialogMessage::Owner(owner) => {
+                    properties.new_owner = owner.filter(|_| owner != properties.owner());
+                }
                 DialogMessage::GroupInside(inside) => properties.group_inside = inside,
                 DialogMessage::ChecksumProgress(path, progress) if properties.shows(&path) => {
                     properties.checksum_progress = Some(progress);
@@ -803,12 +806,12 @@ impl App {
                     open.busy = true;
                 }
                 match new.kind {
-                    NewKind::Folder => self.effects.push(Effect::NewFolder {
+                    NewKind::Folder => self.create(Effect::NewFolder {
                         pane: new.pane,
                         parent: new.parent,
                         name: new.name,
                     }),
-                    NewKind::File => self.effects.push(Effect::NewFile {
+                    NewKind::File => self.create(Effect::NewFile {
                         pane: new.pane,
                         parent: new.parent,
                         name: new.name,
@@ -829,6 +832,9 @@ impl App {
                 if rename.ready() {
                     self.dialogs.pop();
                     self.dialog_control.cancel();
+                    if self.renames_as_administrator(&rename.previews) {
+                        return;
+                    }
                     self.renaming += 1;
                     self.effects.push(Effect::BulkRename(rename.previews));
                 }
@@ -986,6 +992,10 @@ impl App {
             Dialog::SearchName { from, name } => self.submit_search_name(from, &name),
             Dialog::Properties(properties) => {
                 self.dismiss();
+                if properties.accounts.is_some() {
+                    self.access_as_administrator(&properties);
+                    return;
+                }
                 let changes = properties.mode_changes();
                 if let Some(group) = properties.group_change() {
                     self.start_job(JobSpec::Group(group, changes));
@@ -1035,7 +1045,7 @@ impl App {
             .jobs
             .iter()
             .find(|known| known.id == job)
-            .and_then(|known| match &known.spec {
+            .and_then(|known| match known.spec.plain() {
                 JobSpec::Transfer { sources, .. } | JobSpec::Gather { sources, .. } => {
                     Some(sources.as_slice())
                 }

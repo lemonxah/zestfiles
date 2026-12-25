@@ -1,10 +1,10 @@
+use super::App;
 use super::effect::{Effect, next_id};
 use super::errands::Errand;
 use super::folders::FolderMessage;
 use super::menu::{Basis, MenuEntry};
 use super::message::{DropAction, Generation, Message, PaneId};
 use super::pane::Pane;
-use super::{App, ToastKind};
 use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
@@ -69,6 +69,10 @@ static IDENTITY: LazyLock<Identity> = LazyLock::new(|| {
     }
 });
 
+pub(super) fn is_of_others(entry: &Entry) -> bool {
+    IDENTITY.user != 0 && entry.uid != IDENTITY.user
+}
+
 pub fn may_change(entry: &Entry) -> bool {
     let who = &*IDENTITY;
     let needed = if who.user == 0 {
@@ -102,9 +106,9 @@ impl Pane {
             return Some("This folder cannot be changed".into());
         };
         let locked = if self.folder() == Some(parent) && !self.searches_elsewhere() {
-            !self.writable
+            !self.can_change()
         } else {
-            self.read_only.contains(parent)
+            self.read_only.contains(parent) && !self.administers(parent)
         };
         locked.then(|| read_only(parent))
     }
@@ -126,7 +130,7 @@ impl Pane {
 
     fn receiving(&self, command: Command) -> Result<PathBuf, String> {
         if let Some(folder) = self.folder().filter(|_| !self.is_asking()) {
-            return if self.writable {
+            return if self.can_change() {
                 Ok(folder.to_path_buf())
             } else {
                 Err(read_only(folder))
@@ -184,7 +188,7 @@ impl App {
         match self.pane().receiving(command) {
             Ok(folder) => Some(folder),
             Err(problem) => {
-                self.toast(ToastKind::Error, problem);
+                self.toast_read_only(problem);
                 None
             }
         }
@@ -298,9 +302,9 @@ impl App {
             return;
         };
         each_item(&mut menu.entries, &mut |message, enabled| {
-            let locked = self
-                .written_folder(message)
-                .is_some_and(|folder| read_only.contains(&folder));
+            let locked = self.written_folder(message).is_some_and(|folder| {
+                read_only.contains(&folder) && !self.is_administered(&folder)
+            });
             let empty = offer.is_some_and(|offer| match message {
                 Message::Command(Command::PasteLink) => !offer.files,
                 message => pastes(message) && !offer.anything,

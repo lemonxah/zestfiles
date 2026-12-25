@@ -67,7 +67,9 @@ impl App {
         };
         let mut folders = touched(&done.changes);
         self.results_of_job(&job.spec, &done);
-        let again = again::offer(&job, &done);
+        let again = self
+            .offer_administrator(&job, &done)
+            .or_else(|| again::offer(&job, &done));
         if let Some((sources, folder)) = job.spec.copied() {
             folders.insert(folder.to_path_buf());
             folders.extend(

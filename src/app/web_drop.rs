@@ -56,7 +56,7 @@ impl App {
     }
 
     pub(super) fn write_dropped(&mut self, parent: PathBuf, name: String, contents: Vec<u8>) {
-        self.effects.push(Effect::NewFile {
+        self.create(Effect::NewFile {
             pane: self.pane().id,
             parent,
             name,

@@ -445,6 +445,17 @@ fn getent(database: &str, key: &str) -> Option<String> {
         .map(|output| output.stdout_text())
 }
 
+type Listed = Vec<(u32, String)>;
+
+pub(crate) fn accounts_of_the_system() -> (Listed, Listed) {
+    let read = |names: &Names| {
+        accounts(&names.read())
+            .map(|(id, name)| (id, name.to_string()))
+            .collect()
+    };
+    (read(&USERS), read(&GROUPS))
+}
+
 pub fn user_name(uid: u32) -> String {
     USERS.name(uid)
 }

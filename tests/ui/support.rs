@@ -22,6 +22,7 @@ use zestfiles::app::{App, Start, ids};
 use zestfiles::bus::Buses;
 use zestfiles::shell;
 use zestfiles::ui;
+use zestfiles_core::administrator::Caller;
 use zestfiles_core::apps::browser::Sources;
 use zestfiles_core::archive::Visits;
 use zestfiles_core::arrivals::Arrivals;
@@ -127,6 +128,8 @@ pub fn test_env(root: &Path) -> Env {
         system: false,
         buses: Buses::default(),
         clipboard: Arc::new(Mutex::new(None)),
+        administrator: Some(Caller::with(["/nowhere/pkexec".into()])),
+        staging: root.join("cache/administrator"),
         home,
     }
 }

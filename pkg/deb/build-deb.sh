@@ -28,7 +28,7 @@ Section: utils
 Priority: optional
 Architecture: $ARCH
 Depends: $LIBRARIES, $WINDOW, hicolor-icon-theme
-Recommends: curl, gvfs-backends, gvfs-fuse, libarchive-tools, libglib2.0-bin, librsvg2-bin, p7zip-full | 7zip, poppler-utils, udisks2, xdg-utils
+Recommends: curl, gvfs-backends, gvfs-fuse, libarchive-tools, libglib2.0-bin, librsvg2-bin, p7zip-full | 7zip, pkexec | policykit-1, poppler-utils, udisks2, xdg-utils
 Suggests: avahi-utils, eject, ffmpeg, git, plocate, unrar, xdg-desktop-portal
 Installed-Size: $(du -sk "$TREE" | cut -f1)
 Maintainer: lemonxah <1177450+lemonxah@users.noreply.github.com>

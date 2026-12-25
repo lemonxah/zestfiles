@@ -1,5 +1,6 @@
 pub mod reads;
 
+use crate::app::administrator;
 use crate::app::archives::{self, Purpose};
 use crate::app::chooser::ChooserMessage;
 use crate::app::cleaning::OldTrash;
@@ -28,6 +29,7 @@ use iced::Point;
 use iced::widget::Id;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command as Process;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -36,6 +38,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 use zestfiles_core::actions::Action;
+use zestfiles_core::administrator::Caller;
 use zestfiles_core::apps::Apps;
 use zestfiles_core::apps::browser::Sources;
 use zestfiles_core::apps::roles::Role;
@@ -119,6 +122,7 @@ pub enum JobSpec {
     },
     Undo(Box<Record>),
     Redo(Box<Record>),
+    Administrator(administrator::Task),
 }
 
 #[derive(Clone, Debug)]
@@ -379,6 +383,8 @@ pub struct Env {
     pub system: bool,
     pub buses: Buses,
     pub clipboard: Arc<Mutex<Option<Contents>>>,
+    pub administrator: Option<Caller>,
+    pub staging: PathBuf,
 }
 
 impl Env {
@@ -410,6 +416,8 @@ impl Env {
             system: true,
             buses: Buses::usual(),
             clipboard: Arc::default(),
+            administrator: None,
+            staging: places::cache_dir().join("zestfiles/administrator"),
             home,
         }
     }
@@ -1067,13 +1075,19 @@ pub(super) fn empty_done() -> JobDone {
         touched: Vec::new(),
         unwritten: false,
         again: Vec::new(),
+        denied: false,
         note: None,
     }
+}
+
+fn is_denied(error: &Error) -> bool {
+    matches!(error, Error::Io { source, .. } if source.kind() == ErrorKind::PermissionDenied)
 }
 
 fn finish(result: Result<ops::Outcome, Error>) -> JobDone {
     match result {
         Ok(outcome) => JobDone {
+            denied: outcome.failed.iter().any(|(_, error)| is_denied(error)),
             targets: outcome.targets,
             changes: outcome.changes,
             skipped: outcome.skipped.len(),
@@ -1092,8 +1106,10 @@ fn finish(result: Result<ops::Outcome, Error>) -> JobDone {
 }
 
 pub(super) fn failed(error: Error) -> JobDone {
+    let denied = is_denied(&error);
     let failure = Failure::from(error);
     JobDone {
+        denied,
         cancelled: failure.kind == crate::app::message::FailureKind::Cancelled,
         error: Some(failure),
         ..empty_done()
@@ -1159,7 +1175,7 @@ fn revert(result: Result<undo::Reverted, Error>) -> JobDone {
     }
 }
 
-fn kind(action: DropAction) -> Transfer {
+pub(super) fn kind(action: DropAction) -> Transfer {
     match action {
         DropAction::Copy => Transfer::Copy,
         DropAction::Move => Transfer::Move,
@@ -1307,6 +1323,7 @@ fn job(
         } => finish(ops::folder_from_selection(
             &parent, &name, &sources, control, &observer,
         )),
+        JobSpec::Administrator(task) => administrator::work(task, control, &observer, env),
         JobSpec::Mode(modes) => ownership::work(None, modes, control),
         JobSpec::Group(group, modes) => ownership::work(Some(group), modes, control),
         JobSpec::Retag { change, known } => {

@@ -281,6 +281,14 @@ pub fn extract_with_report(
     )
 }
 
+pub fn clear(folder: &Path) {
+    let _ = stage::remove_all(folder);
+}
+
+pub fn own_folder(path: &Path) -> std::ffi::OsString {
+    names::folder_name(path)
+}
+
 pub fn extract_on(
     task: &Task<'_>,
     path: &Path,

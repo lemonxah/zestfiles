@@ -61,6 +61,13 @@ polkit.addRule(function(action, subject) {
   var known = ["org.freedesktop.udisks2.", "org.freedesktop.login1.inhibit"];
   if (known.some(function(start) { return action.id.indexOf(start) == 0; }))
     return polkit.Result.YES;
+  if (action.id == "org.freedesktop.policykit.exec") {
+    var program = action.lookup("program");
+    if (program == "/usr/local/bin/zestfiles")
+      return polkit.Result.YES;
+    if (program == "/usr/local/bin/zestfiles-refused")
+      return polkit.Result.NO;
+  }
 });
 CONF
   cat > ~/ftp.py << 'CONF'
@@ -80,6 +87,12 @@ CONF
   printf login | gnome-keyring-daemon --unlock --components=secrets > /dev/null
 }
 
+program() {
+  sudo install -m 755 ~/zestfiles /usr/local/bin/zestfiles
+  sudo ln -f /usr/local/bin/zestfiles /usr/local/bin/zestfiles-refused
+  sudo ln -f /usr/local/bin/zestfiles /usr/local/bin/zestfiles-asks
+}
+
 case "${1:-}" in
   packages) packages ;;
   rest)
@@ -87,8 +100,9 @@ case "${1:-}" in
     servers
     sudo touch /etc/zestfiles-test-machine
     ;;
+  program) program ;;
   *)
-    echo "usage: setup.sh packages|rest" >&2
+    echo "usage: setup.sh packages|rest|program" >&2
     exit 2
     ;;
 esac

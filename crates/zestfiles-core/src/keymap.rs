@@ -123,6 +123,7 @@ commands! {
     ZoomIn "zoom-in" "Zoom in" ["Ctrl+=", "Ctrl++"],
     ZoomOut "zoom-out" "Zoom out" ["Ctrl+-"],
     ZoomReset "zoom-reset" "Reset zoom" ["Ctrl+0"],
+    Administrator "administrator" "Act as administrator" [],
     ToggleHidden "toggle-hidden" "Show hidden files" ["Ctrl+H", "Alt+."],
     ToggleSidebar "toggle-sidebar" "Show sidebar" ["F9"],
     ToggleTree "toggle-tree" "Show folder tree" ["F7"],

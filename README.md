@@ -27,6 +27,7 @@ A file browser for Wayland, written in Rust with iced. The interface is small, s
 - Drives: mount, unmount, eject and unlock encrypted disks. Disk images can be mounted too
 - Network: SMB, SFTP, NFS, FTP, FTPS and WebDAV servers, and phones with MTP
 - Properties with permissions, owner, group and checksums (MD5, SHA-1, SHA-256, BLAKE3)
+- Files of root and other users can be changed [as administrator](#changes-as-administrator), with the password for each task
 - Own commands in the context menu, with import from Thunar
 - Tags with own names and colours, new files from templates, and git status in lists
 - Launchers (`.desktop`) with their name and icon, and web links (`.url`)
@@ -100,6 +101,7 @@ zestfiles starts other programs for some tasks. Without them only that task is m
 | `rsvg-convert` | librsvg | librsvg2-bin | Thumbnails of SVG files |
 | `ffprobe` | ffmpeg | ffmpeg | Details of audio and video, renaming music by its tags |
 | `git` | git | git | Git status |
+| `pkexec` | polkit | pkexec, or policykit-1 on Ubuntu 22.04 | Changes as administrator |
 | `zesthue`, `awww`, `swww` or `hyprctl` | awww, hyprland with hyprpaper | not packaged | Setting the wallpaper |
 | `curl` | curl | curl | Saving the file of a dropped link or picture |
 | `avahi-browse` | avahi | avahi-utils | Finding servers on the local network |
@@ -464,6 +466,7 @@ The names in the first column are used in `[keys]`.
 | `zoom-in` | Zoom in | `Ctrl+=`, `Ctrl++` |
 | `zoom-out` | Zoom out | `Ctrl+-` |
 | `zoom-reset` | Reset zoom | `Ctrl+0` |
+| `administrator` | Act as administrator | |
 | `toggle-hidden` | Show hidden files | `Ctrl+H`, `Alt+.` |
 | `toggle-sidebar` | Show sidebar | `F9` |
 | `toggle-tree` | Show folder tree | `F7` |
@@ -830,7 +833,21 @@ Volumes with the udev property `UDISKS_IGNORE=1`, internal disks, disk images an
 
 ## Permissions and group
 
-The page "Permissions" of the properties changes the permissions and the group of one or several files that belong to you. The groups in the list are the groups that you are in. For a folder, "Apply to everything inside" sets the permissions of its contents, and "Change the group of everything inside" sets the group of its contents without changing their permissions. Links are left alone. "Undo" puts everything back, but a group that you are not in cannot be set again. The owner is shown and cannot be changed.
+The page "Permissions" of the properties changes the permissions and the group of one or several files that belong to you. The groups in the list are the groups that you are in. For a folder, "Apply to everything inside" sets the permissions of its contents, and "Change the group of everything inside" sets the group of its contents without changing their permissions. Links are left alone. "Undo" puts everything back, but a group that you are not in cannot be set again. The owner is shown and can only be changed as administrator.
+
+## Changes as administrator
+
+"Act as administrator" is in the context menu of a folder that you may not write to, and of files that belong to others. A click on the lock in the status bar does the same. The status bar shows a shield while it is on. It applies to the folder of that tab, and to the folders inside that you may not write to. It ends when the tab opens a folder that is yours.
+
+While it is on, these are done with the rights of root: copy, move, link, duplicate, delete, rename, new files and folders, extract, compress, and changes of owner, group and permissions. zestfiles itself keeps running with your rights. For each task it starts `pkexec`, which asks for the password through the polkit agent of the desktop, for example hyprpolkitagent. The started program gets the list of changes, does them and ends. When a task fails because of missing rights, the message has a button that runs the rest of it as administrator.
+
+- zestfiles has to be installed by a package, or with `sudo just prefix=/usr/local install`. A program in `~/.local` or an AppImage could be exchanged without the password, so it is not started as root
+- There is no trash and no undo. Files are deleted permanently
+- New files get the owner and group of the folder they are put into. Moved files keep theirs. "Set user" and "Set group" are not copied
+- Links on the way to a file are not followed
+- System folders such as `/etc` and `/usr/bin`, home folders and mount points cannot be deleted, moved or changed as a whole. The files in them can
+- A folder that you may not read is not listed
+- It works for folders on this computer, not on servers. Root cannot read the folders that gvfs mounts, so copy files from a server to a folder of your own first
 
 ## Sidebar
 
@@ -1040,7 +1057,7 @@ just test
 just test-real
 ```
 
-This runs the tests with real drives and servers: USB sticks with FAT, exFAT, NTFS, ext4 and LUKS, a stick that is pulled out during a copy, SMB, SFTP, FTP, WebDAV and NFS servers, and the password store. It starts an Arch Linux virtual machine with QEMU, installs what the tests need, and removes the drives of the machine at the end. It needs `/dev/kvm`, qemu, curl and ssh, 4 GB of memory, about 3 GB in `target/real` and an internet connection, and takes about five minutes. `just test-real NAME` runs the tests whose names contain NAME. With `ZESTFILES_TEST_KEEP=1` the machine keeps running after the tests, and the command to log in is shown. The tests do nothing to the computer they are started on.
+This runs the tests with real drives and servers: USB sticks with FAT, exFAT, NTFS, ext4 and LUKS, a stick that is pulled out during a copy, SMB, SFTP, FTP, WebDAV and NFS servers, the password store, and changes as administrator with `pkexec`. It starts an Arch Linux virtual machine with QEMU, installs what the tests need, and removes the drives of the machine at the end. It needs `/dev/kvm`, qemu, curl and ssh, 4 GB of memory, about 3 GB in `target/real` and an internet connection, and takes about five minutes. `just test-real NAME` runs the tests whose names contain NAME. With `ZESTFILES_TEST_KEEP=1` the machine keeps running after the tests, and the command to log in is shown. The tests do nothing to the computer they are started on.
 
 | Folder | Contents |
 | --- | --- |

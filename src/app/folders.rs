@@ -271,7 +271,13 @@ impl App {
             return;
         }
         open.busy = true;
-        let errand = Errand::RenameFolder(open.path.clone(), open.name.clone());
+        let (path, name) = (open.path.clone(), open.name.clone());
+        if self.renamed_as_administrator(vec![(path.clone(), name.clone())]) {
+            self.dialogs
+                .retain(|dialog| !matches!(dialog, Dialog::FolderName(_)));
+            return;
+        }
+        let errand = Errand::RenameFolder(path, name);
         self.renaming += 1;
         self.effects.push(Effect::Errand(errand));
     }
@@ -390,7 +396,7 @@ impl App {
     }
 
     pub(super) fn leave_removed(&mut self, spec: &JobSpec, moved: &[(PathBuf, PathBuf)]) {
-        let removed: HashSet<PathBuf> = match spec {
+        let removed: HashSet<PathBuf> = match spec.plain() {
             JobSpec::Delete(paths) | JobSpec::Trash(paths) => paths.iter().cloned().collect(),
             JobSpec::Undo(record) | JobSpec::Redo(record) => mentioned(&record.changes).0,
             JobSpec::Transfer {

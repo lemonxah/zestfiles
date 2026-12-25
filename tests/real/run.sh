@@ -34,8 +34,12 @@ checked || {
   }
 }
 
-program=$(cd "$source" && cargo test --locked --test ui --no-run --message-format=json |
-  sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -1)
+built() {
+  (cd "$source" && cargo "$@" --locked --message-format=json) |
+    sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -1
+}
+tests_program=$(built test --test ui --no-run)
+program=$(built build --bin zestfiles)
 
 rm -f disk.qcow2 ./*.img key key.pub
 ssh-keygen -q -t ed25519 -N '' -C test -f key
@@ -110,7 +114,9 @@ on 'sudo systemctl reboot' || true
 ready "$started" > /dev/null
 echo "Preparing drives and servers"
 prepare rest
-on 'cat > ui && chmod +x ui' < "$program"
+on 'cat > zestfiles' < "$program"
+prepare program
+on 'cat > ui && chmod +x ui' < "$tests_program"
 
 tests=${1:-real::}
 on "export XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus

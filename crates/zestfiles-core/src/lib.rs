@@ -1,4 +1,5 @@
 pub mod actions;
+pub mod administrator;
 pub mod apps;
 pub mod archive;
 pub mod arrivals;

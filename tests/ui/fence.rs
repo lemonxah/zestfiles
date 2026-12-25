@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use zestfiles::app::administrator;
 use zestfiles::app::dialog::ModeChange;
 use zestfiles::app::effect::{Effect, Env, JobSpec};
 use zestfiles::app::errands::Errand;
@@ -73,6 +74,18 @@ fn unpacked(archive: &Path, destination: &Destination) -> Writes {
     Writes::both([], [&folder])
 }
 
+fn administrator(task: &administrator::Task) -> Rule {
+    match task {
+        administrator::Task::Usual(spec) => job(spec),
+        administrator::Task::Folder { parent, .. } | administrator::Task::File { parent, .. } => {
+            Rule::Writes(Writes::both(&task.touched(), [parent]))
+        }
+        administrator::Task::Rename(_) | administrator::Task::Access(_) => {
+            Rule::Writes(Writes::files(&task.touched()))
+        }
+    }
+}
+
 fn job(spec: &JobSpec) -> Rule {
     Rule::Writes(match spec {
         JobSpec::Transfer {
@@ -107,6 +120,7 @@ fn job(spec: &JobSpec) -> Rule {
         JobSpec::Mode(changes) => Writes::files(modes(changes)),
         JobSpec::Group(change, changes) => Writes::files(change.paths.iter().chain(modes(changes))),
         JobSpec::Undo(record) | JobSpec::Redo(record) => recorded(record),
+        JobSpec::Administrator(task) => return administrator(task),
         JobSpec::EmptyTrash | JobSpec::Unpack { .. } => return Rule::Reads,
         JobSpec::Download { .. } => return Rule::Never,
     })

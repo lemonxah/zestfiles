@@ -160,7 +160,9 @@ fn folder<'a>(app: &App, pane: &Pane) -> Subject<'a> {
             if pane.folder().is_some() || matches!(location, Location::Archive { .. }) {
                 rows.push(text_row(
                     "Access",
-                    if pane.writable {
+                    if pane.administrator {
+                        "As administrator"
+                    } else if pane.writable {
                         "Read and write"
                     } else {
                         "Read only"

@@ -213,6 +213,7 @@ impl JobSpec {
             }
             Self::Undo(record) => format!("Undo {}", record.label),
             Self::Redo(record) => format!("Redo {}", record.label),
+            Self::Administrator(task) => task.title(home),
         }
     }
 }

@@ -24,6 +24,10 @@ pub fn filter_id() -> Id {
     Id::new("status:filter")
 }
 
+pub fn administrator_id() -> Id {
+    Id::new("status:administrator")
+}
+
 pub fn locked_id() -> Id {
     Id::new("status:locked")
 }
@@ -193,17 +197,27 @@ fn marks<'a>(app: &App, pane: &Pane) -> Element<'a> {
             everywhere.then_some(Message::Command(Command::ToggleHidden)),
         ),
         mark(
+            pane.administrator,
+            administrator_id(),
+            "shield",
+            "Changes in this folder are made as administrator. Click to stop this",
+            Some(Message::Command(Command::Administrator)),
+        ),
+        mark(
             app.place_of(pane.location()).is_some()
-                && !pane.writable
+                && !pane.can_change()
                 && pane.status == Status::Ready,
             locked_id(),
             "lock",
-            if pane.folder().is_some() {
+            if app.may_administer(pane) {
+                "This folder is read-only. Click to change it as administrator"
+            } else if pane.folder().is_some() {
                 "This folder is read-only"
             } else {
                 "Archives are read-only"
             },
-            None,
+            app.may_administer(pane)
+                .then_some(Message::Command(Command::Administrator)),
         ),
     ]
     .align_y(Alignment::Center)

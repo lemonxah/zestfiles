@@ -2,6 +2,7 @@ use crate::app::Start;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use zestfiles_core::administrator;
 use zestfiles_core::chooser::{self, Parsed, Request};
 use zestfiles_core::moved::OPTION;
 use zestfiles_core::nav::normalise;
@@ -14,6 +15,7 @@ pub enum Run {
     Service,
     Portal,
     TakeTab,
+    Administrator,
     Print(String),
     Fail(String),
 }
@@ -62,6 +64,15 @@ pub fn parse(arguments: impl IntoIterator<Item = String>, current: &Path) -> Run
     let mut portal = false;
     let mut literal = false;
     let mut arguments = arguments.into_iter().peekable();
+    if arguments
+        .next_if(|first| first == administrator::OPTION)
+        .is_some()
+    {
+        return match arguments.next() {
+            None => Run::Administrator,
+            Some(_) => Run::Fail(format!("{} takes no arguments", administrator::OPTION)),
+        };
+    }
     if arguments.next_if(|first| first == "--choose").is_some() {
         return match chooser::parse(arguments, current) {
             Ok(Parsed::Help) => Run::Print(chooser::HELP.into()),
@@ -124,6 +135,18 @@ mod tests {
             Run::Window(start) => start,
             other => panic!("{other:?} is not a window"),
         }
+    }
+
+    #[test]
+    fn the_helper_is_started_without_other_arguments() {
+        assert_eq!(run(&["--as-administrator"]), Run::Administrator);
+        for others in [
+            &["--as-administrator", "/etc"][..],
+            &["/etc", "--as-administrator"],
+        ] {
+            assert!(matches!(run(others), Run::Fail(_)), "{others:?}");
+        }
+        assert!(!HELP.contains("administrator"));
     }
 
     #[test]

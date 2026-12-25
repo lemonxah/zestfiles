@@ -1,4 +1,5 @@
 pub mod access;
+pub mod administrator;
 pub mod again;
 pub mod archives;
 pub mod areas;
@@ -527,7 +528,8 @@ impl App {
     }
 
     pub fn start_job(&mut self, spec: JobSpec) -> u64 {
-        let Some(spec) = self.takes_out(spec) else {
+        let spec = self.takes_out(spec);
+        let Some(spec) = spec.and_then(|spec| self.as_administrator(spec)) else {
             return self.jobs.last().map_or(0, |job| job.id);
         };
         let id = next_id();

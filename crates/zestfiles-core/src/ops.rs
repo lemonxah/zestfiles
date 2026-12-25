@@ -15,14 +15,14 @@ pub(crate) use engine::{Engine, remove_tree, transfer_exact};
 #[cfg(test)]
 pub(crate) use files::relocate;
 pub(crate) use files::{
-    Method, RENAMED, copy_data, explain, found, is_crossing, lstat, names_in, protect, relocated,
-    rename_entry, unmovable,
+    Method, RENAMED, copy_data, explain, found, is_crossing, is_mount_root, lstat, names_in,
+    protect, relocated, rename_entry, status, unmovable,
 };
 pub use leftovers::{Leftover, clear_leftovers, is_leftover_name, leftover, put_back};
 pub(crate) use leftovers::{hold, is_being_written, reserve};
 pub use question::{Answered, Question, Reply};
 
-pub(crate) use names::{Numbered, exists, fit, free, hidden, label, name_of, tidy};
+pub(crate) use names::{Numbered, exists, fit, free, free_among, hidden, label, name_of, tidy};
 
 use crate::drives::{Drives, Names};
 use crate::trash::{Trash, TrashItem};

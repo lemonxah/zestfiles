@@ -44,6 +44,13 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Run::Administrator => match zestfiles_core::administrator::serve_as_root() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("zestfiles: {error}");
+                ExitCode::FAILURE
+            }
+        },
         Run::TakeTab => match zestfiles::shell::take_tab() {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {

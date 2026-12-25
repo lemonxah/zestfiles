@@ -1689,7 +1689,7 @@ fn files_of_others_are_read_only() {
     screen.select(&["passwd"]);
     screen.key("alt+enter");
     screen.click("Permissions");
-    assert!(screen.shows("Only the owner can change the permissions."));
+    assert!(screen.shows_part("Only the owner can change the permissions."));
     let before = properties(&screen).clone();
     for bits in [0o200, 0o002, 0o4000] {
         click(&mut screen, &format!("mode:{bits:04o}"));

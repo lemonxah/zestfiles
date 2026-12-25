@@ -75,6 +75,11 @@ pub fn is_writable(path: impl AsRef<Path>) -> bool {
     access(path.as_ref(), Access::WRITE_OK).is_ok()
 }
 
+pub fn is_read_only_drive(path: impl AsRef<Path>) -> bool {
+    use rustix::fs::{StatVfsMountFlags, statvfs};
+    statvfs(path.as_ref()).is_ok_and(|found| found.f_flag.contains(StatVfsMountFlags::RDONLY))
+}
+
 const SETTINGS_LIMIT: u64 = 4 << 20;
 
 pub(crate) fn read_settings(file: &Path) -> Result<Option<Vec<u8>>> {

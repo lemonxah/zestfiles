@@ -305,6 +305,7 @@ pub struct JobDone {
     pub touched: Vec<PathBuf>,
     pub unwritten: bool,
     pub again: Vec<Again>,
+    pub denied: bool,
     pub note: Option<String>,
 }
 

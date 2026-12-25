@@ -116,6 +116,7 @@ impl App {
             pane.trashed.clear();
             pane.usage = None;
             pane.writable = false;
+            pane.administrator &= pane.folder().is_some();
             pane.read_only.clear();
             pane.granted.clear();
             pane.band = None;
@@ -406,6 +407,9 @@ impl App {
                         pane.usage = listing.usage;
                         pane.writable = listing.writable;
                         pane.lines.clear();
+                        if first {
+                            self.check_administrator(id);
+                        }
                         self.thumbs_changed(id, &listing.entries);
                         let Some(pane) = self.find_pane_mut(id) else {
                             return;

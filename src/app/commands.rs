@@ -19,17 +19,21 @@ use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
 use zestfiles_core::preview::{Content, Preview};
 use zestfiles_core::properties::Totals;
-use zestfiles_core::{Control, Entry, Kind, thumbs};
+use zestfiles_core::{Control, Entry, Kind, ownership, thumbs};
 
 const SPLIT_STEP: f32 = 0.05;
 const PANEL_STEP: f32 = 20.0;
 
-fn locked(entries: &[Entry]) -> Option<String> {
+fn locked(entries: &[Entry], administrator: bool) -> Option<String> {
     let user = std::fs::metadata("/proc/self").map_or(u32::MAX, |process| process.uid());
     if entries.iter().any(Entry::is_symlink) {
         Some("Links have no permissions of their own. These belong to the target.".into())
-    } else if user != 0 && entries.iter().any(|entry| entry.uid != user) {
-        Some("Only the owner can change the permissions.".into())
+    } else if user != 0 && !administrator && entries.iter().any(|entry| entry.uid != user) {
+        Some(
+            "Only the owner can change the permissions. With “Act as administrator” in the menu \
+             they can be changed anyway."
+                .into(),
+        )
     } else {
         None
     }
@@ -45,7 +49,7 @@ impl App {
             return;
         }
         if let Some(problem) = self.refusal(command) {
-            self.toast(ToastKind::Error, problem);
+            self.toast_read_only(problem);
             return;
         }
         match command {
@@ -245,6 +249,7 @@ impl App {
             Command::ZoomIn => self.zoom(id, 1),
             Command::ZoomOut => self.zoom(id, -1),
             Command::ZoomReset => self.reset_zoom(id),
+            Command::Administrator => self.toggle_administrator(),
             Command::ToggleHidden => {
                 self.change_config(|config| config.view.show_hidden = !config.view.show_hidden);
             }
@@ -397,11 +402,20 @@ impl App {
             .first()
             .map(|entry| entry.mime.to_string())
             .filter(|mime| entries.iter().all(|entry| *entry.mime == **mime));
+        let administrator = entries.iter().all(|entry| {
+            let folder = entry.path.parent();
+            self.is_administered(&entry.path)
+                || folder.is_some_and(|path| self.is_administered(path))
+        });
         let mut properties = Properties {
             mode: entries.first().map_or(0, |entry| entry.mode),
             touched: 0,
             octal: String::new(),
-            locked: self.sealed(&entries).or_else(|| locked(&entries)),
+            locked: self
+                .sealed(&entries)
+                .or_else(|| locked(&entries, administrator)),
+            accounts: administrator.then(ownership::accounts),
+            new_owner: None,
             entries,
             page: PropertiesPage::General,
             totals: Totals::default(),

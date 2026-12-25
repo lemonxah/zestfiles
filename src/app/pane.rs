@@ -138,6 +138,7 @@ pub struct Pane {
     pub trashed: HashMap<PathBuf, TrashItem>,
     pub usage: Option<Usage>,
     pub writable: bool,
+    pub administrator: bool,
     pub read_only: HashSet<PathBuf>,
     pub granted: HashSet<PathBuf>,
     pub repository: Option<Repository>,
@@ -187,6 +188,7 @@ impl Pane {
             trashed: HashMap::new(),
             usage: None,
             writable: false,
+            administrator: false,
             read_only: HashSet::new(),
             granted: HashSet::new(),
             repository: None,
@@ -228,7 +230,7 @@ impl Pane {
     }
 
     pub fn accepts_files(&self) -> bool {
-        self.folder().is_some() && self.writable && self.search.is_none()
+        self.folder().is_some() && self.can_change() && self.search.is_none()
     }
 
     pub fn found(&self, search: &SearchState) -> usize {

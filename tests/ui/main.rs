@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+mod administrator;
 mod archives;
 mod bottom;
 mod bus;

@@ -262,6 +262,9 @@ impl App {
             MenuEntry::Separator,
             self.entry_for(Command::Paste).when(writable),
             self.entry_for(Command::PasteLink).when(writable),
+        ]);
+        entries.extend(self.administrator_offer());
+        entries.extend([
             MenuEntry::Separator,
             self.entry_for(Command::SelectAll).when(!pane.is_empty()),
             self.sort_menu(),
@@ -394,12 +397,12 @@ impl App {
         if *pane.location() == Location::Recent {
             entries.push(self.entry_for(Command::RemoveRecent));
         }
-        entries.extend([
-            self.entry_for(Command::Trash),
-            self.entry_for(Command::Delete),
-            MenuEntry::Separator,
-            self.entry_for(Command::Properties),
-        ]);
+        if !pane.administrator {
+            entries.push(self.entry_for(Command::Trash));
+        }
+        entries.extend([self.entry_for(Command::Delete), MenuEntry::Separator]);
+        entries.extend(self.administrator_offer());
+        entries.push(self.entry_for(Command::Properties));
         entries
     }
 

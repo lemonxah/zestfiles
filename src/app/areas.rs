@@ -64,6 +64,7 @@ fn leaves_the_files_alone(command: Command) -> bool {
             | Command::ZoomIn
             | Command::ZoomOut
             | Command::ZoomReset
+            | Command::Administrator
             | Command::ToggleHidden
             | Command::ToggleSidebar
             | Command::ToggleTree

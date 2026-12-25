@@ -29,6 +29,7 @@ Recommends:     gvfs
 Recommends:     gvfs-fuse
 Recommends:     gvfs-smb
 Recommends:     librsvg2-tools
+Recommends:     polkit
 Recommends:     poppler-utils
 Recommends:     udisks2
 Recommends:     xdg-utils

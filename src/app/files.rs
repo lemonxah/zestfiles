@@ -189,6 +189,9 @@ impl App {
             Some(hold) => hold.before_renaming(&rename.path),
             None => rename.path,
         };
+        if self.renamed_as_administrator(vec![(path.clone(), rename.text.clone())]) {
+            return;
+        }
         self.renaming += 1;
         self.effects.push(Effect::Rename {
             pane: id,
@@ -213,11 +216,8 @@ impl App {
             self.toast(ToastKind::Error, "Files cannot be added here");
             return None;
         };
-        if !pane.writable {
-            self.toast(
-                ToastKind::Error,
-                format!("{} is read-only", folder.display()),
-            );
+        if !pane.can_change() {
+            self.toast_read_only(super::access::read_only(&folder));
             return None;
         }
         Some(folder)
@@ -283,7 +283,7 @@ impl App {
             return;
         };
         let name = zestfiles_core::entry::display_name(&template);
-        self.effects.push(Effect::NewFile {
+        self.create(Effect::NewFile {
             pane: self.pane().id,
             parent,
             name,
@@ -353,7 +353,7 @@ impl App {
                 self.toast(ToastKind::Info, "The clipboard holds no files");
             }
             Some(Contents::Image { extension, bytes }) => {
-                self.effects.push(Effect::NewFile {
+                self.create(Effect::NewFile {
                     pane: id,
                     parent: folder,
                     name: format!("Pasted image.{extension}"),
@@ -362,7 +362,7 @@ impl App {
                 });
             }
             Some(Contents::Text(text)) => {
-                self.effects.push(Effect::NewFile {
+                self.create(Effect::NewFile {
                     pane: id,
                     parent: folder,
                     name: "Pasted text.txt".into(),
