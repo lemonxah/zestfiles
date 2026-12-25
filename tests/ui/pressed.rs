@@ -121,6 +121,47 @@ fn the_question_after_a_drop_offers_no_move_for_files_that_can_only_be_copied() 
 }
 
 #[test]
+fn a_folder_is_not_dropped_into_itself_or_a_folder_in_it() {
+    let mut screen = Screen::with(plain(), |home| {
+        sample(home);
+        write(home.join("Music/album/song.ogg"), "song");
+    });
+    let folder = screen.path("Music");
+    screen.go(folder.clone());
+    for (name, target) in [("album", "Music/album"), ("", "Music")] {
+        let point = if name.is_empty() {
+            screen.empty_point()
+        } else {
+            screen.file_point(name)
+        };
+        for action in [DropAction::Move, DropAction::Copy, DropAction::Link] {
+            offer(&mut screen, vec![folder.clone()], false, point);
+            let shown = screen.app.drag.as_ref().unwrap();
+            assert_eq!(shown.action, None, "{target}");
+            let_go(&mut screen, vec![folder.clone()], action, point);
+            assert!(!screen.did(|effect| matches!(effect, Effect::Job { .. })));
+            assert!(screen.toasts().is_empty(), "{:?}", screen.toasts());
+        }
+    }
+}
+
+#[test]
+fn files_dropped_into_their_own_folder_stay() {
+    let mut screen = Screen::new();
+    let before = screen.names();
+    let point = screen.empty_point();
+    let from = grab(&mut screen, "alpha.txt");
+    screen.move_to(from + Vector::new(20.0, 0.0));
+    screen.move_to(point);
+    screen.release(Button::Left);
+    let file = screen.path("alpha.txt");
+    offer(&mut screen, vec![file.clone()], false, point);
+    let_go(&mut screen, vec![file], DropAction::Move, point);
+    assert!(!screen.did(|effect| matches!(effect, Effect::Job { .. })));
+    assert_eq!(screen.names(), before);
+}
+
+#[test]
 fn a_drop_on_a_dialog_does_not_reach_the_folder_behind_it() {
     let mut screen = Screen::new();
     let file = outside(&screen);

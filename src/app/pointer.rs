@@ -905,3 +905,35 @@ fn choose_action(
         DropAction::Copy
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::outside::System;
+    use super::*;
+
+    #[test]
+    fn files_are_moved_on_their_own_disk_and_copied_to_another() {
+        let folder = tempfile::tempdir().unwrap();
+        let here = [folder.path().join("from/a.txt")];
+        std::fs::create_dir(folder.path().join("from")).unwrap();
+        let elsewhere = [PathBuf::from("/proc/version")];
+        let mixed = [here[0].clone(), elsewhere[0].clone()];
+        let act = |modifiers, sources: &[PathBuf]| {
+            choose_action(modifiers, sources, folder.path(), &System::default())
+        };
+        let plain = Modifiers::empty();
+        assert_eq!(act(plain, &here), DropAction::Move);
+        assert_eq!(act(plain, &elsewhere), DropAction::Copy);
+        assert_eq!(act(plain, &mixed), DropAction::Copy);
+        assert_eq!(act(plain, &[]), DropAction::Copy);
+        for (modifiers, action) in [
+            (Modifiers::CTRL, DropAction::Copy),
+            (Modifiers::SHIFT, DropAction::Move),
+            (Modifiers::ALT, DropAction::Link),
+            (Modifiers::CTRL | Modifiers::SHIFT, DropAction::Link),
+        ] {
+            assert_eq!(act(modifiers, &here), action, "{modifiers:?}");
+            assert_eq!(act(modifiers, &elsewhere), action, "{modifiers:?}");
+        }
+    }
+}
