@@ -79,13 +79,14 @@ fn is_staging(name: &str) -> bool {
             .all(|number| u64::from_str_radix(number, 16).is_ok())
 }
 
-fn is_numbered(name: &[u8]) -> bool {
+fn without_number(name: &[u8]) -> Option<&OsStr> {
     let digits = name
         .iter()
         .rev()
         .take_while(|byte| byte.is_ascii_digit())
         .count();
-    digits > 0 && name.len() > digits && name[name.len() - digits - 1] == b'.'
+    let rest = name[..name.len() - digits].strip_suffix(b".")?;
+    (digits > 0 && !rest.is_empty()).then(|| OsStr::from_bytes(rest))
 }
 
 fn named(path: &Path) -> Option<Leftover> {
@@ -112,12 +113,13 @@ fn named(path: &Path) -> Option<Leftover> {
         return known(Some(original), false);
     }
     let original = original(OLD)?;
+    let must_return = !exists(&original);
+    let other = without_number(original.file_name()?.as_bytes());
     let unclear = name.len() >= NAME_LIMIT
-        || is_numbered(original.file_name().unwrap_or_default().as_bytes());
+        || !must_return && other.is_some_and(|other| !exists(&folder.join(other)));
     if unclear {
         return None;
     }
-    let must_return = !exists(&original);
     known(Some(original), must_return)
 }
 

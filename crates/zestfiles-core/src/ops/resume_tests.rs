@@ -432,7 +432,6 @@ fn only_names_of_the_program_are_leftovers() {
         ".zestfiles-notes",
         ".zestfiles-1-2-x",
         ".album.zestfiles-partial",
-        ".album.2.zestfiles-old",
     ] {
         fs::write(folder.join(name), "mine").unwrap();
         assert_eq!(leftover(&folder.join(name)), None, "{name}");
@@ -452,6 +451,24 @@ fn only_names_of_the_program_are_leftovers() {
     assert!(leftover(&old).unwrap().must_return);
     fs::create_dir(folder.join("album")).unwrap();
     assert!(!leftover(&old).unwrap().must_return);
+}
+
+#[test]
+fn a_replaced_folder_whose_name_ends_in_a_number_comes_back() {
+    let root = tempdir().unwrap();
+    let folder = root.path().canonicalize().unwrap();
+    let old = folder.join(".photos.2024.zestfiles-old");
+    fs::create_dir(&old).unwrap();
+    fs::write(old.join("file"), "only").unwrap();
+    assert!(leftover(&old).unwrap().must_return);
+    fs::create_dir(folder.join("photos")).unwrap();
+    assert!(leftover(&old).unwrap().must_return);
+    assert_eq!(put_back(&old).unwrap(), folder.join("photos.2024"));
+    assert!(exists(&folder.join("photos.2024/file")));
+    fs::create_dir(&old).unwrap();
+    assert!(!leftover(&old).unwrap().must_return);
+    fs::remove_dir(folder.join("photos")).unwrap();
+    assert_eq!(leftover(&old), None);
 }
 
 #[test]
