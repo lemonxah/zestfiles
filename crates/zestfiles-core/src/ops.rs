@@ -1,13 +1,20 @@
 mod engine;
+#[cfg(test)]
+mod drive_tests;
 mod files;
 mod names;
+mod question;
+mod windows;
 
 pub(crate) use engine::{Engine, remove_tree, transfer_exact};
 pub(crate) use files::{
     explain, found, lstat, names_in, protect, relocate, relocated, rename_entry,
 };
+pub use question::{Answered, Question, Reply};
+
 pub(crate) use names::{Numbered, exists, fit, free, label, name_of, tidy};
 
+use crate::drives::Drives;
 use crate::trash::{Trash, TrashItem};
 use crate::undo::Change;
 use crate::{Control, Entry, Error, IoContext, Kind, Progress, Result};
@@ -72,6 +79,10 @@ pub trait Observer {
     fn progress(&self, progress: &Progress);
     fn conflict(&self, conflict: &Conflict) -> Decision;
     fn failure(&self, path: &Path, error: &Error) -> OnFailure;
+
+    fn question(&self, _: &Question) -> Answered {
+        Answered::default()
+    }
 }
 
 #[derive(Debug, Default)]
@@ -81,6 +92,7 @@ pub struct Outcome {
     pub skipped: Vec<PathBuf>,
     pub failed: Vec<(PathBuf, Error)>,
     pub cancelled: bool,
+    pub unwritten: bool,
 }
 
 fn folder_at(path: &Path) -> Result<PathBuf> {
@@ -105,7 +117,19 @@ pub fn transfer(
     control: &Control,
     observer: &dyn Observer,
 ) -> Result<Outcome> {
-    transfer_with(Engine::new(kind, control, observer), kind, sources, folder)
+    transfer_on(&Drives::system(), kind, sources, folder, control, observer)
+}
+
+pub fn transfer_on(
+    drives: &Drives,
+    kind: Transfer,
+    sources: &[PathBuf],
+    folder: &Path,
+    control: &Control,
+    observer: &dyn Observer,
+) -> Result<Outcome> {
+    let engine = Engine::new(kind, control, observer).on(drives);
+    transfer_with(engine, kind, sources, folder)
 }
 
 fn transfer_with(
@@ -131,7 +155,16 @@ pub fn duplicate(
     control: &Control,
     observer: &dyn Observer,
 ) -> Result<Outcome> {
-    let mut engine = Engine::new(Transfer::Copy, control, observer);
+    duplicate_on(&Drives::system(), sources, control, observer)
+}
+
+pub fn duplicate_on(
+    drives: &Drives,
+    sources: &[PathBuf],
+    control: &Control,
+    observer: &dyn Observer,
+) -> Result<Outcome> {
+    let mut engine = Engine::new(Transfer::Copy, control, observer).on(drives);
     engine.duplicate(&tidy_all(sources)?)?;
     Ok(engine.outcome)
 }
@@ -162,9 +195,7 @@ pub fn trash_with(
     observer: &dyn Observer,
 ) -> Result<Outcome> {
     let mut engine = Engine::new(Transfer::Move, control, observer);
-    engine.each(&names::outermost(&tidy_all(paths)?), |path| {
-        Ok((Change::Trashed(trash.put(path)?), None))
-    })?;
+    engine.trash(trash, &names::outermost(&tidy_all(paths)?))?;
     Ok(engine.outcome)
 }
 

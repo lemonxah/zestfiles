@@ -5,6 +5,8 @@ use crate::ops::{
 use crate::{Control, Entry, Error, IoContext, Result, entry, mime};
 use chrono::{DateTime, Local, NaiveDateTime, TimeZone};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode, percent_encode};
+use rustix::fs::Access;
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Write};
@@ -71,6 +73,15 @@ impl Store {
             Some(_) => lstat(folder).is_ok_and(|found| found.is_dir() && found.uid() == user()),
             None => fs::metadata(folder).is_ok_and(|found| found.is_dir()),
         }
+    }
+
+    fn is_possible(&self) -> bool {
+        let place = if exists(&self.root) {
+            self.is_sound(&self.root).then_some(self.root.as_path())
+        } else {
+            self.root.parent()
+        };
+        place.is_some_and(crate::common::is_writable)
     }
 
     fn prepare(&self) -> io::Result<()> {
@@ -491,11 +502,43 @@ impl Trash {
         if home_usable && let Attempt::Done(item) = home.accept(&path, original, now, &carry)? {
             return Ok(item);
         }
-        Err(Error::Invalid(format!(
-            "{} cannot be moved to the trash because its drive has no usable trash folder. \
-             It can be deleted permanently instead",
-            label(&path)
-        )))
+        rustix::fs::access(&folder, Access::WRITE_OK).at(&path)?;
+        Err(Error::NoTrash(path))
+    }
+
+    pub(crate) fn refused(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
+        self.refused_by(paths, &device_of)
+    }
+
+    fn refused_by(&self, paths: &[PathBuf], device: Device<'_>) -> Vec<PathBuf> {
+        let mut known: HashMap<&Path, bool> = HashMap::new();
+        paths
+            .iter()
+            .filter(|path| {
+                let Some(parent) = path.parent() else {
+                    return false;
+                };
+                *known
+                    .entry(parent)
+                    .or_insert_with(|| self.refuses(parent, device))
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn refuses(&self, folder: &Path, device: Device<'_>) -> bool {
+        let Ok(folder) = folder.canonicalize() else {
+            return false;
+        };
+        let Ok(here) = device(&folder) else {
+            return false;
+        };
+        crate::common::is_writable(&folder)
+            && !device(&self.home).is_ok_and(|home| home == here)
+            && !self
+                .stores_for(&folder, here, device)
+                .iter()
+                .any(|(store, _)| store.is_possible())
     }
 
     fn stores_for(&self, real: &Path, here: u64, device: Device<'_>) -> Vec<(Store, PathBuf)> {

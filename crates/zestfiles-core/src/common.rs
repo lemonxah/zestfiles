@@ -1,3 +1,5 @@
+use crate::entry::display_name;
+use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -20,6 +22,18 @@ pub enum Error {
     Cancelled,
     #[error("{0}")]
     Invalid(String),
+    #[error(
+        "{} cannot be moved to the trash because its drive has no usable trash folder. \
+         It can be deleted permanently instead",
+        display_name(.0)
+    )]
+    NoTrash(PathBuf),
+    #[error("The name {} is not allowed on the target file system, {reason}", name.display())]
+    ForbiddenName {
+        path: PathBuf,
+        name: OsString,
+        reason: String,
+    },
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -130,6 +144,7 @@ pub struct Progress {
     pub done_items: u64,
     pub total_items: u64,
     pub current: String,
+    pub writing: bool,
 }
 
 impl Progress {
