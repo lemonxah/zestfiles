@@ -705,6 +705,9 @@ impl App {
             Message::Loaded(loaded) => self.loaded(loaded),
             Message::Chooser(message) => self.chooser_message(message),
         }
+        if self.dialogs.len() > dialogs {
+            self.menu = None;
+        }
         self.check_menu();
         self.refocus(dialogs);
         self.settle();

@@ -4,15 +4,17 @@ use crate::support::{Screen, plain, sample, write};
 use crate::tree::{details, nested, toggle};
 use iced::Point;
 use iced::mouse::Button;
+use iced::widget::Id;
+use iced_test::selector::Candidate;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use zestfiles::app::Start;
 use zestfiles::app::dialog::{Confirm, Dialog};
 use zestfiles::app::effect::{Effect, JobSpec};
 use zestfiles::app::finder::FinderMessage;
 use zestfiles::app::message::{
-    Loaded, Message, OpenIn, PaneMessage, SidebarItem, SidebarMessage, TabMessage,
+    DropAction, Loaded, Message, OpenIn, PaneMessage, SidebarItem, SidebarMessage, TabMessage,
 };
+use zestfiles::app::{Start, ids};
 use zestfiles_core::actions::Action;
 use zestfiles_core::chooser::Mode;
 use zestfiles_core::keymap::Command;
@@ -451,4 +453,73 @@ fn files_of_several_levels_are_selected_whichever_folder_answers_first() {
             assert_eq!(selected, ["last.txt", "new.txt", "other.txt"]);
         }
     }
+}
+
+#[test]
+fn files_of_the_trash_are_dragged_out_but_not_onto_the_trash() {
+    let mut screen = Screen::new();
+    screen.select(&["alpha.txt"]);
+    screen.command(Command::Trash);
+    screen.send(Message::Go(OpenIn::Here, Location::Trash));
+    let file = screen.app.pane().entries[0].path.clone();
+    let from = screen.file_point("alpha.txt");
+    let to = screen.empty_point();
+    screen.move_to(from);
+    screen.press(Button::Left);
+    screen.move_to(to);
+    screen.release(Button::Left);
+    assert!(screen.app.dialogs.is_empty(), "{:?}", screen.app.dialogs);
+    assert_eq!(screen.names(), ["alpha.txt"]);
+    let jobs = screen.performed.iter();
+    let jobs = jobs.filter(|effect| matches!(effect, Effect::Job { .. }));
+    assert_eq!(jobs.count(), 1);
+
+    let documents = screen.path("Documents");
+    screen.app.start_job(JobSpec::Transfer {
+        action: DropAction::Move,
+        sources: vec![file],
+        folder: documents.clone(),
+    });
+    screen.pump();
+    screen.settle();
+    assert!(documents.join("alpha.txt").exists());
+    assert!(screen.app.env.trash.is_empty());
+}
+
+fn focused(screen: &mut Screen) -> Vec<Option<Id>> {
+    screen.find_all(|candidate| match candidate {
+        Candidate::Focusable { id, state, .. } if state.is_focused() => Some(id.cloned()),
+        _ => None,
+    })
+}
+
+#[test]
+fn a_click_into_a_field_takes_the_focus_from_the_other_controls() {
+    let mut screen = Screen::new();
+    screen.command(Command::ConnectServer);
+    screen.key("tab");
+    assert_eq!(focused(&mut screen), [None]);
+    screen.click_id(ids::dialog());
+    assert_eq!(focused(&mut screen), [Some(ids::dialog())]);
+    screen.write("sftp://10.0.0.1/");
+    screen.key("enter");
+    let connects = |effect: &Effect| matches!(effect, Effect::Connect { uri, .. } if uri == "sftp://10.0.0.1/");
+    assert!(screen.did(connects));
+}
+
+#[test]
+fn a_dialog_that_arrives_late_closes_an_open_menu() {
+    let mut screen = Screen::new();
+    screen.hold_back(|effect| matches!(effect, Effect::Job { .. }));
+    let missing = screen.path("missing.txt");
+    screen.app.start_job(JobSpec::Trash(vec![missing]));
+    screen.pump();
+    screen.menu_on("alpha.txt");
+    assert!(screen.app.menu.is_some());
+    screen.let_go();
+    assert!(matches!(
+        screen.app.dialogs.last(),
+        Some(Dialog::Failure { .. })
+    ));
+    assert!(screen.app.menu.is_none());
 }
