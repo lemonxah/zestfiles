@@ -114,7 +114,9 @@ impl App {
                 };
                 item(target.label, target.icon, Message::Folder(message))
             }));
-            entries.push(MenuEntry::Separator);
+            if !matches!(entries.last(), None | Some(MenuEntry::Separator)) {
+                entries.push(MenuEntry::Separator);
+            }
         }
         entries.push(self.entry_for(other).when(split));
         entries.push(self.entry_as(choose, &format!("{label}…")));

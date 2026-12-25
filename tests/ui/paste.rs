@@ -40,11 +40,20 @@ fn enabled(screen: &Screen, label: &str) -> Option<bool> {
 
 fn labels_in(screen: &Screen, submenu: &str) -> Vec<String> {
     match entry(screen, submenu) {
-        Some(MenuEntry::Submenu { entries, .. }) => entries
-            .iter()
-            .filter(|entry| !matches!(entry, MenuEntry::Separator))
-            .map(|entry| entry.label().to_string())
-            .collect(),
+        Some(MenuEntry::Submenu { entries, .. }) => {
+            let separator = |entry: &MenuEntry| matches!(entry, MenuEntry::Separator);
+            assert!(
+                !entries
+                    .windows(2)
+                    .any(|pair| separator(&pair[0]) && separator(&pair[1])),
+                "{submenu}: {entries:?}"
+            );
+            entries
+                .iter()
+                .filter(|entry| !separator(entry))
+                .map(|entry| entry.label().to_string())
+                .collect()
+        }
         other => panic!("{submenu}: {other:?}"),
     }
 }
