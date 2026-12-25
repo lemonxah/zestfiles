@@ -33,6 +33,52 @@ pub enum SortKey {
     Owner,
     Group,
     Permissions,
+    Dimensions,
+    Duration,
+    Taken,
+    Artist,
+    Title,
+    Album,
+    Deleted,
+}
+
+impl SortKey {
+    pub fn is_media(self) -> bool {
+        matches!(
+            self,
+            Self::Dimensions
+                | Self::Duration
+                | Self::Taken
+                | Self::Artist
+                | Self::Title
+                | Self::Album
+        )
+    }
+
+    pub fn starts_descending(self) -> bool {
+        matches!(
+            self,
+            Self::Size
+                | Self::Modified
+                | Self::Created
+                | Self::Accessed
+                | Self::Dimensions
+                | Self::Taken
+                | Self::Deleted
+        )
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Value {
+    Number(i128),
+    Text(String),
+}
+
+impl From<SystemTime> for Value {
+    fn from(time: SystemTime) -> Self {
+        Self::Number(nanos(time))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -260,6 +306,7 @@ struct Lookup<'a> {
     type_name: &'a dyn Fn(&str) -> String,
     user: &'a dyn Fn(u32) -> String,
     group: &'a dyn Fn(u32) -> String,
+    known: &'a dyn Fn(&Entry) -> Option<Value>,
 }
 
 struct Row<'a> {
@@ -277,11 +324,13 @@ pub fn arrange(
     sort: &Sort,
     group: GroupKey,
     now: SystemTime,
+    known: &dyn Fn(&Entry) -> Option<Value>,
 ) -> Arrangement {
     let lookup = Lookup {
         type_name: &mime::description,
         user: &properties::user_name,
         group: &properties::group_name,
+        known,
     };
     arrange_with(entries, filter, sort, group, now, &Local, &lookup)
 }
@@ -443,9 +492,7 @@ fn fill_values(rows: &mut [Row], sort: &Sort, lookup: &Lookup) {
         SortKey::Modified => dates(|entry| entry.modified),
         SortKey::Created => dates(|entry| entry.created),
         SortKey::Accessed => dates(|entry| entry.accessed),
-        SortKey::Size => rows
-            .iter_mut()
-            .for_each(|row| row.value = row.entry.size.into()),
+        SortKey::Size => fill_sizes(rows, lookup),
         SortKey::Permissions => rows
             .iter_mut()
             .for_each(|row| row.value = row.entry.mode.into()),
@@ -460,6 +507,55 @@ fn fill_values(rows: &mut [Row], sort: &Sort, lookup: &Lookup) {
         }),
         SortKey::Owner => fill_ranks(rows, sort, |entry| entry.uid, lookup.user),
         SortKey::Group => fill_ranks(rows, sort, |entry| entry.gid, lookup.group),
+        SortKey::Dimensions
+        | SortKey::Duration
+        | SortKey::Taken
+        | SortKey::Artist
+        | SortKey::Title
+        | SortKey::Album
+        | SortKey::Deleted => fill_known(rows, sort, lookup),
+    }
+}
+
+fn fill_sizes(rows: &mut [Row], lookup: &Lookup) {
+    let mut measured = false;
+    for row in &mut *rows {
+        row.value = row.entry.size.into();
+        if row.entry.is_dir() {
+            match (lookup.known)(row.entry) {
+                Some(Value::Number(size)) => {
+                    measured = true;
+                    row.value = size;
+                }
+                _ => row.missing = true,
+            }
+        }
+    }
+    if !measured {
+        rows.iter_mut().for_each(|row| row.missing = false);
+    }
+}
+
+fn fill_known(rows: &mut [Row], sort: &Sort, lookup: &Lookup) {
+    let mut texts: Vec<(Vec<u8>, usize)> = Vec::new();
+    for (at, row) in rows.iter_mut().enumerate() {
+        match (lookup.known)(row.entry) {
+            Some(Value::Number(number)) => row.value = number,
+            Some(Value::Text(text)) => {
+                texts.push((natural_key(&text, sort.case_sensitive), at));
+            }
+            None => row.missing = true,
+        }
+    }
+    texts.sort_unstable();
+    let mut rank = 0;
+    let mut previous: Option<&[u8]> = None;
+    for (key, at) in &texts {
+        if previous.is_some_and(|previous| previous != key.as_slice()) {
+            rank += 1;
+        }
+        previous = Some(key);
+        rows[*at].value = rank;
     }
 }
 
@@ -641,6 +737,7 @@ mod tests {
             },
             user: &|uid| if uid == 7 { "alice" } else { "Bob" }.into(),
             group: &|gid| format!("group{gid}"),
+            known: &|_| None,
         };
         let zone = FixedOffset::east_opt(2 * 3600).unwrap();
         arrange_with(entries, filter, sort, group, at(NOW), &zone, &lookup)
@@ -947,6 +1044,85 @@ mod tests {
         );
         assert_eq!(arrangement.order, [1, 2, 0]);
         assert!(arrangement.groups.is_empty());
+    }
+
+    fn sorted_with(
+        entries: &[Entry],
+        sort: &Sort,
+        known: &dyn Fn(&Entry) -> Option<Value>,
+    ) -> Vec<String> {
+        let arrangement = arrange(
+            entries,
+            &Filter::default(),
+            sort,
+            GroupKey::None,
+            at(NOW),
+            known,
+        );
+        names(entries, &arrangement)
+            .into_iter()
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn known_values_are_sorted_with_unknown_ones_last() {
+        let entries = ["a", "b", "c", "d"].map(entry);
+        let numbers = |entry: &Entry| match entry.name.as_str() {
+            "a" => Some(Value::Number(5)),
+            "c" => Some(Value::Number(-3)),
+            "d" => Some(Value::Number(5)),
+            _ => None,
+        };
+        let mut wanted = sort(SortKey::Taken);
+        assert_eq!(
+            sorted_with(&entries, &wanted, &numbers),
+            ["c", "a", "d", "b"]
+        );
+        wanted.descending = true;
+        assert_eq!(
+            sorted_with(&entries, &wanted, &numbers),
+            ["a", "d", "c", "b"]
+        );
+        let texts = |entry: &Entry| match entry.name.as_str() {
+            "a" => Some(Value::Text("track 10".into())),
+            "b" => Some(Value::Text("Track 9".into())),
+            "d" => Some(Value::Text("track 9".into())),
+            _ => None,
+        };
+        let mut wanted = sort(SortKey::Title);
+        assert_eq!(sorted_with(&entries, &wanted, &texts), ["b", "d", "a", "c"]);
+        wanted.descending = true;
+        assert_eq!(sorted_with(&entries, &wanted, &texts), ["a", "b", "d", "c"]);
+    }
+
+    #[test]
+    fn measured_folders_are_sorted_among_files() {
+        let mut entries = vec![folder("big"), folder("new"), folder("small"), entry("file")];
+        entries[3].size = 500;
+        let sizes = |entry: &Entry| match entry.name.as_str() {
+            "big" => Some(Value::Number(9000)),
+            "small" => Some(Value::Number(10)),
+            _ => None,
+        };
+        let mut wanted = Sort {
+            folders_first: false,
+            descending: true,
+            ..sort(SortKey::Size)
+        };
+        assert_eq!(
+            sorted_with(&entries, &wanted, &sizes),
+            ["big", "file", "small", "new"]
+        );
+        assert_eq!(
+            sorted_with(&entries, &wanted, &|_| None),
+            ["file", "big", "new", "small"]
+        );
+        wanted.folders_first = true;
+        assert_eq!(
+            sorted_with(&entries, &wanted, &sizes),
+            ["big", "small", "new", "file"]
+        );
     }
 
     #[test]

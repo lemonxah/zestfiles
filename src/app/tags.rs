@@ -3,6 +3,7 @@ use super::effect::{Effect, JobSpec};
 use super::menu::MenuEntry;
 use super::menus::{check, item};
 use super::message::{Loaded, Message, PaneId};
+use super::pane::Pane;
 use super::{App, ToastKind, ids};
 use iced::widget::Id;
 use std::collections::{HashMap, HashSet};
@@ -199,7 +200,7 @@ impl App {
     pub(super) fn toggle_tag(&mut self, name: String) {
         self.menu = None;
         let on = self.all_have(&self.pane().selected(), &name);
-        let paths = self.pane().selected_paths();
+        let paths = self.pane().every_selected();
         if paths.is_empty() {
             return;
         }
@@ -212,17 +213,23 @@ impl App {
     }
 
     pub(super) fn load_tags(&mut self, id: PaneId) {
-        let Some(pane) = self.find_pane(id).filter(|pane| !pane.entries.is_empty()) else {
+        let paths = self
+            .find_pane(id)
+            .into_iter()
+            .flat_map(Pane::roots)
+            .map(|entry| entry.path.clone())
+            .collect();
+        self.read_tags(id, paths);
+    }
+
+    pub(super) fn read_tags(&mut self, id: PaneId, paths: Vec<PathBuf>) {
+        let Some(pane) = self.find_pane(id).filter(|_| !paths.is_empty()) else {
             return;
         };
         let effect = Effect::Tags {
             pane: id,
             generation: pane.generation,
-            paths: pane
-                .entries
-                .iter()
-                .map(|entry| entry.path.clone())
-                .collect(),
+            paths,
             control: pane.control.clone(),
         };
         self.effects.push(effect);
@@ -289,7 +296,7 @@ impl App {
         match message {
             TagMessage::New { for_selection } => {
                 let paths = if for_selection {
-                    self.pane().selected_paths()
+                    self.pane().every_selected()
                 } else {
                     Vec::new()
                 };

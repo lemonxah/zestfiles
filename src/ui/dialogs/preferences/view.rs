@@ -1,14 +1,17 @@
 use super::page::{Item, Page, Text, named, text};
 use crate::app::dialog::DialogMessage;
 use crate::app::ids;
-use crate::app::menus::{COLUMNS, GROUPS, SORTS};
+use crate::app::menus::{self, GROUPS, column_title};
 use crate::app::message::Message;
 use crate::ui::kit::{self, Element, nothing};
 use iced::Length;
 use iced::widget::column;
 use iced::widget::text::Wrapping;
-use zestfiles_core::config::{COLUMN_WIDTH, Column, ColumnWidth, Config, PREVIEW_WIDTH, ViewMode};
+use zestfiles_core::config::{
+    COLUMN_WIDTH, Column, ColumnWidth, Config, FolderSizes, PREVIEW_WIDTH, ViewMode,
+};
 use zestfiles_core::format::{DateStyle, Units, is_date_format};
+use zestfiles_core::view::SortKey;
 
 pub const MODES: [(ViewMode, &str); 3] = [
     (ViewMode::Icons, "Icons"),
@@ -46,8 +49,7 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a> {
                 ),
                 page.pick(
                     text("view.sort.key", "Sort by", ""),
-                    SORTS
-                        .iter()
+                    menus::sorts(view.sort.key == SortKey::Deleted)
                         .map(|(key, title)| named(*key, title))
                         .collect(),
                     view.sort.key,
@@ -105,10 +107,19 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a> {
                     view.show_extensions,
                     |config, on| config.view.show_extensions = on,
                 ),
-                page.toggle(
-                    text("view.folder-counts", "Count the items in folders", ""),
-                    view.folder_counts,
-                    |config, on| config.view.folder_counts = on,
+                page.pick(
+                    text(
+                        "view.folder-sizes",
+                        "Size of folders",
+                        "Sizes are added up on local disks only"
+                    ),
+                    vec![
+                        named(FolderSizes::Items, "Number of items"),
+                        named(FolderSizes::Size, "Size of the contents"),
+                        named(FolderSizes::Off, "Not shown"),
+                    ],
+                    view.folder_sizes,
+                    |config, sizes| config.view.folder_sizes = sizes,
                 ),
                 page.toggle(
                     text("view.git-status", "Show the Git status", ""),
@@ -169,10 +180,20 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a> {
                     view.remote_thumbnails,
                     |config, on| config.view.remote_thumbnails = on,
                 ),
+                page.toggle(
+                    text(
+                        "view.folder-previews",
+                        "Pictures on folder icons",
+                        "In the icon view, on local disks"
+                    ),
+                    view.folder_previews,
+                    |config, on| config.view.folder_previews = on,
+                ),
                 limit(page),
             ],
         ),
-        page.group("Columns of the details view", vec![columns(page)]),
+        page.group("Columns of the details view", vec![columns(page, false)]),
+        page.group("Columns in the trash", vec![columns(page, true)]),
         page.group(
             "Window",
             vec![
@@ -289,12 +310,25 @@ fn limit(page: Page<'_>) -> Element<'_> {
     )
 }
 
-fn columns(page: Page<'_>) -> Element<'_> {
-    let known = &page.config().view.columns;
-    let items = COLUMNS
-        .iter()
-        .map(|(column, title)| {
+fn chosen_columns(config: &mut Config, trash: bool) -> &mut Vec<ColumnWidth> {
+    if trash {
+        &mut config.view.trash_columns
+    } else {
+        &mut config.view.columns
+    }
+}
+
+fn columns(page: Page<'_>, trash: bool) -> Element<'_> {
+    let view = &page.config().view;
+    let (name, known) = if trash {
+        ("view.trash-columns", &view.trash_columns)
+    } else {
+        ("view.columns", &view.columns)
+    };
+    let items = menus::columns(trash)
+        .map(|(column, _)| {
             let column = *column;
+            let title = column_title(column, trash);
             let extra = match known.iter().find(|known| known.column == column) {
                 Some(entry) => {
                     let width = entry.width.round();
@@ -302,7 +336,7 @@ fn columns(page: Page<'_>) -> Element<'_> {
                         let next = (width + by).clamp(*COLUMN_WIDTH.start(), *COLUMN_WIDTH.end());
                         (next != width).then(|| {
                             page.change(|config| {
-                                for entry in &mut config.view.columns {
+                                for entry in chosen_columns(config, trash) {
                                     if entry.column == column {
                                         entry.width = next;
                                     }
@@ -311,7 +345,7 @@ fn columns(page: Page<'_>) -> Element<'_> {
                         })
                     };
                     page.stepper(
-                        &format!("view.columns:{title}"),
+                        &format!("{name}:{title}"),
                         format!("{width:.0} px"),
                         to(-10.0),
                         to(10.0),
@@ -329,9 +363,10 @@ fn columns(page: Page<'_>) -> Element<'_> {
             }
         })
         .collect();
-    let set = |config: &mut Config, order: Vec<Column>| {
-        let old = std::mem::take(&mut config.view.columns);
-        config.view.columns = order
+    let set = move |config: &mut Config, order: Vec<Column>| {
+        let columns = chosen_columns(config, trash);
+        let old = std::mem::take(columns);
+        *columns = order
             .into_iter()
             .map(|column| {
                 old.iter()
@@ -342,7 +377,7 @@ fn columns(page: Page<'_>) -> Element<'_> {
             .collect();
     };
     column![page.ordered(
-        "view.columns",
+        name,
         items,
         known.iter().map(|entry| entry.column).collect(),
         set,

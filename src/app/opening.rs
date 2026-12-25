@@ -168,7 +168,7 @@ impl App {
         let Some(pane) = self.find_pane(id) else {
             return;
         };
-        let paths = launchers(&pane.entries);
+        let paths = launchers(pane.roots());
         self.show_launchers(id, paths);
     }
 

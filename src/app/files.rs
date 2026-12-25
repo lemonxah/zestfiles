@@ -631,10 +631,16 @@ impl App {
             let size = thumbs::Size::for_pixels(
                 (pane.zoom as f32 * self.config.appearance.scale).ceil() as u32,
             );
-            for index in geometry.visible(pane.offset, pane.viewport.height) {
-                let Some(entry) = pane.entry(index) else {
-                    continue;
-                };
+            let shown = geometry.visible(pane.offset, pane.viewport.height);
+            let inside = shown
+                .iter()
+                .filter_map(|index| pane.entry(*index))
+                .flat_map(|entry| self.pictures_inside(pane, entry));
+            for entry in shown
+                .iter()
+                .filter_map(|index| pane.entry(*index))
+                .chain(inside)
+            {
                 if entry.is_dir()
                     || entry.size == 0
                     || entry.size > limit

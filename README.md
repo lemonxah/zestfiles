@@ -5,12 +5,13 @@ A file browser for Wayland, written in Rust with iced. The interface is small, s
 ## Features
 
 - Icon, compact and details views, with sorting, grouping, zoom and thumbnails. Every folder can keep its own view
+- Details view with folders that open in the list, sizes of folders, and columns for the details of pictures, audio and video
 - Tabs, split view, folder tree and a preview panel for text, pictures, PDF files, archives and media details
 - Sidebar with places, bookmarks, devices, network and tags
 - Copy, move, link, duplicate and delete, with progress, pause, conflict questions, undo and redo
 - File commands for folders in the sidebar, the folder tree and the path bar, and for files in Recent, tag lists and search results
 - Copy and move to recent targets, bookmarks and removable drives from the context menu
-- Trash shared with other programs, on every disk, with restore
+- Trash shared with other programs, on every disk, with restore and removal of old items
 - Archives: browse them like folders, extract, and create zip, 7z and tar files
 - Search by name or contents, with regular expressions and filters for type, size and date
 - Renaming many files at once: replace text, insert, remove, number, date, change case and templates, with the date of photos and the tags of music
@@ -102,12 +103,45 @@ The location bar takes the same locations. `Ctrl+L` starts editing it, and it co
 | Middle click on a folder | Open in a new tab, or in a new window with `middle-click-opens-tab = false` |
 | Middle click on Back, Forward, Up or Home in the toolbar | Open the target in a new tab behind the present one, or in a new window with `middle-click-opens-tab = false` |
 | Right click | Context menu |
-| Drag on empty space | Select items inside the frame |
+| Drag on empty space | Select items inside the frame. In the details view, the part of a row beside the icon and the name counts as empty space when the row is not selected |
+| Click on the arrow before a folder | Show or hide its contents below it in the details view |
+| Drag a column header | Move the column. `Esc` cancels. A click sorts, and dragging the line between two headers changes the width |
+| Rest on a shortened name | Show the whole name. This also works for the values of the columns |
 | `Ctrl` click, `Shift` click | Add one item, add everything up to the item |
 | `Ctrl` and wheel | Zoom |
 | Back and forward buttons | Back and forward |
 
 Dropping files moves them on the same disk and copies them to another disk or the network. Hold `Shift` to move, `Ctrl` to copy, and `Ctrl+Shift` or `Alt` to link. With `ask-on-drop = true`, a menu asks when no key is held.
+
+### Folders in the details view
+
+The arrow before a folder shows its contents below it, at any depth. Every level is sorted and filtered like the list, and the filter keeps the folders of the items it finds. Selecting, dragging, renaming, deleting and all other commands work across the levels. When a folder and items inside it are selected, copying, moving, deleting and dragging use the folder only.
+
+- Dropping on a file inside a folder puts the files into that folder. New items and pasted files go to the folder of the tab
+- Grouping, and the numbers in the status bar, use the items of the first level only
+- The open folders are forgotten when the tab goes to another folder. Renaming the folder of the tab, or a folder above it, in zestfiles keeps them open. Search results, archives, the trash, recent files and tags have no levels
+
+### Folder sizes
+
+With `folder-sizes = "size"`, the size column shows the size of everything inside a folder, and sorting by size uses it. The sizes are added up in the background, two folders at a time, when the size column is shown or the folder is sorted by size. "…" stands for a folder that is not done. Leaving the folder stops the work.
+
+- Links are not followed, and links to folders have no size. A file with several hard links counts once
+- Other file systems and btrfs subvolumes inside a folder are not counted. Folders that cannot be read count as empty
+- Folders on the network and below an automount have no size
+- In an archive, the sizes and the numbers of items come from its list of contents
+- A change deep inside a folder is seen after a reload (`F5`), after a file operation in the same window, or when the folder is opened again after a minute
+
+### Media columns
+
+The columns `dimensions`, `duration`, `taken`, `artist`, `title` and `album` are chosen in the menu of the column header. The files are read in the background for the rows on the screen, or for up to 5000 more files when the folder is sorted by one of these columns. On network folders this needs `remote-thumbnails = true`. The size of common pictures and the date in their EXIF data are read without another program, everything else needs `ffprobe`. Files in an archive show none of these details.
+
+New sizes and details change the order of the rows only after the pointer and the keyboard rest for about a second.
+
+### Trash
+
+The trash starts with the newest deletion first. In the details view it has its own columns, among them the original folder and the time of deletion.
+
+With `trash-days = 30`, items that were deleted 30 days ago or earlier are removed for good. This happens in the background when a window opens, and when it gets the focus six hours or more after the last time. The first time there is something to remove, and again after the number of days was made smaller, a question says how many items that are. "Cancel" removes nothing and the question comes again later, "Turn off" sets the option to 0. Items whose date of deletion cannot be read stay in the trash.
 
 ### Main menu
 
@@ -261,7 +295,7 @@ The names in the first column are used in `[keys]`.
 | `menu` | Context menu | `Menu`, `Shift+F10` |
 | `cancel` | Cancel | `Escape` |
 
-These keys are fixed: the arrow keys, `Home`, `End`, `PageUp` and `PageDown` move the selection and extend it with `Shift`. `Space` shows or hides the preview, `Ctrl+Space` adds or removes the current item. Typing letters jumps to a name.
+These keys are fixed: the arrow keys, `Home`, `End`, `PageUp` and `PageDown` move the selection and extend it with `Shift`. `Space` shows or hides the preview, `Ctrl+Space` adds or removes the current item. In the details view, `Right` shows the contents of a folder below it and then goes to its first item, and `Left` hides them or goes to the folder that holds the item. Typing letters jumps to a name.
 
 ## Settings
 
@@ -317,6 +351,7 @@ uri = "smb://media/films"
 | `middle-click-opens-tab` | `true` | Middle click opens a tab. When false, it opens a window |
 | `open-extracted` | `false` | Open the folder after extracting an archive |
 | `ask-on-drop` | `false` | Ask whether to move, copy or link on every drop without a key |
+| `trash-days` | `0` | Remove items from the trash this many days after they were deleted, from 0 to 3650. 0 turns it off. See [Trash](#trash) |
 | `notify-after-seconds` | `10` | Send a notification for jobs that took at least this long when the window has no focus. 0 turns it off |
 
 ### `[view]`
@@ -331,12 +366,14 @@ These are the defaults for folders without a remembered view.
 | `icon-size` | `64` | Icon size in the icon view, from 16 to 256 |
 | `compact-icon-size` | `24` | Icon size in the compact view, from 16 to 256 |
 | `details-icon-size` | `24` | Icon size in the details view, from 16 to 256 |
-| `columns` | `["name", "size", "type", "modified"]` | Columns of the details view. Each is a name, or `{ column = "size", width = 90 }` with a width from 40 to 1200. Names: `name`, `size`, `modified`, `created`, `accessed`, `type`, `extension`, `owner`, `group`, `permissions`, `link-target`, `location`, `git-status`. `name` is always shown |
+| `columns` | `["name", "size", "type", "modified"]` | Columns of the details view. Each is a name, or `{ column = "size", width = 90 }` with a width from 40 to 1200. Names: `name`, `size`, `modified`, `created`, `accessed`, `type`, `extension`, `owner`, `group`, `permissions`, `link-target`, `location`, `git-status`, `dimensions`, `duration`, `taken`, `artist`, `title`, `album`, `deleted`. `name` is always shown. See [Media columns](#media-columns) |
+| `trash-columns` | `["name", "location", "deleted", "size"]` | Columns of the details view in the trash, written like `columns`: a name, or a name with a width from 40 to 1200. Names: `name`, `size`, `modified`, `created`, `accessed`, `type`, `extension`, `owner`, `group`, `permissions`, `link-target`, `location`, `git-status`, `dimensions`, `duration`, `taken`, `artist`, `title`, `album`, `deleted`. There, `location` is the original folder |
 | `thumbnails` | `true` | Show thumbnails |
 | `remote-thumbnails` | `false` | Also make thumbnails in network folders |
 | `thumbnail-limit-mb` | `200` | No thumbnails for files larger than this, in MiB |
+| `folder-previews` | `true` | Show up to four pictures of a folder on its icon in the icon view. Only on local disks, and not in folders below an automount |
 | `git-status` | `true` | Show changes in git repositories |
-| `folder-counts` | `true` | Show the number of items of folders as their size |
+| `folder-sizes` | `"items"` | What the size column shows for folders: `items` for the number of items, `size` for the size of everything inside, or `off`. See [Folder sizes](#folder-sizes). `folder-counts = false` of older versions means `off` |
 | `date-style` | `"relative"` | `relative`, `iso`, `long` or `{ custom = "%Y-%m-%d" }` with [these codes](https://docs.rs/chrono/latest/chrono/format/strftime/) |
 | `units` | `"binary"` | Sizes in `binary` (KiB), `decimal` (kB) or `bytes` |
 | `show-extensions` | `true` | Show file name extensions |
@@ -347,7 +384,7 @@ This can also be written as `sort = { key = "size" }` in `[view]`.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `key` | `"name"` | `name`, `size`, `modified`, `created`, `accessed`, `type`, `extension`, `owner`, `group` or `permissions` |
+| `key` | `"name"` | `name`, `size`, `modified`, `created`, `accessed`, `type`, `extension`, `owner`, `group`, `permissions`, `dimensions`, `duration`, `taken`, `artist`, `title`, `album` or `deleted` |
 | `descending` | `false` | Reverse the order |
 | `folders-first` | `true` | Put folders before files |
 | `natural` | `true` | Compare numbers in names by value, so that 2 comes before 10 |
@@ -585,7 +622,7 @@ dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP
 | --- | --- |
 | `~/.config/zestfiles/config.toml` | Settings |
 | `~/.config/zestfiles/themes/` | Themes |
-| `~/.local/state/zestfiles/session.toml` | Last session, the views of up to 500 folders and the last 5 targets of Copy to and Move to |
+| `~/.local/state/zestfiles/session.toml` | Last session, the views of up to 500 folders, the last 5 targets of Copy to and Move to, and the number of days that was accepted for `trash-days` |
 | `~/.config/gtk-3.0/bookmarks` | Bookmarks, shared with GTK programs |
 | `~/.local/share/recently-used.xbel` | Recent files, shared with GTK programs |
 | `~/.local/share/Trash` | Trash, shared with other programs |

@@ -96,7 +96,7 @@ impl App {
             Command::PasteLink => self.paste(true),
             Command::PasteInto => self.paste_into_selected(),
             Command::CopyPath => {
-                let mut paths = self.pane().selected_paths();
+                let mut paths = self.pane().every_selected();
                 if paths.is_empty() {
                     paths.extend(self.pane().folder().map(Path::to_path_buf));
                 }
@@ -341,6 +341,7 @@ impl App {
         self.dialog_control.cancel();
         self.dialog_control = Control::default();
         let paths: Vec<PathBuf> = entries.iter().map(|entry| entry.path.clone()).collect();
+        let paths = super::tree::outermost(paths);
         self.effects
             .push(Effect::Totals(paths, self.dialog_control.clone()));
         self.effects
@@ -554,6 +555,9 @@ impl App {
             return;
         }
         if let Some(motion) = keys::motion(key) {
+            if modifiers.is_empty() && self.step_folder(motion) {
+                return;
+            }
             let config = self.config.clone();
             let id = self.pane().id;
             let pane = self.pane_mut();

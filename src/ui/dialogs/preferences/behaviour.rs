@@ -6,6 +6,7 @@ use iced::widget::column;
 use zestfiles_core::config::{Archives, Executables, StartIn};
 use zestfiles_core::format::count;
 
+const AGES: [u64; 7] = [0, 7, 14, 30, 60, 90, 365];
 const DELAYS: [u64; 7] = [0, 5, 10, 30, 60, 300, 1800];
 
 fn delay(seconds: u64) -> String {
@@ -21,12 +22,24 @@ fn delay(seconds: u64) -> String {
     }
 }
 
+fn age(days: u64) -> String {
+    match days {
+        0 => "Never".into(),
+        days => format!("After {}", count(days as usize, "day", "days")),
+    }
+}
+
 pub fn view<'a>(page: Page<'a>) -> Element<'a> {
     let behaviour = &page.config().behaviour;
     let mut delays = DELAYS.to_vec();
     if !delays.contains(&behaviour.notify_after_seconds) {
         delays.push(behaviour.notify_after_seconds);
         delays.sort_unstable();
+    }
+    let mut ages = AGES.to_vec();
+    if !ages.contains(&behaviour.trash_days) {
+        ages.push(behaviour.trash_days);
+        ages.sort_unstable();
     }
     column![
         page.group(
@@ -104,6 +117,18 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a> {
                     ),
                     behaviour.confirm_delete,
                     |config, on| config.behaviour.confirm_delete = on,
+                ),
+                page.pick(
+                    text(
+                        "behaviour.trash-days",
+                        "Remove old items from the trash",
+                        "Asks before the first time. Items without a date are kept"
+                    ),
+                    ages.into_iter()
+                        .map(|days| named(days, age(days)))
+                        .collect(),
+                    behaviour.trash_days,
+                    |config, days| config.behaviour.trash_days = days,
                 ),
                 page.toggle(
                     text(

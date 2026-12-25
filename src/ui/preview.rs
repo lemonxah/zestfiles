@@ -145,9 +145,7 @@ fn folder<'a>(app: &App, pane: &Pane) -> Subject<'a> {
         Status::Loading if pane.entries.is_empty() => {}
         Status::Failed(problem) => rows.push(text_row("Problem", problem)),
         _ => {
-            let entries: Vec<&Entry> = (0..pane.len())
-                .filter_map(|index| pane.entry(index))
-                .collect();
+            let entries: Vec<&Entry> = pane.top().collect();
             let folders = entries.iter().filter(|entry| entry.is_dir()).count();
             let files = entries.len() - folders;
             rows.push(text_row("Contents", statusbar::numbers(folders, files)));

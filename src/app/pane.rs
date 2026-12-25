@@ -1,5 +1,8 @@
+use crate::app::known::Known;
 use crate::app::layout::{Geometry, cell_size, with_details};
 use crate::app::message::{Generation, PaneId};
+use crate::app::tree::{Tree, outermost};
+use iced::keyboard::Modifiers;
 use iced::{Point, Rectangle, Size};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -12,7 +15,7 @@ use zestfiles_core::selection::{Layout, Selection};
 use zestfiles_core::session::Session;
 use zestfiles_core::trash::TrashItem;
 use zestfiles_core::vcs::Repository;
-use zestfiles_core::view::{Arrangement, Filter, GroupKey, Sort, arrange};
+use zestfiles_core::view::{Arrangement, Filter, GroupKey, Sort, SortKey, arrange};
 use zestfiles_core::{Control, Entry};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -103,6 +106,7 @@ pub struct Press {
     pub path: PathBuf,
     pub start: Point,
     pub collapse: bool,
+    pub frame: Option<(Point, Vec<PathBuf>)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -148,6 +152,8 @@ pub struct Pane {
     pub read_only: HashSet<PathBuf>,
     pub repository: Option<Repository>,
     pub counts: HashMap<PathBuf, usize>,
+    pub known: Known,
+    pub(super) tree: Tree,
     pub tags: HashMap<PathBuf, Vec<String>>,
     pub lines: HashMap<PathBuf, (usize, String)>,
     pub offset: f32,
@@ -188,6 +194,8 @@ impl Pane {
             read_only: HashSet::new(),
             repository: None,
             counts: HashMap::new(),
+            known: Known::default(),
+            tree: Tree::default(),
             tags: HashMap::new(),
             lines: HashMap::new(),
             offset: 0.0,
@@ -256,8 +264,13 @@ impl Pane {
                 self.zoom = default_zoom(self.mode, config);
             }
         }
-        if *self.location() == Location::Recent {
-            self.sort.key = zestfiles_core::view::SortKey::Modified;
+        let newest = match self.location() {
+            Location::Recent => Some(SortKey::Modified),
+            Location::Trash => Some(SortKey::Deleted),
+            _ => None,
+        };
+        if let Some(key) = newest {
+            self.sort.key = key;
             self.sort.descending = true;
             self.sort.folders_first = false;
         }
@@ -272,13 +285,27 @@ impl Pane {
                     .is_some_and(|search| search.query.hidden),
             pattern: self.filter.clone().unwrap_or_default(),
         };
-        self.arrangement = arrange(
-            &self.entries,
-            &filter,
-            &self.sort,
-            self.group,
-            SystemTime::now(),
-        );
+        let now = SystemTime::now();
+        let known = |entry: &Entry| match self.sort.key {
+            SortKey::Deleted => self.trashed.get(&entry.path)?.deleted.map(Into::into),
+            key => self.known.value(key, entry),
+        };
+        self.tree.take_added(&mut self.entries);
+        self.arrangement = if self.open_folders().next().is_some() {
+            let every = Filter {
+                pattern: String::new(),
+                ..filter.clone()
+            };
+            let whole = arrange(&self.entries, &every, &self.sort, self.group, now, &known);
+            let order = |entries: &[Entry]| {
+                arrange(entries, &every, &self.sort, GroupKey::None, now, &known).order
+            };
+            self.tree
+                .grow(&mut self.entries, whole, &filter.pattern, &order)
+        } else {
+            arrange(&self.entries, &filter, &self.sort, self.group, now, &known)
+        };
+        self.known.arranged();
         self.hovered = None;
         let order: Vec<&Path> = self
             .arrangement
@@ -304,6 +331,10 @@ impl Pane {
 
     pub fn entry(&self, index: usize) -> Option<&Entry> {
         self.entries.get(*self.arrangement.order.get(index)?)
+    }
+
+    pub fn listed(&self) -> impl Iterator<Item = &Entry> {
+        self.entries.iter()
     }
 
     pub fn find(&self, path: &Path) -> Option<&Entry> {
@@ -338,10 +369,22 @@ impl Pane {
     }
 
     pub fn selected_paths(&self) -> Vec<PathBuf> {
+        outermost(self.every_selected())
+    }
+
+    pub fn every_selected(&self) -> Vec<PathBuf> {
         self.selected()
             .into_iter()
             .map(|entry| entry.path.clone())
             .collect()
+    }
+
+    pub fn band_base(&self, modifiers: Modifiers) -> Vec<PathBuf> {
+        if modifiers.control() || modifiers.shift() {
+            self.every_selected()
+        } else {
+            Vec::new()
+        }
     }
 
     pub fn with_selection<T>(&mut self, work: impl FnOnce(&mut Selection, &[&Path]) -> T) -> T {

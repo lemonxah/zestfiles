@@ -3,6 +3,7 @@
 mod archives;
 mod bottom;
 mod defaults;
+mod details;
 mod dialogs;
 mod files;
 mod menus;
@@ -19,3 +20,4 @@ mod support;
 mod tags;
 mod together;
 mod top;
+mod tree;

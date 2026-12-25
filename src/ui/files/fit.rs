@@ -302,6 +302,15 @@ fn search<T>(count: usize, guess: usize, make: impl Fn(usize) -> Option<T>) -> O
     best
 }
 
+pub fn shortened(tree: &Tree) -> Option<&str> {
+    type Shown = State<<iced::Renderer as text::Renderer>::Paragraph>;
+    if tree.tag != tree::Tag::of::<Shown>() {
+        return None;
+    }
+    let state = tree.state.downcast_ref::<Shown>();
+    (state.shown != state.source && state.shape.is_some()).then_some(state.source.as_str())
+}
+
 impl<Message, Theme, Renderer> Widget<Message, Theme, Renderer> for Fit<'_>
 where
     Renderer: text::Renderer<Font = Font>,

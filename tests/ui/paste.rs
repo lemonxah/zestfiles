@@ -761,7 +761,7 @@ fn a_broken_link_says_where_it_points() {
     assert!(screen.did(|effect| matches!(effect, Effect::Open(files, _, _) if files.len() == 1)));
 }
 
-const LAUNCHER: &str = "[Desktop Entry]\nType=Application\nName=Paint\nExec=paint --new \"two words\" %F\nIcon=brush\n";
+pub const LAUNCHER: &str = "[Desktop Entry]\nType=Application\nName=Paint\nExec=paint --new \"two words\" %F\nIcon=brush\n";
 
 fn launchers(home: &Path) {
     write(home.join("paint.desktop"), LAUNCHER);

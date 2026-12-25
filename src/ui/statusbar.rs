@@ -1,6 +1,7 @@
 use crate::app::message::{Message, PaneMessage};
 use crate::app::pane::{Pane, Status, ZOOM_STEPS};
 use crate::app::{App, STATUS_HEIGHT, pane_message};
+use crate::ui::files::folder_size;
 use crate::ui::kit::{self, Element, SMALL, filled, nothing};
 use crate::ui::shorten;
 use iced::widget::{Id, container, row, tooltip};
@@ -82,7 +83,7 @@ pub fn hidden(app: &App, pane: &Pane) -> usize {
     if shows_hidden(app, pane) {
         0
     } else {
-        pane.entries.iter().filter(|entry| entry.hidden).count()
+        pane.roots().iter().filter(|entry| entry.hidden).count()
     }
 }
 
@@ -111,10 +112,7 @@ fn summary(app: &App, pane: &Pane) -> (String, String) {
         [] => {}
         [entry] => {
             let tail = match entry.kind {
-                Kind::Directory => pane
-                    .counts
-                    .get(&entry.path)
-                    .map(|items| format!(", {}", count(*items, "item", "items"))),
+                Kind::Directory => folder_size(app, pane, entry).map(|text| format!(", {text}")),
                 Kind::File => Some(format!(", {}", size(entry.size, units))),
                 _ => None,
             };
@@ -146,13 +144,11 @@ fn summary(app: &App, pane: &Pane) -> (String, String) {
             format!("Searching, {}", count(search.found, "found", "found")),
         );
     }
-    let folders = (0..pane.len())
-        .filter_map(|index| pane.entry(index))
-        .filter(|entry| entry.is_dir())
-        .count();
+    let folders = pane.top().filter(|entry| entry.is_dir()).count();
+    let shown = pane.top().count();
     let hidden = hidden(app, pane);
-    let filtered = pane.entries.len().saturating_sub(pane.len() + hidden);
-    let mut text = numbers(folders, pane.len() - folders);
+    let filtered = pane.roots().len().saturating_sub(shown + hidden);
+    let mut text = numbers(folders, shown - folders);
     if filtered > 0 {
         text.push_str(", ");
         text.push_str(&count(filtered, "filtered out", "filtered out"));

@@ -160,6 +160,10 @@ impl Catalog {
         self.level(&text(inside)).is_some()
     }
 
+    pub fn count(&self, inside: &Path) -> usize {
+        self.level(&text(inside)).map_or(0, |items| items.len())
+    }
+
     pub fn bytes(&self, inside: &Path) -> u64 {
         let inside = text(inside);
         self.items
@@ -278,6 +282,8 @@ mod tests {
         assert_eq!(names(&catalog, "docs"), ["a/", "two.txt"]);
         assert_eq!(names(&catalog, "docs/a"), ["one.txt"]);
         assert_eq!(names(&catalog, "empty"), Vec::<String>::new());
+        assert_eq!(catalog.count(Path::new("docs")), 2);
+        assert_eq!(catalog.count(Path::new("empty")), 0);
         assert_eq!(catalog.bytes(Path::new("docs")), 7);
         assert_eq!(catalog.bytes(Path::new("docs/two.txt")), 4);
         assert_eq!(catalog.bytes(Path::new("")), 18);

@@ -260,7 +260,9 @@ impl App {
             .iter()
             .flat_map(|tab| &tab.panes)
             .filter(|pane| match pane.location() {
-                Location::Path(path) => pane.search.is_none() && folders.contains(path),
+                Location::Path(_) => {
+                    pane.search.is_none() && folders.iter().any(|folder| pane.shows_folder(folder))
+                }
                 Location::Archive { file, .. } => folders.contains(file),
                 Location::Trash => folders
                     .iter()
@@ -290,6 +292,7 @@ impl App {
     pub(super) fn loaded(&mut self, loaded: Loaded) {
         match loaded {
             Loaded::Changed(paths) => self.changed(&paths),
+            Loaded::Read(found) => self.known_read(&found),
             Loaded::ConfigSaved(config, result) => {
                 if self.saving.as_ref() == Some(&*config) {
                     self.saving = None;
@@ -389,6 +392,7 @@ impl App {
             Loaded::Settled(path) => {
                 self.sidebar.busy.remove(&path);
             }
+            Loaded::OldTrash(days, found) => self.old_trash(days, found),
             Loaded::TrashCounted(items) => self.sidebar.trash_items = Some(items),
             Loaded::Arrived(open, result) => {
                 self.effects.push(Effect::LoadDevices);

@@ -1,5 +1,7 @@
 mod access;
 pub mod archives;
+pub mod cleaning;
+mod columns;
 pub mod commands;
 pub mod defaults;
 pub mod dialog;
@@ -10,8 +12,10 @@ pub mod files;
 mod folder_menu;
 pub mod folders;
 pub mod ids;
+pub mod inside;
 pub mod jobs;
 pub mod keys;
+pub mod known;
 pub mod layout;
 mod loaded;
 mod media;
@@ -29,6 +33,7 @@ mod tabs;
 pub mod tags;
 mod targets;
 pub mod toolbar;
+pub mod tree;
 
 use crate::ui::icons::Icons;
 use crate::ui::style::Style;
@@ -180,10 +185,13 @@ pub struct App {
     dialog_control: Control,
     saving: Option<Config>,
     pub window: Size,
+    cleaning: cleaning::Cleaning,
+    pub inside: inside::Inside,
     pub focused: bool,
     pub modifiers: Modifiers,
     pub cursor: Point,
     pub now: Instant,
+    used: Instant,
     thumbs_stale: bool,
     scroll_stale: bool,
     session_stale: bool,
@@ -244,6 +252,9 @@ impl App {
             modifiers: Modifiers::empty(),
             cursor: Point::ORIGIN,
             now: Instant::now(),
+            used: Instant::now(),
+            cleaning: Default::default(),
+            inside: Default::default(),
             thumbs_stale: true,
             scroll_stale: false,
             session_stale: false,
@@ -327,6 +338,7 @@ impl App {
         for uri in remote {
             self.connect(uri, None, message::OpenIn::Here);
         }
+        self.clean_trash();
         if start.properties {
             let entries: Vec<_> = start
                 .select
@@ -452,6 +464,8 @@ impl App {
             || !self.jobs.is_empty()
             || !self.toasts.is_empty()
             || self.awaits_preview()
+            || self.is_unsorted()
+            || self.awaits_folders()
         {
             Some(Duration::from_millis(250))
         } else {
@@ -465,6 +479,7 @@ impl App {
 
     pub fn handle(&mut self, message: Message) {
         let dialogs = self.dialogs.len();
+        self.note_use(&message);
         match message {
             Message::Nothing => {}
             Message::Command(command) => {
@@ -505,6 +520,9 @@ impl App {
                 } else {
                     self.modifiers = Modifiers::empty();
                 }
+                if focused {
+                    self.clean_trash();
+                }
             }
             Message::Opened(_) => {}
             Message::ListClosed => self.list_closed = true,
@@ -530,6 +548,7 @@ impl App {
                 self.toasts.retain(|toast| toast.expires > now);
                 self.drag_waits();
                 self.pull_bands();
+                self.sort_known();
             }
             Message::MountImage(file) => {
                 self.menu = None;
@@ -556,6 +575,7 @@ impl App {
                 self.menu = None;
                 self.new_from_template(template);
             }
+            Message::KeepOldTrash => self.keep_old_trash(),
             Message::SetViewDefault => {
                 self.menu = None;
                 self.set_view_default();
@@ -635,7 +655,9 @@ impl App {
             self.effects.push(Effect::Watch(self.watched()));
         }
         if std::mem::take(&mut self.thumbs_stale) {
+            self.request_inside();
             self.request_thumbnails();
+            self.request_known();
         }
         if std::mem::take(&mut self.scroll_stale) {
             let offsets: Vec<Effect> = self
@@ -772,6 +794,21 @@ impl App {
                 pane.arrange(&config);
             }
         }
+        self.known_settings_changed(&old.view);
+        if old.view.mode != config.view.mode {
+            let panes: Vec<PaneId> = self
+                .tabs
+                .iter()
+                .flat_map(|tab| &tab.panes)
+                .map(|pane| pane.id)
+                .collect();
+            for id in panes {
+                self.show_branches(id);
+            }
+        }
+        if old.behaviour.trash_days != config.behaviour.trash_days {
+            self.trash_days_changed();
+        }
         if hidden_changed {
             let open: Vec<PathBuf> = self.sidebar.tree_open.iter().cloned().collect();
             for folder in open {
@@ -791,9 +828,7 @@ impl App {
         {
             self.thumbs.clear();
         }
-        if !old.view.folder_counts && config.view.folder_counts
-            || !old.view.git_status && config.view.git_status
-        {
+        if !old.view.git_status && config.view.git_status {
             self.reload_listed();
         }
         self.thumbs_stale = true;
@@ -825,6 +860,9 @@ impl App {
                 _ => None,
             })
             .collect();
+        for pane in self.tabs.iter().flat_map(|tab| &tab.panes) {
+            paths.extend(pane.open_folders().cloned());
+        }
         paths.extend(self.sidebar.tree_open.iter().cloned());
         paths.extend(self.config_paths());
         if self.env.system {

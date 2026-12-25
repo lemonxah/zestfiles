@@ -65,19 +65,14 @@ impl Pane {
             && self.parent_problem(path.parent()).is_none()
     }
 
-    fn removal_problem(&self) -> Option<String> {
-        let mut parents: Vec<&Path> = Vec::new();
-        for entry in self.selected() {
-            let parent = entry.path.parent();
-            if parent.is_some() && parent == parents.last().copied() {
-                continue;
-            }
-            if let Some(problem) = self.parent_problem(parent) {
-                return Some(problem);
-            }
-            parents.extend(parent);
-        }
-        None
+    fn removal_problem(&self, command: Command) -> Option<String> {
+        self.selected().into_iter().find_map(|entry| {
+            let problem = self.parent_problem(entry.path.parent())?;
+            let mut above = entry.path.ancestors().skip(1);
+            let goes_along =
+                command != Command::Rename && above.any(|folder| self.selection.contains(folder));
+            (!goes_along).then_some(problem)
+        })
     }
 
     fn receiving(&self, command: Command) -> Result<PathBuf, String> {
@@ -131,7 +126,7 @@ impl App {
             return None;
         }
         changes
-            .then(|| pane.removal_problem())
+            .then(|| pane.removal_problem(command))
             .flatten()
             .or_else(|| receives.then(|| pane.receiving(command).err()).flatten())
     }
@@ -149,10 +144,7 @@ impl App {
     pub(super) fn permitted(&self, mut entries: Vec<MenuEntry>) -> Vec<MenuEntry> {
         let locked = self.refusal(Command::Cut).is_some();
         each_item(&mut entries, &mut |message, enabled| match message {
-            Message::Command(command) if needs_folder(*command) => {
-                *enabled &= self.refusal(*command).is_none();
-            }
-            Message::Command(command) if changes_entries(*command) => *enabled &= !locked,
+            Message::Command(command) => *enabled &= self.refusal(*command).is_none(),
             Message::Folder(FolderMessage::Send {
                 action: DropAction::Move,
                 ..

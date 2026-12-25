@@ -6,12 +6,11 @@ use super::{App, Drag, ToastKind, ids};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use zestfiles_core::Control;
-use zestfiles_core::config::{ColumnWidth, ViewMode};
+use zestfiles_core::config::ViewMode;
 use zestfiles_core::format::parse_size;
 use zestfiles_core::nav::{Input, Location, parse_input};
 use zestfiles_core::search::Query;
 use zestfiles_core::session::FolderView;
-use zestfiles_core::view::SortKey;
 
 impl App {
     pub fn load(&mut self, id: PaneId) {
@@ -52,7 +51,11 @@ impl App {
                 watch,
             },
         };
+        let lists = matches!(effect, Effect::List { .. });
         self.effects.push(effect);
+        if lists {
+            self.load_branches(id);
+        }
         if self.find_pane(id).map(|pane| pane.location()) == Some(&Location::Network)
             && !self.sidebar.discovered
         {
@@ -89,7 +92,7 @@ impl App {
         let config = self.config.clone();
         let session = std::mem::take(&mut self.session);
         if let Some(pane) = self.find_pane_mut(id) {
-            pane.entries.clear();
+            pane.clear_entries();
             pane.arrangement = Default::default();
             pane.selection.clear();
             pane.filter = None;
@@ -98,6 +101,8 @@ impl App {
             pane.rename = None;
             pane.repository = None;
             pane.counts.clear();
+            pane.known = Default::default();
+            pane.tree = Default::default();
             pane.tags.clear();
             pane.lines.clear();
             pane.trashed.clear();
@@ -184,13 +189,15 @@ impl App {
     }
 
     pub fn reload_showing(&mut self, folders: &[PathBuf], select: &[PathBuf]) {
+        self.touch_sizes(folders);
+        self.inside.touch(folders);
         let current = self.pane().id;
         let affected: Vec<PaneId> = self
             .tabs
             .iter()
             .flat_map(|tab| &tab.panes)
             .filter(|pane| match pane.location() {
-                Location::Path(path) => folders.iter().any(|folder| folder == path),
+                Location::Path(_) => folders.iter().any(|folder| pane.shows_folder(folder)),
                 _ => true,
             })
             .map(|pane| pane.id)
@@ -199,7 +206,10 @@ impl App {
             if let Some(pane) = self.find_pane_mut(id) {
                 let here: Vec<PathBuf> = select
                     .iter()
-                    .filter(|path| path.parent() == pane.folder())
+                    .filter(|path| {
+                        path.parent()
+                            .is_some_and(|folder| pane.shows_folder(folder))
+                    })
                     .cloned()
                     .collect();
                 if !here.is_empty() && id == current {
@@ -260,6 +270,7 @@ impl App {
     }
 
     pub fn set_mode(&mut self, id: PaneId, mode: ViewMode) {
+        let changes = self.find_pane(id).is_some_and(|pane| pane.mode != mode);
         let zoom = default_zoom(mode, &self.config);
         self.change_view(id, |pane| {
             if pane.mode != mode {
@@ -267,6 +278,9 @@ impl App {
                 pane.zoom = zoom;
             }
         });
+        if changes {
+            self.show_branches(id);
+        }
     }
 
     pub fn zoom(&mut self, id: PaneId, by: i32) {
@@ -384,12 +398,12 @@ impl App {
                         let Some(pane) = self.find_pane_mut(id) else {
                             return;
                         };
-                        pane.entries = listing.entries;
+                        pane.set_entries(listing.entries);
                         pane.arrange(&config);
                         self.listed(id, first);
                     }
                     Err(failure) => {
-                        pane.entries.clear();
+                        pane.clear_entries();
                         pane.arrange(&config);
                         pane.status = Status::Failed(failure.text);
                         self.not_listed(id, failure.kind);
@@ -397,6 +411,12 @@ impl App {
                 }
                 self.thumbs_stale = true;
             }
+            PaneMessage::Branched {
+                generation,
+                folder,
+                result,
+            } => self.branched(id, generation, &folder, result),
+            PaneMessage::ToggleFolder(folder) => self.toggle_folder(id, &folder),
             PaneMessage::Repository(generation, repository) => {
                 if let Some(pane) = self.current(id, generation) {
                     pane.repository = repository.map(|repository| *repository);
@@ -409,7 +429,13 @@ impl App {
             }
             PaneMessage::Tags(generation, tags) => {
                 if let Some(pane) = self.current(id, generation) {
-                    pane.tags = tags.into_iter().collect();
+                    for (path, tags) in tags {
+                        if tags.is_empty() {
+                            pane.tags.remove(&path);
+                        } else {
+                            pane.tags.insert(path, tags);
+                        }
+                    }
                 }
             }
             PaneMessage::Pointer(pointer) => self.pointer(id, pointer),
@@ -434,7 +460,7 @@ impl App {
                     && pane.is_waiting()
                 {
                     pane.slow = true;
-                    pane.entries.clear();
+                    pane.clear_entries();
                     pane.arrange(&config);
                 }
             }
@@ -448,10 +474,7 @@ impl App {
                     pane.sort.descending = !pane.sort.descending;
                 } else {
                     pane.sort.key = key;
-                    pane.sort.descending = matches!(
-                        key,
-                        SortKey::Size | SortKey::Modified | SortKey::Created | SortKey::Accessed
-                    );
+                    pane.sort.descending = key.starts_descending();
                 }
             }),
             PaneMessage::SetSort { key, descending } => self.change_view(id, |pane| {
@@ -462,42 +485,11 @@ impl App {
                 self.change_view(id, |pane| pane.sort.folders_first = first);
             }
             PaneMessage::GroupBy(group) => self.change_view(id, |pane| pane.group = group),
-            PaneMessage::ResizeColumn(column, width) => {
-                if let Some(entry) = self
-                    .config
-                    .view
-                    .columns
-                    .iter_mut()
-                    .find(|entry| entry.column == column)
-                {
-                    entry.width = width.clamp(40.0, 1200.0);
-                }
-            }
+            PaneMessage::ResizeColumn(column, width) => self.resize_column(id, column, width),
             PaneMessage::ResizeColumnDone => self.save_config(),
-            PaneMessage::ToggleColumn(column) => {
-                self.menu = None;
-                self.change_config(|config| {
-                    let columns = &mut config.view.columns;
-                    match columns.iter().position(|entry| entry.column == column) {
-                        Some(at) if column != zestfiles_core::config::Column::Name => {
-                            columns.remove(at);
-                        }
-                        Some(_) => {}
-                        None => columns.push(ColumnWidth::from(column)),
-                    }
-                });
-            }
-            PaneMessage::MoveColumn { column, by } => {
-                self.menu = None;
-                self.change_config(|config| {
-                    let columns = &mut config.view.columns;
-                    if let Some(at) = columns.iter().position(|entry| entry.column == column) {
-                        let to = (at as i32 + by).clamp(0, columns.len() as i32 - 1) as usize;
-                        let entry = columns.remove(at);
-                        columns.insert(to, entry);
-                    }
-                });
-            }
+            PaneMessage::ToggleColumn(column) => self.toggle_column(id, column),
+            PaneMessage::MoveColumn { column, by } => self.move_column(id, column, by),
+            PaneMessage::PlaceColumn { column, after } => self.place_column(id, column, after),
             PaneMessage::ColumnMenu(point) => {
                 self.menu = Some(Menu::new(point, self.column_menu()));
             }
@@ -648,7 +640,7 @@ impl App {
                     && pane.search.take().is_some()
                 {
                     pane.lines.clear();
-                    pane.entries.clear();
+                    pane.clear_entries();
                     pane.arrange(&config);
                     pane.status = Status::Loading;
                     self.load(id);
@@ -660,7 +652,7 @@ impl App {
                 if let Some(pane) = self.current(id, generation) {
                     let first = pane.search.as_ref().is_some_and(|search| search.found == 0);
                     if first {
-                        pane.entries.clear();
+                        pane.clear_entries();
                         pane.lines.clear();
                         pane.selection.clear();
                     }
@@ -685,12 +677,12 @@ impl App {
                 if let Some(pane) = self.current(id, generation) {
                     pane.status = Status::Ready;
                     pane.slow = false;
+                    if pane.search.as_ref().is_some_and(|search| search.found == 0) {
+                        pane.clear_entries();
+                        pane.lines.clear();
+                    }
                     if let Some(search) = &mut pane.search {
                         search.running = false;
-                        if search.found == 0 {
-                            pane.entries.clear();
-                            pane.lines.clear();
-                        }
                         search.problem = result.err().map(|failure| failure.text);
                     }
                     pane.arrange(&config);
@@ -727,6 +719,12 @@ impl App {
             .filter(|path| pane.index_of(path).is_some())
             .cloned()
             .collect();
+        pane.select_after = wanted
+            .iter()
+            .filter(|path| !present.contains(path))
+            .filter(|path| path.parent().is_some_and(|folder| pane.is_open(folder)))
+            .cloned()
+            .collect();
         if !present.is_empty() {
             pane.selection.set_many(present);
             self.scroll_to_cursor(id);
@@ -745,39 +743,22 @@ impl App {
         let Some(pane) = self.find_pane(id) else {
             return;
         };
-        let generation = pane.generation;
-        let control = pane.control.clone();
-        let mut effects = Vec::new();
-        if let Some(folder) = pane.folder()
-            && config.view.git_status
-        {
-            effects.push(Effect::Repository {
+        let in_archive = matches!(pane.location(), Location::Archive { .. });
+        let repository = pane
+            .folder()
+            .filter(|_| config.view.git_status)
+            .map(|folder| Effect::Repository {
                 pane: id,
-                generation,
+                generation: pane.generation,
                 folder: folder.to_path_buf(),
-                control: control.clone(),
+                control: pane.control.clone(),
             });
-        }
-        if matches!(pane.location(), Location::Archive { .. }) {
+        self.effects.extend(repository);
+        self.count_items(id);
+        if in_archive {
+            self.renew_known(id);
             return;
         }
-        if config.view.folder_counts {
-            let folders: Vec<PathBuf> = pane
-                .entries
-                .iter()
-                .filter(|entry| entry.is_dir())
-                .map(|entry| entry.path.clone())
-                .collect();
-            if !folders.is_empty() {
-                effects.push(Effect::Counts {
-                    pane: id,
-                    generation,
-                    folders,
-                    control,
-                });
-            }
-        }
-        self.effects.extend(effects);
         self.load_tags(id);
         self.check_listed(id);
         self.look_at_launchers(id);
@@ -801,6 +782,8 @@ impl App {
     }
 
     pub fn reload_all(&mut self) {
+        self.renew_sizes();
+        self.inside.renew();
         let panes: Vec<PaneId> = self.tab().panes.iter().map(|pane| pane.id).collect();
         for id in panes {
             self.load(id);

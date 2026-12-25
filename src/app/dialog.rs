@@ -24,6 +24,7 @@ pub enum Confirm {
     EmptyTrash,
     ClearRecent,
     Open(Opening),
+    OldTrash { items: usize, days: u64 },
     Close { jobs: usize },
 }
 

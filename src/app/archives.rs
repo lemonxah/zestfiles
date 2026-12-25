@@ -141,6 +141,11 @@ pub(super) fn totals(paths: &[PathBuf], env: &Env) -> Option<Totals> {
     (!paths.is_empty()).then_some(sum)
 }
 
+pub(super) fn items(folder: &Path, env: &Env) -> Option<usize> {
+    let (file, inside) = env.archives.split(folder)?;
+    Some(env.archives.known(&file)?.count(&inside))
+}
+
 fn note(text: impl Into<String>) -> Preview {
     Preview {
         content: Content::None,

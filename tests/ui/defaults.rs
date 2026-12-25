@@ -9,7 +9,7 @@ use zestfiles::app::effect::Effect;
 use zestfiles::app::menu::MenuEntry;
 use zestfiles::app::message::Message;
 use zestfiles::app::{Thumb, ids};
-use zestfiles_core::config::{Column, Config, ToolbarItem, ViewMode};
+use zestfiles_core::config::{Column, Config, FolderSizes, ToolbarItem, ViewMode};
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
 use zestfiles_core::process::find_program;
@@ -567,22 +567,28 @@ fn folder_counts_follow_the_config_file() {
     let mut config = plain();
     config.view.mode = ViewMode::Details;
     config.view.columns = [Column::Name, Column::Size].map(Into::into).into();
-    config.view.folder_counts = false;
+    config.view.folder_sizes = FolderSizes::Off;
     let mut screen = Screen::with(config, sample);
     zestfiles_core::config::save(&screen.app.env.config_file, &screen.app.config).unwrap();
     screen.command(Command::NewTab);
     assert!(!screen.shows("2 items"));
-    change(&screen, |config| config.view.folder_counts = true);
+    change(&screen, |config| {
+        config.view.folder_sizes = FolderSizes::Items
+    });
     screen.wait("the counts", |app| {
-        app.config.view.folder_counts
+        app.config.view.folder_sizes == FolderSizes::Items
             && app
                 .tabs
                 .iter()
                 .all(|tab| tab.panes.iter().all(|pane| pane.counts.len() == 3))
     });
     assert!(screen.shows("2 items"));
-    change(&screen, |config| config.view.folder_counts = false);
-    screen.wait("the setting", |app| !app.config.view.folder_counts);
+    change(&screen, |config| {
+        config.view.folder_sizes = FolderSizes::Off
+    });
+    screen.wait("the setting", |app| {
+        app.config.view.folder_sizes == FolderSizes::Off
+    });
     assert!(!screen.shows("2 items"));
 }
 

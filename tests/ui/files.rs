@@ -15,7 +15,7 @@ use zestfiles::app::effect::Effect;
 use zestfiles::app::message::{DropZone, Message, PaneMessage};
 use zestfiles::app::{App, ids};
 use zestfiles::ui::icons::Icons;
-use zestfiles_core::config::{Column, ColumnWidth, Config, ViewMode};
+use zestfiles_core::config::{Column, ColumnWidth, Config, FolderSizes, ViewMode};
 use zestfiles_core::icons::IconTheme;
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
@@ -273,7 +273,10 @@ fn icon_area(screen: &mut Screen, name: &str) -> Rectangle {
     let (x, y) = match screen.app.pane().mode {
         ViewMode::Icons => (area.center_x() - size / 2.0, area.y + 9.0),
         ViewMode::Compact => (area.x + 11.0, area.center_y() - size / 2.0),
-        ViewMode::Details => (area.x + 9.0, area.center_y() - size / 2.0),
+        ViewMode::Details => {
+            let arrow = (screen.app.style.size * 1.35).round();
+            (area.x + 9.0 + arrow, area.center_y() - size / 2.0)
+        }
     };
     Rectangle::new(Point::new(x, y), iced::Size::new(size, size))
 }
@@ -418,7 +421,7 @@ fn every_column_shows_its_value() {
             .unwrap();
         file.set_modified(time).unwrap();
     });
-    screen.resize(2600.0, 600.0);
+    screen.resize(3800.0, 600.0);
     let beta = screen.path("beta.txt");
     let repository = Repository {
         root: screen.home(),
@@ -460,6 +463,13 @@ fn every_column_shows_its_value() {
         (Column::LinkTarget, String::new()),
         (Column::Location, "~".into()),
         (Column::GitStatus, "Modified".into()),
+        (Column::Dimensions, String::new()),
+        (Column::Duration, String::new()),
+        (Column::Taken, String::new()),
+        (Column::Artist, String::new()),
+        (Column::Title, String::new()),
+        (Column::Album, String::new()),
+        (Column::Deleted, String::new()),
     ];
     assert_eq!(expected.len(), Column::ALL.len());
     assert!(date(entry.modified).contains("2001"));
@@ -484,7 +494,7 @@ fn every_column_shows_its_value() {
 #[test]
 fn counts_of_folders_can_be_left_out() {
     let mut config = with_columns(&[Column::Name, Column::Size]);
-    config.view.folder_counts = false;
+    config.view.folder_sizes = FolderSizes::Off;
     let mut screen = Screen::with(config, sample);
     assert_eq!(on_item(&mut screen, "Documents"), ["Documents"]);
 }
@@ -1783,7 +1793,9 @@ fn modes_can_be_switched_with_keys() {
 
 #[test]
 fn the_trash_shows_where_files_came_from() {
-    let mut screen = Screen::with(with_columns(&[Column::Name, Column::Location]), sample);
+    let mut config = with_columns(&[Column::Name]);
+    config.view.trash_columns = vec![Column::Name.into(), Column::Location.into()];
+    let mut screen = Screen::with(config, sample);
     screen.go(screen.path("Documents"));
     screen.select(&["letter.txt"]);
     screen.key("delete");

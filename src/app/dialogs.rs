@@ -688,6 +688,7 @@ impl App {
                         self.effects.push(Effect::Errand(Errand::ClearRecent));
                     }
                     Confirm::Open(opening) => self.open_agreed(opening),
+                    Confirm::OldTrash { days, .. } => self.accept_trash_days(days),
                     Confirm::Close { .. } => self.handle(Message::CloseNow),
                 }
             }

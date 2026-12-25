@@ -1,4 +1,7 @@
+pub mod reads;
+
 use crate::app::archives::{self, Purpose};
+use crate::app::cleaning::OldTrash;
 use crate::app::dialog::{DialogMessage, Facts, Folders, ModeChange};
 use crate::app::errands::{self, Errand};
 use crate::app::message::{
@@ -15,7 +18,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use zestfiles_core::actions::Action;
 use zestfiles_core::apps::Apps;
 use zestfiles_core::apps::browser::Sources;
@@ -125,6 +128,13 @@ pub enum Effect {
         control: Control,
         watch: Vec<PathBuf>,
     },
+    Branch {
+        pane: PaneId,
+        generation: Generation,
+        folder: PathBuf,
+        control: Control,
+        watch: Option<Vec<PathBuf>>,
+    },
     Watch(Vec<PathBuf>),
     Repository {
         pane: PaneId,
@@ -157,6 +167,7 @@ pub enum Effect {
         text: String,
         folder: PathBuf,
     },
+    Read(reads::Wanted),
     Thumbnails(Vec<(Entry, thumbs::Size)>),
     Preview(Box<Entry>, Option<thumbs::Size>, Control),
     Job {
@@ -239,6 +250,10 @@ pub enum Effect {
     },
     CountTrash,
     MountImage(PathBuf),
+    OldTrash {
+        days: u64,
+        erase: bool,
+    },
     MountShare(Share, OpenIn),
     LoadSupport,
     Disconnect(Share),
@@ -365,7 +380,25 @@ struct ThumbQueue {
 #[derive(Default)]
 struct Watches {
     waiting: Mutex<Option<Vec<PathBuf>>>,
-    turn: Mutex<()>,
+    watcher: Mutex<Option<Watcher>>,
+}
+
+impl Watches {
+    fn want(&self, paths: Vec<PathBuf>) {
+        *lock(&self.waiting) = Some(paths);
+    }
+
+    fn apply(&self) {
+        let mut watcher = lock(&self.watcher);
+        let newest = lock(&self.waiting).take();
+        if let (Some(paths), Some(watcher)) = (newest, watcher.as_mut()) {
+            let local: Vec<PathBuf> = paths
+                .into_iter()
+                .filter(|path| !network::is_remote(path))
+                .collect();
+            watcher.set(&local);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -385,13 +418,13 @@ impl Queue {
         }
     }
 
-    fn drain(&self, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>) {
+    fn drain(&self, env: &Env, emit: &Emit) {
         loop {
             let next = lock(&self.waiting).pop_front();
             let Some(save) = next else {
                 break;
             };
-            work(save, env, emit, watcher);
+            work(save, env, emit);
         }
     }
 }
@@ -400,8 +433,8 @@ pub struct Runtime {
     pub env: Arc<Env>,
     pub emit: Emit,
     pending: Arc<(Mutex<usize>, Condvar)>,
-    watcher: Arc<Mutex<Option<Watcher>>>,
     thumbs: Arc<ThumbQueue>,
+    reads: Arc<reads::Reads>,
     saver: Arc<Saver>,
     saves: Arc<Queue>,
     watches: Arc<Watches>,
@@ -446,11 +479,14 @@ impl Runtime {
             env,
             emit,
             pending: Arc::default(),
-            watcher: Arc::new(Mutex::new(watcher)),
             thumbs: Arc::default(),
+            reads: Arc::default(),
             saver: Arc::default(),
             saves: Arc::default(),
-            watches: Arc::default(),
+            watches: Arc::new(Watches {
+                waiting: Mutex::default(),
+                watcher: Mutex::new(watcher),
+            }),
         }
     }
 
@@ -482,47 +518,55 @@ impl Runtime {
 
     fn finish_saves(&self) {
         let _turn = lock(&self.saves.turn);
-        self.saves.drain(&self.env, &self.emit, &self.watcher);
+        self.saves.drain(&self.env, &self.emit);
     }
 
     pub fn run(&self, effect: Effect) {
         match effect {
             Effect::Thumbnails(wanted) => self.thumbnails(wanted),
+            Effect::Read(wanted) => self.read(wanted),
             Effect::Watch(paths) => {
-                let watcher = self.watcher.clone();
                 let watches = self.watches.clone();
-                *lock(&watches.waiting) = Some(paths);
+                watches.want(paths);
+                self.background(move || watches.apply());
+            }
+            mut effect @ (Effect::List { .. } | Effect::Branch { .. }) => {
+                let watches = self.watches.clone();
+                match &mut effect {
+                    Effect::List { watch, .. } => watches.want(std::mem::take(watch)),
+                    Effect::Branch { watch, .. } => watch.take().into_iter().for_each(|paths| {
+                        watches.want(paths);
+                    }),
+                    _ => {}
+                }
+                let env = self.env.clone();
+                let emit = self.emit.clone();
                 self.background(move || {
-                    let _turn = lock(&watches.turn);
-                    let newest = lock(&watches.waiting).take();
-                    if let Some(paths) = newest {
-                        watch(&watcher, &paths);
-                    }
+                    watches.apply();
+                    work(effect, &env, &emit);
                 });
             }
             save @ (Effect::SaveBookmarks(_) | Effect::SaveSession(_)) => {
                 let env = self.env.clone();
                 let emit = self.emit.clone();
-                let watcher = self.watcher.clone();
                 let saves = self.saves.clone();
                 saves.push(save);
                 self.background(move || {
                     let _turn = lock(&saves.turn);
                     let next = lock(&saves.waiting).pop_front();
                     if let Some(save) = next {
-                        work(save, &env, &emit, &watcher);
+                        work(save, &env, &emit);
                     }
                 });
             }
             Effect::LoadPlaces => {
                 let env = self.env.clone();
                 let emit = self.emit.clone();
-                let watcher = self.watcher.clone();
                 let saves = self.saves.clone();
                 self.background(move || {
                     let turn = lock(&saves.turn);
                     let count = saves.bookmarks.load(Ordering::SeqCst);
-                    saves.drain(&env, &emit, &watcher);
+                    saves.drain(&env, &emit);
                     let bookmarks = places::read_bookmarks(&env.bookmarks_file);
                     drop(turn);
                     load_places(bookmarks.map_err(Failure::from), count, &env, &emit);
@@ -536,8 +580,7 @@ impl Runtime {
             effect => {
                 let env = self.env.clone();
                 let emit = self.emit.clone();
-                let watcher = self.watcher.clone();
-                self.background(move || work(effect, &env, &emit, &watcher));
+                self.background(move || work(effect, &env, &emit));
             }
         }
     }
@@ -616,21 +659,6 @@ impl Runtime {
                 }
             });
         }
-    }
-}
-
-fn watch(watcher: &Mutex<Option<Watcher>>, paths: &[PathBuf]) {
-    let local: Vec<PathBuf> = paths
-        .iter()
-        .filter(|path| !network::is_remote(path))
-        .cloned()
-        .collect();
-    if let Some(watcher) = watcher
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .as_mut()
-    {
-        watcher.set(&local);
     }
 }
 
@@ -994,7 +1022,7 @@ fn load_places(bookmarks: Result<Vec<Bookmark>, Failure>, saves: usize, env: &En
     ));
 }
 
-fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>) {
+fn work(effect: Effect, env: &Env, emit: &Emit) {
     let loaded = |message| emit(Message::Loaded(message));
     let launched = |result: Result<(), Error>| {
         emit(Message::Loaded(Loaded::Launched(
@@ -1019,6 +1047,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         | Effect::Exit
         | Effect::Watch(_)
         | Effect::Thumbnails(_)
+        | Effect::Read(_)
         | Effect::LoadConfig
         | Effect::LoadPlaces
         | Effect::SaveConfig(_) => {}
@@ -1027,14 +1056,38 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
             generation,
             location,
             control,
-            watch: watched,
+            watch: _,
         } => {
-            watch(watcher, &watched);
             let result = list(&location, &control, env);
             if !control.is_cancelled() {
                 emit(Message::Pane(
                     pane,
                     PaneMessage::Listed(generation, result.map(Box::new).map_err(Failure::from)),
+                ));
+            }
+        }
+        Effect::Branch {
+            pane,
+            generation,
+            folder,
+            control,
+            watch: _,
+        } => {
+            let result = entry::list(&folder, &control).map_err(|error| {
+                let gone = std::fs::metadata(&folder).map_or_else(
+                    |error| error.kind() == std::io::ErrorKind::NotFound,
+                    |found| !found.is_dir(),
+                );
+                (!gone).then(|| Failure::from(error))
+            });
+            if !control.is_cancelled() {
+                emit(Message::Pane(
+                    pane,
+                    PaneMessage::Branched {
+                        generation,
+                        folder,
+                        result,
+                    },
                 ));
             }
         }
@@ -1066,9 +1119,9 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
                     if control.is_cancelled() {
                         return;
                     }
-                    if let Ok(items) = std::fs::read_dir(folder) {
-                        counts.push((folder.clone(), items.count()));
-                    }
+                    let items = archives::items(folder, env)
+                        .or_else(|| Some(std::fs::read_dir(folder).ok()?.count()));
+                    counts.extend(items.map(|items| (folder.clone(), items)));
                 }
                 emit(Message::Pane(pane, PaneMessage::Counts(generation, counts)));
             }
@@ -1085,9 +1138,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
                     return;
                 }
                 let tags = tags::read(&path);
-                if !tags.is_empty() {
-                    found.push((path, tags));
-                }
+                found.push((path, tags));
             }
             emit(Message::Pane(pane, PaneMessage::Tags(generation, found)));
         }
@@ -1462,6 +1513,23 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
                     result.map(Location::Path).map_err(Failure::from),
                 ));
             }
+        }
+        Effect::OldTrash { days, erase } => {
+            let now = SystemTime::now();
+            let found = if erase {
+                OldTrash::Erased(
+                    env.trash
+                        .erase_older_than(days, now, &Control::default())
+                        .map_err(Failure::from),
+                )
+            } else {
+                OldTrash::Found(
+                    env.trash
+                        .older_than(days, now)
+                        .map_or(0, |items| items.len()),
+                )
+            };
+            loaded(Loaded::OldTrash(days, found));
         }
         Effect::MountShare(share, open) => {
             if env.system {

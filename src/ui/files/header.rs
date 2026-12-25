@@ -1,8 +1,9 @@
 use crate::app::layout::PADDING;
-use crate::app::menus::COLUMNS;
+use crate::app::menus::column_title;
 use crate::app::message::{Message, PaneId, PaneMessage};
 use crate::app::pane::Pane;
 use crate::app::{App, DETAILS_HEADER, ids};
+use crate::ui::files::carry::Carry;
 use crate::ui::files::columns::{Slot, align, least_name};
 use crate::ui::files::fit::fit;
 use crate::ui::files::item::MARGIN;
@@ -24,7 +25,16 @@ pub fn view<'a>(app: &'a App, pane: &'a Pane, slots: &[Slot]) -> Element<'a> {
     let id = pane.id;
     let cells = slots.iter().map(|slot| cell(app, pane, *slot));
     let bar = stack![
-        Row::with_children(cells).height(Length::Fill),
+        Element::from(Carry {
+            style,
+            pane: id,
+            slots: slots.to_vec(),
+            titles: slots
+                .iter()
+                .map(|slot| column_title(slot.column, pane.is_trash()))
+                .collect(),
+            cells: Row::with_children(cells).height(Length::Fill).into(),
+        }),
         grips(app, pane, slots),
     ]
     .height(DETAILS_HEADER - 1.0);
@@ -49,10 +59,7 @@ pub fn view<'a>(app: &'a App, pane: &'a Pane, slots: &[Slot]) -> Element<'a> {
 
 fn cell<'a>(app: &'a App, pane: &'a Pane, slot: Slot) -> Element<'a> {
     let style = app.style;
-    let label = COLUMNS
-        .iter()
-        .find(|(column, _)| *column == slot.column)
-        .map_or("", |(_, label)| label);
+    let label = column_title(slot.column, pane.is_trash());
     let key = slot.column.sort_key();
     let sorted = key == Some(pane.sort.key);
     let title = fit(style, label)
@@ -66,6 +73,7 @@ fn cell<'a>(app: &'a App, pane: &'a Pane, slot: Slot) -> Element<'a> {
                 "chevron-up"
             };
             container(kit::symbol(symbol, style.size * SMALL, style.accent))
+                .padding([0, 4])
                 .id(ids::sort_arrow(pane.id))
                 .into()
         } else {
@@ -83,7 +91,7 @@ fn cell<'a>(app: &'a App, pane: &'a Pane, slot: Slot) -> Element<'a> {
     };
     container(
         button(
-            container(content.spacing(4).align_y(Alignment::Center))
+            container(content.align_y(Alignment::Center))
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .align_x(side)

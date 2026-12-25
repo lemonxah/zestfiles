@@ -25,6 +25,7 @@ pub const RADIUS: RangeInclusive<f32> = 0.0..=64.0;
 pub const SIDEBAR_WIDTH: RangeInclusive<f32> = 120.0..=480.0;
 pub const PREVIEW_WIDTH: RangeInclusive<f32> = 180.0..=700.0;
 pub const COLUMN_WIDTH: RangeInclusive<f32> = 40.0..=1200.0;
+pub const TRASH_DAYS: RangeInclusive<u64> = 0..=3650;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -51,6 +52,13 @@ pub enum Column {
     LinkTarget,
     Location,
     GitStatus,
+    Dimensions,
+    Duration,
+    Taken,
+    Artist,
+    Title,
+    Album,
+    Deleted,
 }
 
 impl Column {
@@ -68,6 +76,13 @@ impl Column {
         Self::LinkTarget,
         Self::Location,
         Self::GitStatus,
+        Self::Dimensions,
+        Self::Duration,
+        Self::Taken,
+        Self::Artist,
+        Self::Title,
+        Self::Album,
+        Self::Deleted,
     ];
 
     pub fn default_width(self) -> f32 {
@@ -75,8 +90,15 @@ impl Column {
             Self::Name => 360.0,
             Self::Location => 280.0,
             Self::LinkTarget => 240.0,
-            Self::Type | Self::Modified | Self::Created | Self::Accessed => 170.0,
-            Self::Permissions => 120.0,
+            Self::Artist | Self::Title | Self::Album => 200.0,
+            Self::Type
+            | Self::Modified
+            | Self::Created
+            | Self::Accessed
+            | Self::Taken
+            | Self::Deleted => 170.0,
+            Self::Permissions | Self::Dimensions => 120.0,
+            Self::Duration => 90.0,
             Self::Size | Self::Extension | Self::Owner | Self::Group | Self::GitStatus => 100.0,
         }
     }
@@ -93,6 +115,13 @@ impl Column {
             Self::Owner => SortKey::Owner,
             Self::Group => SortKey::Group,
             Self::Permissions => SortKey::Permissions,
+            Self::Dimensions => SortKey::Dimensions,
+            Self::Duration => SortKey::Duration,
+            Self::Taken => SortKey::Taken,
+            Self::Artist => SortKey::Artist,
+            Self::Title => SortKey::Title,
+            Self::Album => SortKey::Album,
+            Self::Deleted => SortKey::Deleted,
             Self::LinkTarget | Self::Location | Self::GitStatus => return None,
         })
     }
@@ -147,6 +176,15 @@ pub enum Archives {
     Browse,
     Extract,
     Open,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FolderSizes {
+    #[default]
+    Items,
+    Size,
+    Off,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -222,6 +260,7 @@ pub struct Behaviour {
     pub open_extracted: bool,
     pub ask_on_drop: bool,
     pub notify_after_seconds: u64,
+    pub trash_days: u64,
 }
 
 impl Default for Behaviour {
@@ -239,6 +278,7 @@ impl Default for Behaviour {
             open_extracted: false,
             ask_on_drop: false,
             notify_after_seconds: 10,
+            trash_days: 0,
         }
     }
 }
@@ -254,11 +294,13 @@ pub struct View {
     pub compact_icon_size: u32,
     pub details_icon_size: u32,
     pub columns: Vec<ColumnWidth>,
+    pub trash_columns: Vec<ColumnWidth>,
     pub thumbnails: bool,
     pub remote_thumbnails: bool,
     pub thumbnail_limit_mb: u64,
+    pub folder_previews: bool,
     pub git_status: bool,
-    pub folder_counts: bool,
+    pub folder_sizes: FolderSizes,
     pub date_style: DateStyle,
     pub units: Units,
     pub show_extensions: bool,
@@ -277,11 +319,20 @@ impl Default for View {
             columns: [Column::Name, Column::Size, Column::Type, Column::Modified]
                 .map(ColumnWidth::from)
                 .to_vec(),
+            trash_columns: [
+                Column::Name,
+                Column::Location,
+                Column::Deleted,
+                Column::Size,
+            ]
+            .map(ColumnWidth::from)
+            .to_vec(),
             thumbnails: true,
             remote_thumbnails: false,
             thumbnail_limit_mb: 200,
+            folder_previews: true,
             git_status: true,
-            folder_counts: true,
+            folder_sizes: FolderSizes::Items,
             date_style: DateStyle::default(),
             units: Units::default(),
             show_extensions: true,
@@ -377,6 +428,7 @@ impl Config {
         let most = i64::MAX as u64;
         let behaviour = &mut self.behaviour;
         behaviour.notify_after_seconds = behaviour.notify_after_seconds.min(most);
+        behaviour.trash_days = behaviour.trash_days.min(*TRASH_DAYS.end());
 
         let view = &mut self.view;
         for size in [
@@ -388,18 +440,8 @@ impl Config {
             *size = (*size).clamp(*ICON_SIZE.start(), *ICON_SIZE.end());
         }
         view.thumbnail_limit_mb = view.thumbnail_limit_mb.min(most);
-        let mut columns: Vec<ColumnWidth> = Vec::new();
-        for mut column in std::mem::take(&mut view.columns) {
-            if columns.iter().all(|known| known.column != column.column) {
-                let standard = column.column.default_width();
-                limit(&mut column.width, COLUMN_WIDTH, standard);
-                columns.push(column);
-            }
-        }
-        if columns.iter().all(|known| known.column != Column::Name) {
-            columns.insert(0, Column::Name.into());
-        }
-        view.columns = columns;
+        tidy_columns(&mut view.columns);
+        tidy_columns(&mut view.trash_columns);
 
         let interface = &mut self.interface;
         limit(
@@ -422,6 +464,21 @@ impl Config {
             action.max = action.max.map(|max| max.min(i64::MAX as usize));
         }
     }
+}
+
+fn tidy_columns(list: &mut Vec<ColumnWidth>) {
+    let mut columns: Vec<ColumnWidth> = Vec::new();
+    for mut column in std::mem::take(list) {
+        if columns.iter().all(|known| known.column != column.column) {
+            let standard = column.column.default_width();
+            limit(&mut column.width, COLUMN_WIDTH, standard);
+            columns.push(column);
+        }
+    }
+    if columns.iter().all(|known| known.column != Column::Name) {
+        columns.insert(0, Column::Name.into());
+    }
+    *list = columns;
 }
 
 fn limit(value: &mut f32, range: RangeInclusive<f32>, standard: f32) {
@@ -585,6 +642,7 @@ uri = "sftp://web"
                 open_extracted: true,
                 ask_on_drop: true,
                 notify_after_seconds: 3,
+                trash_days: 30,
             },
             view: View {
                 mode: ViewMode::Details,
@@ -610,11 +668,13 @@ uri = "sftp://web"
                         width: 500.0,
                     },
                 ],
+                trash_columns: vec![Column::Deleted.into(), Column::Name.into()],
                 thumbnails: false,
                 remote_thumbnails: true,
                 thumbnail_limit_mb: 50,
+                folder_previews: false,
                 git_status: false,
-                folder_counts: false,
+                folder_sizes: FolderSizes::Size,
                 date_style: DateStyle::Custom("%d.%m.%Y".into()),
                 units: Units::Decimal,
                 show_extensions: false,
@@ -771,6 +831,25 @@ uri = "sftp://web"
     }
 
     #[test]
+    fn the_old_setting_for_folder_counts_is_understood() {
+        for (text, expected) in [
+            ("folder-counts = false", FolderSizes::Off),
+            ("folder-counts = true", FolderSizes::Items),
+            (
+                "folder-counts = false\nfolder-sizes = \"size\"",
+                FolderSizes::Size,
+            ),
+        ] {
+            let text = format!("[view]\n{text}\n");
+            let (mut config, warnings) = parse(&text);
+            assert_eq!(warnings, [""; 0], "{text}");
+            assert_eq!(config.view.folder_sizes, expected, "{text}");
+            config.view.folder_sizes = FolderSizes::Items;
+            update(&text, &config);
+        }
+    }
+
+    #[test]
     fn every_choice_is_read() {
         fn check<T: serde::de::DeserializeOwned + PartialEq + std::fmt::Debug>(
             key: &str,
@@ -815,7 +894,19 @@ uri = "sftp://web"
                 "owner",
                 "group",
                 "permissions",
+                "dimensions",
+                "duration",
+                "taken",
+                "artist",
+                "title",
+                "album",
+                "deleted",
             ],
+        );
+        check(
+            "view.folder-sizes",
+            |c| c.view.folder_sizes,
+            &["items", "size", "off"],
         );
         check(
             "view.units",
@@ -850,7 +941,7 @@ uri = "sftp://web"
             .iter()
             .map(|column| Value::try_from(column).unwrap().to_string())
             .collect();
-        assert_eq!(columns.len(), 13);
+        assert_eq!(columns.len(), 20);
         let (config, warnings) = parse(&format!("[view]\ncolumns = [{}]", columns.join(", ")));
         assert_eq!(warnings, Vec::<String>::new());
         let read: Vec<Column> = config.view.columns.iter().map(|c| c.column).collect();

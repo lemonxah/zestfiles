@@ -303,7 +303,7 @@ fn pair(path: &str, known: &[Option<Value>], wanted: &[Value]) -> Vec<Option<usi
     };
     assign(&|_, known, _, wanted| known == wanted);
     match path {
-        "view.columns" => assign(&shares("column")),
+        "view.columns" | "view.trash-columns" => assign(&shares("column")),
         "servers" => {
             assign(&shares("name"));
             assign(&shares("uri"));

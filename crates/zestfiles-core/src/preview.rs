@@ -1,3 +1,5 @@
+pub mod media;
+
 use crate::view::natural_key;
 use crate::{Control, Entry, Error, IoContext, Kind, Result, archive, process, thumbs};
 use chrono::{Datelike, NaiveDateTime};

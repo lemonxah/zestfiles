@@ -12,7 +12,7 @@ use zestfiles_core::nav::Location;
 use zestfiles_core::places;
 use zestfiles_core::view::{GroupKey, SortKey};
 
-pub const SORTS: [(SortKey, &str); 10] = [
+pub const SORTS: [(SortKey, &str); 17] = [
     (SortKey::Name, "Name"),
     (SortKey::Size, "Size"),
     (SortKey::Modified, "Modified"),
@@ -23,6 +23,13 @@ pub const SORTS: [(SortKey, &str); 10] = [
     (SortKey::Owner, "Owner"),
     (SortKey::Group, "Group"),
     (SortKey::Permissions, "Permissions"),
+    (SortKey::Dimensions, "Dimensions"),
+    (SortKey::Duration, "Duration"),
+    (SortKey::Taken, "Date taken"),
+    (SortKey::Artist, "Artist"),
+    (SortKey::Title, "Title"),
+    (SortKey::Album, "Album"),
+    (SortKey::Deleted, "Deleted"),
 ];
 
 pub const GROUPS: [(GroupKey, &str); 5] = [
@@ -33,7 +40,7 @@ pub const GROUPS: [(GroupKey, &str); 5] = [
     (GroupKey::Size, "Size"),
 ];
 
-pub const COLUMNS: [(Column, &str); 13] = [
+pub const COLUMNS: [(Column, &str); 20] = [
     (Column::Name, "Name"),
     (Column::Size, "Size"),
     (Column::Type, "Type"),
@@ -47,7 +54,36 @@ pub const COLUMNS: [(Column, &str); 13] = [
     (Column::LinkTarget, "Link target"),
     (Column::Location, "Location"),
     (Column::GitStatus, "Git status"),
+    (Column::Dimensions, "Dimensions"),
+    (Column::Duration, "Duration"),
+    (Column::Taken, "Date taken"),
+    (Column::Artist, "Artist"),
+    (Column::Title, "Title"),
+    (Column::Album, "Album"),
+    (Column::Deleted, "Deleted"),
 ];
+
+pub fn sorts(trash: bool) -> impl Iterator<Item = &'static (SortKey, &'static str)> {
+    SORTS
+        .iter()
+        .filter(move |(key, _)| trash || *key != SortKey::Deleted)
+}
+
+pub fn columns(trash: bool) -> impl Iterator<Item = &'static (Column, &'static str)> {
+    COLUMNS
+        .iter()
+        .filter(move |(column, _)| trash || *column != Column::Deleted)
+}
+
+pub fn column_title(column: Column, trash: bool) -> &'static str {
+    match column {
+        Column::Location if trash => "Original folder",
+        column => COLUMNS
+            .iter()
+            .find(|(known, _)| *known == column)
+            .map_or("", |(_, title)| title),
+    }
+}
 
 pub fn item(label: impl Into<String>, icon: &'static str, message: Message) -> MenuEntry {
     MenuEntry::Item {
@@ -446,8 +482,7 @@ impl App {
         let pane = self.pane();
         let id = pane.id;
         let set = |key, descending| Message::Pane(id, PaneMessage::SetSort { key, descending });
-        let mut entries: Vec<MenuEntry> = SORTS
-            .iter()
+        let mut entries: Vec<MenuEntry> = sorts(pane.is_trash())
             .map(|(key, label)| {
                 check(
                     *label,
@@ -580,19 +615,15 @@ impl App {
     }
 
     pub fn column_menu(&self) -> Vec<MenuEntry> {
-        let id = self.pane().id;
-        let mut entries: Vec<MenuEntry> = COLUMNS
-            .iter()
-            .map(|(column, label)| {
-                let shown = self
-                    .config
-                    .view
-                    .columns
-                    .iter()
-                    .any(|entry| entry.column == *column);
+        let pane = self.pane();
+        let id = pane.id;
+        let trash = pane.is_trash();
+        let known = pane.columns(&self.config);
+        let mut entries: Vec<MenuEntry> = columns(trash)
+            .map(|(column, _)| {
                 check(
-                    *label,
-                    shown,
+                    column_title(*column, trash),
+                    known.iter().any(|entry| entry.column == *column),
                     Message::Pane(id, PaneMessage::ToggleColumn(*column)),
                 )
                 .when(*column != Column::Name)
@@ -602,18 +633,12 @@ impl App {
         entries.push(MenuEntry::Submenu {
             label: "Order".into(),
             icon: "",
-            entries: self
-                .config
-                .view
-                .columns
+            entries: known
                 .iter()
                 .enumerate()
-                .skip(1)
+                .filter(|(_, entry)| entry.column != Column::Name)
                 .flat_map(|(at, entry)| {
-                    let label = COLUMNS
-                        .iter()
-                        .find(|(column, _)| *column == entry.column)
-                        .map_or("", |(_, label)| label);
+                    let label = column_title(entry.column, trash);
                     let step = |by, side: &str| {
                         item(
                             format!("{label} {side}"),
@@ -628,8 +653,8 @@ impl App {
                         )
                     };
                     [
-                        step(-1, "to the left").when(at > 1),
-                        step(1, "to the right").when(at + 1 < self.config.view.columns.len()),
+                        step(-1, "to the left").when(at > 0),
+                        step(1, "to the right").when(at + 1 < known.len()),
                     ]
                 })
                 .collect(),

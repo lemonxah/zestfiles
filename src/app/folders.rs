@@ -26,7 +26,7 @@ pub enum FolderMessage {
     },
 }
 
-fn moved_path(path: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
+pub(super) fn moved_path(path: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
     let rest = path.strip_prefix(from).ok()?;
     Some(if rest.as_os_str().is_empty() {
         to.to_path_buf()
@@ -233,6 +233,11 @@ impl App {
             });
             (last != path).then_some(last)
         };
+        for pane in self.tabs.iter_mut().flat_map(|tab| &mut tab.panes) {
+            for (from, to) in moves {
+                pane.follow_move(from, to);
+            }
+        }
         let panes: Vec<(PaneId, Location)> = self
             .panes()
             .filter_map(|pane| {
@@ -248,7 +253,14 @@ impl App {
             })
             .collect();
         for (id, location) in panes {
+            let tree = self
+                .find_pane_mut(id)
+                .map(|pane| std::mem::take(&mut pane.tree));
             self.navigate(id, location);
+            if let Some((pane, tree)) = self.find_pane_mut(id).zip(tree) {
+                pane.tree.reopen(tree);
+            }
+            self.show_branches(id);
         }
         let open: Vec<(PathBuf, PathBuf)> = self
             .sidebar
