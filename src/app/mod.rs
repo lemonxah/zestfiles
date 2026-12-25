@@ -152,6 +152,12 @@ pub struct Drag {
     pub edge: Option<(PaneId, f32)>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stopped {
+    Own,
+    Foreign,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct DropTarget {
     pub zone: DropZone,
@@ -204,6 +210,8 @@ pub struct App {
     pub journal: Journal,
     pub dialogs: Vec<Dialog>,
     list_closed: bool,
+    key_held: bool,
+    stopped_drag: Option<Stopped>,
     pub menu: Option<Menu>,
     pub toasts: Vec<Toast>,
     pub clipboard: Option<Files>,
@@ -286,6 +294,8 @@ impl App {
             journal: Journal::default(),
             dialogs: Vec::new(),
             list_closed: false,
+            key_held: false,
+            stopped_drag: None,
             menu: None,
             toasts: Vec::new(),
             clipboard: None,
@@ -569,8 +579,10 @@ impl App {
                 modified,
                 modifiers,
                 text,
+                held,
             } => {
                 self.modifiers = modifiers;
+                self.key_held = held;
                 if self.leaving.small && self.dialogs.is_empty() {
                     self.small_key(&key, &modified, modifiers);
                 } else {

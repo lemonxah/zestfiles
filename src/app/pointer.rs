@@ -4,7 +4,7 @@ use super::menu::Menu;
 use super::message::{DragMessage, DropAction, DropZone, Dropped, OpenIn, PaneId};
 use super::outside::Outside;
 use super::pane::{Band, Press};
-use super::{App, Drag, DropTarget, ToastKind, ids};
+use super::{App, Drag, DropTarget, Stopped, ToastKind, ids};
 use crate::ui::files::{is_arrow, is_grip};
 use crate::ui::pointer::{Kind, Pointer};
 use iced::keyboard::Modifiers;
@@ -32,13 +32,18 @@ impl App {
         if pane.viewport.width != pointer.bounds.width {
             pane.viewport = pointer.bounds;
         }
-        pane.pointer = (pointer.kind != Kind::Leave).then_some(pointer.window);
+        let gone = matches!(pointer.kind, Kind::Leave | Kind::Lost);
+        pane.pointer = (!gone).then_some(pointer.window);
         let geometry = pane.geometry(&config);
         let content = Point::new(pointer.point.x, pointer.point.y + pane.offset);
         let index = geometry.item(content);
         let path = index
             .and_then(|index| pane.entry(index))
             .map(|entry| entry.path.clone());
+        if pointer.kind == Kind::Press(Button::Left) {
+            pane.clicks = [pane.clicks[1].take(), path.clone()];
+            self.stopped_drag = None;
+        }
         let clicks = matches!(pointer.kind, Kind::Press(Button::Left) | Kind::DoubleClick);
         if clicks
             && let Some(folder) = &path
@@ -109,7 +114,8 @@ impl App {
             }
             Kind::Wheel(steps) => self.zoom(id, steps),
             Kind::DoubleClick => {
-                if (config.behaviour.single_click && !self.clicked_before(path.as_deref()))
+                if pane.clicks[0] != path
+                    || (config.behaviour.single_click && !self.clicked_before(path.as_deref()))
                     || modifiers.control()
                     || modifiers.shift()
                 {
@@ -157,6 +163,13 @@ impl App {
             Kind::Press(Button::Other(_)) | Kind::Release(_) if !left_release(pointer.kind) => {}
             Kind::Move => self.pointer_moved(id, pointer, content),
             Kind::Leave => {}
+            Kind::Lost => {
+                pane.press = None;
+                pane.band = None;
+                if self.drag.as_ref().is_some_and(|drag| !drag.native) {
+                    self.drag = None;
+                }
+            }
             _ => self.pointer_released(id, pointer),
         }
     }
@@ -342,8 +355,24 @@ impl App {
         self.thumbs_stale = true;
     }
 
+    pub(super) fn stop_drag(&mut self) -> bool {
+        let Some(drag) = self.drag.take() else {
+            return false;
+        };
+        if drag.native {
+            self.stopped_drag = Some(if drag.own {
+                Stopped::Own
+            } else {
+                Stopped::Foreign
+            });
+            self.effects.push(Effect::AcceptDrop(None));
+        }
+        true
+    }
+
     fn start_drag(&mut self, paths: Vec<PathBuf>, point: Point) {
         self.menu = None;
+        self.stopped_drag = None;
         let inside = self.in_archive(&paths);
         self.drag = Some(Drag {
             paths: paths.clone(),
@@ -430,6 +459,20 @@ impl App {
     }
 
     pub(super) fn drag_message(&mut self, message: DragMessage) {
+        if let Some(stopped) = self.stopped_drag {
+            match message {
+                DragMessage::Motion(_) | DragMessage::Files { .. } => return,
+                DragMessage::Leave if stopped == Stopped::Own => return,
+                DragMessage::Drop { .. }
+                | DragMessage::DropText { .. }
+                | DragMessage::DropOther { .. } => {
+                    self.stopped_drag = None;
+                    return;
+                }
+                DragMessage::Leave | DragMessage::Finished(_) => self.stopped_drag = None,
+                _ => {}
+            }
+        }
         match message {
             DragMessage::Ready => self.native_drag = true,
             DragMessage::Refused => {
@@ -512,9 +555,11 @@ impl App {
                         self.drag_over(target);
                     }
                     Some(Dropped::Files(paths, action)) => {
-                        let drag = self.drop_drag().filter(|drag| drag.own);
+                        let drag = self.drop_drag();
+                        let copy_only = drag.as_ref().is_some_and(|drag| drag.copy_only);
+                        let drag = drag.filter(|drag| drag.own);
                         let own = drag.is_some();
-                        if !own && self.show_dropped(&paths) {
+                        if !own && self.dialogs.is_empty() && self.show_dropped(&paths) {
                             return;
                         }
                         let paths = match drag {
@@ -522,7 +567,8 @@ impl App {
                             _ => paths,
                         };
                         if let Some(target) = target {
-                            self.dropped(&target, paths, (!own).then_some(action));
+                            let foreign = (!own).then_some(action);
+                            self.dropped(&target, paths, foreign, copy_only);
                         }
                     }
                     Some(Dropped::Text(text)) => {
@@ -579,6 +625,9 @@ impl App {
     }
 
     fn edge(&self, point: Point) -> Option<(PaneId, f32)> {
+        if !self.dialogs.is_empty() {
+            return None;
+        }
         let pane = self
             .tab()
             .panes
@@ -598,6 +647,9 @@ impl App {
     }
 
     pub fn target(&self, point: Point, zones: &[(DropZone, Rectangle)]) -> Option<DropTarget> {
+        if !self.dialogs.is_empty() {
+            return None;
+        }
         if let Some(gap) = self.bookmark_gap(point, zones) {
             return Some(gap);
         }
@@ -735,7 +787,13 @@ impl App {
         }
     }
 
-    fn dropped(&mut self, target: &DropTarget, paths: Vec<PathBuf>, foreign: Option<DropAction>) {
+    fn dropped(
+        &mut self,
+        target: &DropTarget,
+        paths: Vec<PathBuf>,
+        foreign: Option<DropAction>,
+        copy_only: bool,
+    ) {
         if paths.is_empty() {
             return;
         }
@@ -781,13 +839,18 @@ impl App {
                         choose_action(self.modifiers, &paths, &folder, outside)
                     }
                 };
+                let action = match action {
+                    DropAction::Move if copy_only => DropAction::Copy,
+                    action => action,
+                };
                 if action == DropAction::Move
                     && paths.iter().all(|path| path.parent() == Some(&folder))
                 {
                     return;
                 }
                 if self.config.behaviour.ask_on_drop && self.modifiers.is_empty() {
-                    self.menu = Some(Menu::new(self.cursor, self.drop_menu(&paths, &folder)));
+                    let entries = self.drop_menu(&paths, &folder, copy_only);
+                    self.menu = Some(Menu::new(self.cursor, entries));
                     return;
                 }
                 self.start_job(JobSpec::Transfer {

@@ -1,3 +1,4 @@
+use crate::app::keys;
 use crate::app::message::Message;
 use crate::ui::kit::{self, Element, Look};
 use crate::ui::style::Style;
@@ -98,7 +99,7 @@ impl<'a> Keyed<'a> {
 
     fn strike(&self, stroke: &Stroke<'_>, repeat: bool) -> Option<Option<Reply>> {
         if let Some(reply) = self.answer.as_ref().and_then(|answer| answer(stroke)) {
-            return Some(Some(reply));
+            return Some((!repeat || keys::motion(stroke.key).is_some()).then_some(reply));
         }
         is_press(stroke.modified, stroke.modifiers).then(|| {
             let message = self.pressed.as_ref().filter(|_| self.enabled && !repeat)?();

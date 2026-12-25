@@ -1,0 +1,374 @@
+use crate::details::with_columns;
+use crate::support::{Screen, plain, sample, write};
+use iced::keyboard::key::{Code, NativeCode, Physical};
+use iced::keyboard::{self, Key, Location as KeyLocation, Modifiers, key::Named};
+use iced::mouse::{self, Button};
+use iced::{Event, Point, Vector};
+use std::path::PathBuf;
+use std::time::Duration;
+use zestfiles::app::effect::Effect;
+use zestfiles::app::message::{DragMessage, DropAction, DropZone, Message};
+use zestfiles::app::{Drag, ids};
+use zestfiles_core::config::{Column, Config, ViewMode};
+use zestfiles_core::keymap::Command;
+use zestfiles_core::nav::Location;
+
+fn outside(screen: &Screen) -> PathBuf {
+    let path = screen.folder.path().join("outside.txt");
+    write(&path, "from elsewhere");
+    path
+}
+
+fn offer(screen: &mut Screen, paths: Vec<PathBuf>, copy_only: bool, point: Point) {
+    screen.send(Message::Drag(DragMessage::Motion(point)));
+    screen.send(Message::Drag(DragMessage::Files { paths, copy_only }));
+    screen.send(Message::Drag(DragMessage::Motion(point)));
+}
+
+fn let_go(screen: &mut Screen, paths: Vec<PathBuf>, action: DropAction, point: Point) {
+    screen.send(Message::Drag(DragMessage::Drop {
+        point,
+        paths,
+        action,
+    }));
+}
+
+fn leave(screen: &mut Screen) {
+    screen.cursor = Point::new(-1.0, -1.0);
+    screen.interact(Event::Mouse(mouse::Event::CursorLeft));
+}
+
+fn grab(screen: &mut Screen, name: &str) -> Point {
+    let from = screen.file_point(name);
+    screen.move_to(from);
+    screen.press(Button::Left);
+    from
+}
+
+fn held_key(screen: &mut Screen, key: Key, modifiers: Modifiers, times: usize) {
+    screen.hold(modifiers);
+    for time in 0..=times {
+        screen.interact(Event::Keyboard(keyboard::Event::KeyPressed {
+            key: key.clone(),
+            modified_key: key.clone(),
+            physical_key: Physical::Unidentified(NativeCode::Unidentified),
+            location: KeyLocation::Standard,
+            modifiers,
+            text: None,
+            repeat: time > 0,
+        }));
+    }
+    screen.interact(Event::Keyboard(keyboard::Event::KeyReleased {
+        key: key.clone(),
+        modified_key: key,
+        physical_key: Physical::Code(Code::KeyA),
+        location: KeyLocation::Standard,
+        modifiers,
+    }));
+    screen.hold(Modifiers::empty());
+}
+
+fn letter(text: &str) -> Key {
+    Key::Character(text.into())
+}
+
+fn columns() -> Config {
+    with_columns(&[Column::Name, Column::Size, Column::Modified, Column::Type])
+}
+
+#[test]
+fn a_drag_that_only_offers_copies_is_never_moved() {
+    for modifiers in [Modifiers::empty(), Modifiers::SHIFT] {
+        let mut screen = Screen::new();
+        let file = outside(&screen);
+        let point = screen.empty_point();
+        offer(&mut screen, vec![file.clone()], true, point);
+        screen.hold(modifiers);
+        let shown = screen.app.drag.as_ref().and_then(|drag| drag.action);
+        assert_eq!(shown, Some(DropAction::Copy));
+        let_go(&mut screen, vec![file.clone()], DropAction::Copy, point);
+        assert!(file.is_file(), "{modifiers:?}");
+        assert!(screen.path("outside.txt").is_file(), "{modifiers:?}");
+    }
+}
+
+#[test]
+fn the_question_after_a_drop_offers_no_move_for_files_that_can_only_be_copied() {
+    for copy_only in [true, false] {
+        let mut config = plain();
+        config.behaviour.ask_on_drop = true;
+        let mut screen = Screen::with(config, sample);
+        let file = outside(&screen);
+        let point = screen.empty_point();
+        offer(&mut screen, vec![file.clone()], copy_only, point);
+        let_go(&mut screen, vec![file.clone()], DropAction::Copy, point);
+        assert!(screen.shows("Copy here"));
+        assert_eq!(screen.shows("Move here"), !copy_only);
+        screen.choose("Copy here");
+        assert!(file.is_file());
+        assert!(screen.path("outside.txt").is_file());
+    }
+}
+
+#[test]
+fn a_drop_on_a_dialog_does_not_reach_the_folder_behind_it() {
+    let mut screen = Screen::new();
+    let file = outside(&screen);
+    let point = screen.empty_point();
+    screen.command(Command::Preferences);
+    offer(&mut screen, vec![file.clone()], false, point);
+    let shown = screen.app.drag.as_ref().and_then(|drag| drag.action);
+    assert_eq!(shown, None);
+    let_go(&mut screen, vec![file.clone()], DropAction::Move, point);
+    assert!(file.is_file());
+    assert!(!screen.path("outside.txt").exists());
+    screen.send(Message::Drag(DragMessage::DropText {
+        point,
+        text: "quoted".into(),
+    }));
+    assert!(!screen.path("Dropped text.txt").exists());
+}
+
+#[test]
+fn a_drag_closes_the_large_preview() {
+    let mut screen = Screen::new();
+    let file = outside(&screen);
+    let point = screen.empty_point();
+    screen.select(&["alpha.txt"]);
+    screen.command(Command::QuickLook);
+    offer(&mut screen, vec![file], false, point);
+    assert!(screen.app.quick_look.is_none());
+}
+
+#[test]
+fn a_press_ends_when_the_pointer_is_taken_away() {
+    let mut screen = Screen::new();
+    let from = grab(&mut screen, "alpha.txt");
+    leave(&mut screen);
+    let to = screen.file_point("Music");
+    screen.move_to(from + Vector::new(12.0, 0.0));
+    screen.move_to(to);
+    assert!(screen.app.drag.is_none());
+    screen.release(Button::Left);
+    assert!(screen.path("alpha.txt").is_file());
+}
+
+#[test]
+fn a_frame_ends_when_the_pointer_is_taken_away() {
+    let mut screen = Screen::with(plain(), |home| {
+        for index in 0..600 {
+            write(home.join(format!("file {index:04}.txt")), "x");
+        }
+    });
+    let area = screen.app.pane().area();
+    screen.move_to(Point::new(area.x + 3.0, area.y + 3.0));
+    screen.press(Button::Left);
+    screen.move_to(Point::new(area.x + 200.0, area.y + area.height + 40.0));
+    assert!(screen.app.pane().band.is_some());
+    leave(&mut screen);
+    assert!(screen.app.pane().band.is_none());
+    let chosen = screen.selected();
+    let offset = screen.app.pane().offset;
+    for _ in 0..5 {
+        screen.later(Duration::from_millis(16));
+    }
+    screen.move_to(Point::new(area.x + 300.0, area.y + 100.0));
+    assert_eq!(screen.app.pane().offset, offset);
+    assert_eq!(screen.selected(), chosen);
+}
+
+#[test]
+fn a_drag_inside_the_window_ends_when_the_pointer_is_taken_away() {
+    let mut screen = Screen::new();
+    let from = grab(&mut screen, "alpha.txt");
+    screen.move_to(from + Vector::new(12.0, 0.0));
+    let to = screen.file_point("Music");
+    screen.move_to(to);
+    assert!(screen.app.drag.is_some());
+    leave(&mut screen);
+    assert!(screen.app.drag.is_none());
+    screen.move_to(to);
+    screen.click_at(to, Button::Left);
+    assert!(screen.path("alpha.txt").is_file());
+}
+
+#[test]
+fn tabs_columns_and_borders_are_let_go_when_the_pointer_is_taken_away() {
+    let mut screen = Screen::with(columns(), sample);
+    for name in ["Documents", "Music"] {
+        screen.command(Command::NewTab);
+        screen.go(screen.path(name));
+    }
+    let order = |screen: &Screen| -> Vec<Location> {
+        let tabs = screen.app.tabs.iter();
+        tabs.map(|tab| tab.pane().location().clone()).collect()
+    };
+    let before = order(&screen);
+    let first = screen.zone(&DropZone::Tab(0)).center();
+    let last = screen.zone(&DropZone::Tab(2)).center();
+    screen.move_to(first);
+    screen.press(Button::Left);
+    leave(&mut screen);
+    screen.move_to(last);
+    assert_eq!(order(&screen), before);
+    screen.release(Button::Left);
+
+    let id = screen.app.pane().id;
+    let columns = screen.app.config.view.columns.clone();
+    let size = screen.bounds(ids::column(id, Column::Size)).center();
+    let kind = screen.bounds(ids::column(id, Column::Type)).center();
+    screen.move_to(size);
+    screen.press(Button::Left);
+    leave(&mut screen);
+    screen.move_to(kind + Vector::new(20.0, 0.0));
+    screen.release(Button::Left);
+    assert_eq!(screen.app.config.view.columns, columns);
+
+    let edge = screen.bounds(ids::grip(id, Column::Size)).center();
+    screen.move_to(edge);
+    screen.press(Button::Left);
+    leave(&mut screen);
+    screen.move_to(kind);
+    assert_eq!(screen.app.config.view.columns, columns);
+    screen.release(Button::Left);
+
+    let width = screen.app.config.interface.sidebar_width;
+    let area = screen.app.pane().area();
+    screen.move_to(Point::new(screen.app.panels().sidebar, area.center_y()));
+    screen.press(Button::Left);
+    leave(&mut screen);
+    screen.move_to(Point::new(400.0, area.center_y()));
+    assert_eq!(screen.app.config.interface.sidebar_width, width);
+}
+
+#[test]
+fn a_double_click_opens_only_the_file_that_was_clicked_twice() {
+    let mut screen = Screen::new();
+    let point = screen.file_point("alpha.txt");
+    screen.click_at(point, Button::Left);
+    write(screen.path("aa.txt"), "new");
+    screen.command(Command::Reload);
+    screen.wait("the new file", |app| {
+        app.pane()
+            .entries
+            .iter()
+            .any(|entry| entry.name == "aa.txt")
+    });
+    let now = screen.file_point("aa.txt");
+    assert!(now.distance(point) < 4.0, "{now:?} {point:?}");
+    screen.click_at(point, Button::Left);
+    assert!(!screen.did(|effect| matches!(effect, Effect::Open(..))));
+    screen.click_at(point, Button::Left);
+    screen.click_at(point, Button::Left);
+    assert!(screen.did(|effect| matches!(effect, Effect::Open(..))));
+}
+
+#[test]
+fn escape_while_something_is_carried_does_nothing_else() {
+    let mut screen = Screen::with(columns(), sample);
+    screen.command(Command::Filter);
+    screen.write("a");
+    assert!(screen.app.pane().filter.is_some());
+    let id = screen.app.pane().id;
+    let from = screen.bounds(ids::column(id, Column::Size)).center();
+    let to = screen.bounds(ids::column(id, Column::Type)).center();
+    screen.move_to(from);
+    screen.press(Button::Left);
+    screen.move_to(from + Vector::new(12.0, 0.0));
+    screen.move_to(to + Vector::new(20.0, 0.0));
+    screen.key("escape");
+    screen.release(Button::Left);
+    assert!(screen.app.pane().filter.is_some());
+    screen.key("escape");
+    assert!(screen.app.pane().filter.is_none());
+}
+
+#[test]
+fn escape_while_a_bookmark_is_carried_does_nothing_else() {
+    let mut screen = Screen::new();
+    for name in ["Documents", "Music"] {
+        screen.select(&[name]);
+        screen.command(Command::AddBookmark);
+    }
+    screen.select(&["alpha.txt"]);
+    let first = screen.zone(&DropZone::BookmarkRow(0));
+    let second = screen.zone(&DropZone::BookmarkRow(1));
+    screen.move_to(first.center());
+    screen.press(Button::Left);
+    screen.move_to(second.center() + Vector::new(0.0, 8.0));
+    screen.key("escape");
+    screen.release(Button::Left);
+    assert_eq!(screen.selected(), ["alpha.txt"]);
+}
+
+#[test]
+fn a_key_that_is_held_runs_a_command_once() {
+    let mut screen = Screen::new();
+    screen.select(&["alpha.txt"]);
+    held_key(&mut screen, letter("d"), Modifiers::CTRL, 5);
+    let copies = screen.names().len() - 6;
+    assert_eq!(copies, 1);
+    screen.select(&["alpha.txt"]);
+    screen.key("ctrl+c");
+    held_key(&mut screen, letter("v"), Modifiers::CTRL, 5);
+    assert_eq!(screen.names().len(), 8);
+    held_key(&mut screen, letter("t"), Modifiers::CTRL, 5);
+    held_key(&mut screen, letter("t"), Modifiers::CTRL, 5);
+    held_key(&mut screen, letter("t"), Modifiers::CTRL, 5);
+    assert_eq!(screen.app.tabs.len(), 4);
+    held_key(&mut screen, letter("w"), Modifiers::CTRL, 5);
+    assert_eq!(screen.app.tabs.len(), 3);
+}
+
+#[test]
+fn a_key_that_is_held_still_moves_and_zooms() {
+    let mut config = plain();
+    config.view.mode = ViewMode::Details;
+    let mut screen = Screen::with(config, sample);
+    screen.select(&["Documents"]);
+    held_key(
+        &mut screen,
+        Key::Named(Named::ArrowDown),
+        Modifiers::empty(),
+        2,
+    );
+    assert_eq!(screen.selected(), [screen.names()[3].clone()]);
+    let zoom = screen.app.pane().zoom;
+    held_key(&mut screen, letter("="), Modifiers::CTRL, 2);
+    assert!(screen.app.pane().zoom > zoom);
+    screen.command(Command::NewTab);
+    screen.command(Command::NewTab);
+    held_key(&mut screen, Key::Named(Named::Tab), Modifiers::CTRL, 1);
+    assert_eq!(screen.app.active, 1);
+}
+
+#[test]
+fn escape_that_is_held_takes_one_step() {
+    let mut screen = Screen::new();
+    screen.select(&["alpha.txt"]);
+    screen.command(Command::Properties);
+    held_key(
+        &mut screen,
+        Key::Named(Named::Escape),
+        Modifiers::empty(),
+        4,
+    );
+    assert!(screen.app.dialogs.is_empty());
+    assert_eq!(screen.selected(), ["alpha.txt"]);
+}
+
+#[test]
+fn a_drag_that_was_stopped_stays_stopped() {
+    let mut screen = Screen::new();
+    screen.send(Message::Drag(DragMessage::Ready));
+    let from = grab(&mut screen, "alpha.txt");
+    screen.move_to(from + Vector::new(12.0, 0.0));
+    let to = screen.file_point("Music");
+    screen.send(Message::Drag(DragMessage::Motion(to)));
+    assert!(screen.app.drag.as_ref().is_some_and(|drag: &Drag| drag.own));
+    screen.key("escape");
+    screen.send(Message::Drag(DragMessage::Motion(to)));
+    let file = screen.path("alpha.txt");
+    let_go(&mut screen, vec![file], DropAction::Move, to);
+    assert!(screen.path("alpha.txt").is_file());
+}

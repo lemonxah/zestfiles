@@ -116,15 +116,22 @@ impl Sort<'_> {
                 }
                 Grip::Free
             }
-            (_, Event::Mouse(mouse::Event::ButtonReleased(Button::Left))) => Grip::Free,
+            (
+                _,
+                Event::Mouse(mouse::Event::ButtonReleased(Button::Left) | mouse::Event::CursorLeft),
+            ) => Grip::Free,
             (
                 Grip::Moved { .. },
                 Event::Keyboard(keyboard::Event::KeyPressed {
                     key: keyboard::Key::Named(Named::Escape),
                     ..
-                })
-                | Event::Mouse(mouse::Event::ButtonPressed(_)),
+                }),
             ) => {
+                shell.publish(Message::ListClosed);
+                shell.capture_event();
+                Grip::Dropped
+            }
+            (Grip::Moved { .. }, Event::Mouse(mouse::Event::ButtonPressed(_))) => {
                 shell.capture_event();
                 Grip::Dropped
             }

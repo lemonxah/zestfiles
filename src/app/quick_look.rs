@@ -554,6 +554,9 @@ impl App {
             (_, Some(Command::CloseWindow), _) => return self.command(Command::CloseWindow),
             _ => return,
         };
+        if self.key_held && matches!(message, QuickLookMessage::Close | QuickLookMessage::Open) {
+            return;
+        }
         self.quick_look_message(message);
     }
 

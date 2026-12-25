@@ -17,6 +17,7 @@ mod navigation;
 mod operations;
 mod paste;
 mod pictures;
+mod pressed;
 mod reload;
 mod search;
 mod settings;

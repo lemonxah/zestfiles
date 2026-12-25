@@ -92,6 +92,7 @@ pub enum Message {
         modified: Key,
         modifiers: Modifiers,
         text: Option<String>,
+        held: bool,
     },
     Modifiers(Modifiers),
     Resized(Size),

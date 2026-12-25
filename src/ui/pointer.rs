@@ -11,6 +11,7 @@ pub enum Kind {
     Release(mouse::Button),
     Move,
     Leave,
+    Lost,
     Wheel(i32),
 }
 
@@ -209,11 +210,11 @@ where
                 }
             }
             mouse::Event::CursorLeft => {
-                state.held = false;
-                if state.inside {
-                    state.inside = false;
+                let held = std::mem::take(&mut state.held);
+                if std::mem::take(&mut state.inside) || held {
                     let position = state.last.unwrap_or_default();
-                    shell.publish((self.message)(make(Kind::Leave, position)));
+                    let kind = if held { Kind::Lost } else { Kind::Leave };
+                    shell.publish((self.message)(make(kind, position)));
                 }
             }
             _ => {}

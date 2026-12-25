@@ -391,7 +391,9 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Canvas {
                     shell.capture_event();
                 }
             }
-            mouse::Event::ButtonReleased(mouse::Button::Left) => hand.held = None,
+            mouse::Event::ButtonReleased(mouse::Button::Left) | mouse::Event::CursorLeft => {
+                hand.held = None;
+            }
             mouse::Event::CursorMoved { position } => {
                 if let Some(held) = &mut hand.held {
                     let by = *position - *held;

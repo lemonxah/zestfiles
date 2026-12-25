@@ -129,7 +129,7 @@ The location bar takes the same locations. `Ctrl+L` starts editing it, and it co
 | Back and forward buttons | Back and forward |
 | Right click or long press on Back or Forward in the toolbar | List of the visited places. A click opens one and keeps the others |
 
-Dropping files moves them on the same disk and copies them to another disk or the network. Hold `Shift` to move, `Ctrl` to copy, and `Ctrl+Shift` or `Alt` to link. With `ask-on-drop = true`, a menu asks when no key is held. Holding files over a tab shows it, and resting on a folder for a second opens it.
+Dropping files moves them on the same disk and copies them to another disk or the network. Hold `Shift` to move, `Ctrl` to copy, and `Ctrl+Shift` or `Alt` to link. With `ask-on-drop = true`, a menu asks when no key is held. Holding files over a tab shows it, and resting on a folder for a second opens it. `Escape` cancels. Files that another program offers only as copies are never moved. Nothing can be dropped while a dialog is open.
 
 ### Copying and moving
 
@@ -592,6 +592,8 @@ This can also be written as `sort = { key = "size" }` in `[view]`.
 Each line gives a command its shortcuts and replaces the default ones: `reload = ["F5", "Ctrl+R"]`, or `reload = "F5"` for one. An empty list removes them. The commands are in the [table of shortcuts](#shortcuts).
 
 A shortcut is a key with any of `Ctrl`, `Alt`, `Shift` and `Super` before it, joined with `+`. Keys are letters, digits, symbols, `F1` to `F12`, and names such as `Enter`, `Escape`, `Space`, `Delete`, `Home`, `PageUp` and `Left`.
+
+A key that is held repeats only the commands that go through folders, tabs, areas and zoom steps. All other commands run once for each press.
 
 ### `[[servers]]`
 

@@ -35,7 +35,7 @@ pub struct Shell {
 pub fn translate(event: &Event, status: event::Status, id: window::Id) -> Option<Message> {
     match event {
         Event::Keyboard(keyboard::Event::KeyPressed {
-            key: Key::Named(Named::Enter | Named::Space | Named::Delete),
+            key: Key::Named(Named::Enter | Named::Space | Named::Delete | Named::Escape),
             repeat: true,
             ..
         }) => None,
@@ -44,6 +44,7 @@ pub fn translate(event: &Event, status: event::Status, id: window::Id) -> Option
             modified_key,
             modifiers,
             text,
+            repeat,
             ..
         }) if status == event::Status::Ignored || *key == Key::Named(Named::Escape) => {
             Some(Message::Key {
@@ -51,6 +52,7 @@ pub fn translate(event: &Event, status: event::Status, id: window::Id) -> Option
                 modified: modified_key.clone(),
                 modifiers: *modifiers,
                 text: text.as_ref().map(ToString::to_string),
+                held: *repeat,
             })
         }
         Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
