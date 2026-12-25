@@ -17,6 +17,7 @@ pub enum Confirm {
     Trash(Vec<PathBuf>),
     Delete(Vec<PathBuf>),
     EmptyTrash,
+    OldTrash { items: usize, days: u64 },
     Close { jobs: usize },
 }
 

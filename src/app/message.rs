@@ -94,6 +94,7 @@ pub enum Message {
     RunAction(usize),
     NewFromTemplate(PathBuf),
     SetViewDefault,
+    KeepOldTrash,
     ToggleTag(String),
     Restore(Vec<TrashItem>),
     Erase(Vec<TrashItem>),
@@ -294,6 +295,7 @@ pub enum DragMessage {
 #[derive(Clone, Debug)]
 pub enum Loaded {
     Read(Vec<crate::app::effect::reads::Reading>),
+    OldTrash(u64, crate::app::cleaning::OldTrash),
     Changed(Vec<PathBuf>),
     Config(Result<(Box<Config>, Vec<String>), Failure>),
     ConfigSaved(Box<Config>, Result<(), Failure>),

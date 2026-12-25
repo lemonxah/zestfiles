@@ -1,3 +1,4 @@
+pub mod cleaning;
 mod columns;
 pub mod commands;
 pub mod dialog;
@@ -166,6 +167,7 @@ pub struct App {
     dialog_control: Control,
     saving: Option<Config>,
     pub window: Size,
+    cleaning: cleaning::Cleaning,
     pub focused: bool,
     pub modifiers: Modifiers,
     pub cursor: Point,
@@ -230,6 +232,7 @@ impl App {
             cursor: Point::ORIGIN,
             now: Instant::now(),
             used: Instant::now(),
+            cleaning: Default::default(),
             thumbs_stale: true,
             scroll_stale: false,
             session_stale: false,
@@ -312,6 +315,7 @@ impl App {
         for uri in remote {
             self.connect(uri, None, message::OpenIn::Here);
         }
+        self.clean_trash();
         if start.properties {
             let entries: Vec<_> = start
                 .select
@@ -484,6 +488,9 @@ impl App {
                 } else {
                     self.modifiers = Modifiers::empty();
                 }
+                if focused {
+                    self.clean_trash();
+                }
             }
             Message::Opened(_) => {}
             Message::ListClosed => self.list_closed = true,
@@ -538,6 +545,7 @@ impl App {
                 self.menu = None;
                 self.new_from_template(template);
             }
+            Message::KeepOldTrash => self.keep_old_trash(),
             Message::SetViewDefault => {
                 self.menu = None;
                 self.set_view_default();
@@ -756,6 +764,9 @@ impl App {
             }
         }
         self.known_settings_changed(&old.view);
+        if old.behaviour.trash_days != config.behaviour.trash_days {
+            self.trash_days_changed();
+        }
         if hidden_changed {
             let open: Vec<PathBuf> = self.sidebar.tree_open.iter().cloned().collect();
             for folder in open {

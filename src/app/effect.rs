@@ -1,5 +1,6 @@
 pub mod reads;
 
+use crate::app::cleaning::OldTrash;
 use crate::app::dialog::{DialogMessage, Facts, Folders, ModeChange};
 use crate::app::message::{
     DropAction, DropZone, Dropped, Failure, Generation, JobDone, JobId, JobMessage, Listing,
@@ -14,7 +15,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use zestfiles_core::actions::Action;
 use zestfiles_core::apps::Apps;
 use zestfiles_core::archive::{self, Compression, Destination};
@@ -222,6 +223,10 @@ pub enum Effect {
         control: Control,
     },
     CountTrash,
+    OldTrash {
+        days: u64,
+        erase: bool,
+    },
     MountShare(Share, OpenIn),
     LoadSupport,
     Disconnect(Share),
@@ -1348,6 +1353,23 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
             if let Ok(items) = env.trash.list() {
                 loaded(Loaded::TrashCounted(items.len()));
             }
+        }
+        Effect::OldTrash { days, erase } => {
+            let now = SystemTime::now();
+            let found = if erase {
+                OldTrash::Erased(
+                    env.trash
+                        .erase_older_than(days, now, &Control::default())
+                        .map_err(Failure::from),
+                )
+            } else {
+                OldTrash::Found(
+                    env.trash
+                        .older_than(days, now)
+                        .map_or(0, |items| items.len()),
+                )
+            };
+            loaded(Loaded::OldTrash(days, found));
         }
         Effect::MountShare(share, open) => {
             if env.system {

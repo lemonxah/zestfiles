@@ -649,6 +649,7 @@ impl App {
                     Confirm::EmptyTrash => {
                         self.start_job(JobSpec::EmptyTrash);
                     }
+                    Confirm::OldTrash { days, .. } => self.accept_trash_days(days),
                     Confirm::Close { .. } => self.handle(Message::CloseNow),
                 }
             }

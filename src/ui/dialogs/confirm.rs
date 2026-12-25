@@ -23,6 +23,10 @@ pub fn items(app: &App, paths: &[PathBuf]) -> String {
     }
 }
 
+fn as_count(days: u64) -> usize {
+    usize::try_from(days).unwrap_or(usize::MAX)
+}
+
 fn question<'a>(app: &App, title: String, text: String) -> Frame<'a> {
     frame(title, width(app)).part(kit::wrapped(app.style, text))
 }
@@ -67,6 +71,26 @@ pub fn view<'a>(app: &'a App, confirm: &'a Confirm) -> Element<'a> {
         .mark("warning", style.danger)
         .cancel(app)
         .button(app, "Empty trash", Look::Danger, submit),
+        Confirm::OldTrash { items, days } => question(
+            app,
+            "Remove old items from the trash?".into(),
+            format!(
+                "{} deleted {} ago or earlier. {} removed for good now. From then on, items are \
+                 removed without a question when they have been in the trash for {}.",
+                if *items == 1 {
+                    "1 item was".into()
+                } else {
+                    format!("{items} items were")
+                },
+                count(as_count(*days), "day", "days"),
+                if *items == 1 { "It is" } else { "They are" },
+                count(as_count(*days), "day", "days"),
+            ),
+        )
+        .mark("warning", style.danger)
+        .cancel(app)
+        .button(app, "Turn off", Look::Outlined, Some(Message::KeepOldTrash))
+        .button(app, "Remove", Look::Danger, submit),
         Confirm::Close { .. } => {
             let running = app.jobs.len();
             let mut titles: Vec<Element<'a>> = app

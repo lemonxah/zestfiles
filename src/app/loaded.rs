@@ -372,6 +372,7 @@ impl App {
             Loaded::Settled(path) => {
                 self.sidebar.busy.remove(&path);
             }
+            Loaded::OldTrash(days, found) => self.old_trash(days, found),
             Loaded::TrashCounted(items) => self.sidebar.trash_items = Some(items),
             Loaded::Arrived(open, result) => {
                 self.effects.push(Effect::LoadDevices);

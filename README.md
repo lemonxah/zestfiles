@@ -123,7 +123,7 @@ New sizes and details change the order of the rows only after the pointer and th
 
 The trash starts with the newest deletion first. In the details view it has its own columns, among them the original folder and the time of deletion.
 
-With `trash-days = 30`, items that were deleted 30 days ago or earlier are removed for good when a window opens, and every six hours while it is open. The first time, and again when the number of days gets smaller, a question lists how many items that are. "Turn off" sets the option back to 0. Items whose date of deletion cannot be read stay in the trash.
+With `trash-days = 30`, items that were deleted 30 days ago or earlier are removed for good. This happens in the background when a window opens, and when it gets the focus six hours or more after the last time. The first time there is something to remove, and again after the number of days was made smaller, a question says how many items that are. "Cancel" removes nothing and the question comes again later, "Turn off" sets the option to 0. Items whose date of deletion cannot be read stay in the trash.
 
 ### Shortcuts
 
@@ -497,7 +497,7 @@ dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP
 | --- | --- |
 | `~/.config/zestfiles/config.toml` | Settings |
 | `~/.config/zestfiles/themes/` | Themes |
-| `~/.local/state/zestfiles/session.toml` | Last session and the views of up to 500 folders |
+| `~/.local/state/zestfiles/session.toml` | Last session, the views of up to 500 folders, and the number of days that was accepted for `trash-days` |
 | `~/.config/gtk-3.0/bookmarks` | Bookmarks, shared with GTK programs |
 | `~/.local/share/recently-used.xbel` | Recent files, shared with GTK programs |
 | `~/.local/share/Trash` | Trash, shared with other programs |

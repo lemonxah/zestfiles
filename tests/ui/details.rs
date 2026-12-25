@@ -4,13 +4,19 @@ use iced::mouse::Button;
 use iced::{Point, Vector};
 use std::fs;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
+use zestfiles::app::cleaning::AGAIN;
+use zestfiles::app::dialog::{Confirm, Dialog};
 use zestfiles::app::effect::Effect;
 use zestfiles::app::effect::reads::Wanted;
+use zestfiles::app::ids;
 use zestfiles::app::known::REST;
-use zestfiles::app::message::DropZone;
+use zestfiles::app::message::{DropZone, Message};
 use zestfiles_core::config::{Column, ColumnWidth, Config, FolderSizes, ViewMode};
-use zestfiles_core::format::{self, Units};
+use zestfiles_core::format::{self, DateStyle, Units};
+use zestfiles_core::keymap::Command;
+use zestfiles_core::nav::Location;
+use zestfiles_core::session::Session;
 use zestfiles_core::view::SortKey;
 
 fn details() -> Config {
@@ -241,13 +247,13 @@ fn folders_are_measured_only_when_their_size_is_used() {
     screen
         .app
         .change_config(|config| config.view.folder_sizes = FolderSizes::Items);
-    screen.send(zestfiles::app::message::Message::Nothing);
+    screen.send(Message::Nothing);
     assert!(!screen.shows("4.88 KiB"));
     assert_eq!(on_row(&mut screen, "large"), ["large", "1 item"]);
     screen
         .app
         .change_config(|config| config.view.folder_sizes = FolderSizes::Off);
-    screen.send(zestfiles::app::message::Message::Nothing);
+    screen.send(Message::Nothing);
     assert_eq!(on_row(&mut screen, "large"), ["large"]);
 }
 
@@ -318,10 +324,7 @@ fn nothing_is_read_without_a_column_for_it() {
         picture(&home.join("a.png"), 40, 30);
     });
     assert!(asked_media(&screen).is_empty());
-    let header = screen.bounds(zestfiles::app::ids::column(
-        screen.app.pane().id,
-        Column::Name,
-    ));
+    let header = screen.bounds(ids::column(screen.app.pane().id, Column::Name));
     screen.click_at(header.center(), Button::Right);
     screen.choose("Dimensions");
     assert_eq!(on_row(&mut screen, "a.png"), ["a.png", "40 × 30"]);
@@ -337,10 +340,7 @@ fn sorting_by_a_detail_reads_every_file_and_waits_for_a_rest() {
         }
         write(home.join("note.txt"), "x");
     });
-    let header = screen.bounds(zestfiles::app::ids::column(
-        screen.app.pane().id,
-        Column::Dimensions,
-    ));
+    let header = screen.bounds(ids::column(screen.app.pane().id, Column::Dimensions));
     screen.click_at(header.center(), Button::Left);
     screen.later(REST * 2);
     let names = screen.names();
@@ -357,4 +357,188 @@ fn a_changed_picture_is_read_again() {
     picture(&screen.path("a.png"), 77, 55);
     screen.key("f5");
     assert_eq!(on_row(&mut screen, "a.png"), ["a.png", "77 × 55"]);
+}
+
+fn thrown_away(home: &Path) {
+    let trash = home.parent().unwrap().join("trash");
+    let today = format::date(
+        SystemTime::now(),
+        &DateStyle::Custom("%Y-%m-%dT%H:%M:%S".into()),
+        SystemTime::now(),
+    );
+    for (name, date) in [
+        ("ancient.txt", "2001-02-03T04:05:06"),
+        ("old.txt", "2011-02-03T04:05:06"),
+        ("fresh.txt", today.as_str()),
+        ("undated.txt", "yesterday"),
+    ] {
+        write(trash.join("files").join(name), name);
+        write(
+            trash.join("info").join(format!("{name}.trashinfo")),
+            format!("[Trash Info]\nPath=/work/{name}\nDeletionDate={date}\n"),
+        );
+    }
+}
+
+fn cleaned(days: u64, accepted: u64) -> Screen {
+    let mut config = details();
+    config.behaviour.trash_days = days;
+    let session = Session {
+        trash_days_accepted: accepted,
+        ..Session::default()
+    };
+    Screen::start(config, session, thrown_away, |_| Default::default())
+}
+
+fn in_trash(screen: &Screen) -> Vec<String> {
+    let mut names: Vec<String> = screen
+        .app
+        .env
+        .trash
+        .list()
+        .unwrap()
+        .into_iter()
+        .map(|entry| entry.entry.name)
+        .collect();
+    names.sort();
+    names
+}
+
+fn asks(screen: &Screen) -> Option<(usize, u64)> {
+    screen.app.dialogs.iter().find_map(|dialog| match dialog {
+        Dialog::Confirm(Confirm::OldTrash { items, days }) => Some((*items, *days)),
+        _ => None,
+    })
+}
+
+const ALL_TRASH: [&str; 4] = ["ancient.txt", "fresh.txt", "old.txt", "undated.txt"];
+
+#[test]
+fn the_trash_has_its_own_columns_with_the_newest_deletion_first() {
+    let mut screen = Screen::with(details(), thrown_away);
+    let id = screen.app.pane().id;
+    screen.app.navigate(id, Location::Trash);
+    screen.command(Command::Reload);
+    assert_eq!(
+        screen.names(),
+        ["fresh.txt", "old.txt", "ancient.txt", "undated.txt"]
+    );
+    for title in ["Name", "Original folder", "Deleted", "Size"] {
+        assert!(screen.shows(title), "{title}");
+    }
+    assert!(!screen.shows("Modified"));
+    assert_eq!(on_row(&mut screen, "old.txt")[1], "/work");
+    let header = screen.bounds(ids::column(id, Column::Deleted));
+    screen.click_at(header.center(), Button::Left);
+    assert_eq!(
+        screen.names(),
+        ["ancient.txt", "old.txt", "fresh.txt", "undated.txt"]
+    );
+    screen.click_at(header.center(), Button::Right);
+    screen.choose("Size");
+    assert_eq!(on_row(&mut screen, "undated.txt"), ["undated.txt", "/work"]);
+    let home = screen.home();
+    screen.app.navigate(id, Location::Path(home));
+    screen.command(Command::Reload);
+    assert!(screen.app.config.view.columns != screen.app.config.view.trash_columns);
+    assert!(!screen.shows("Original folder"));
+}
+
+#[test]
+fn old_items_stay_in_the_trash_by_default() {
+    let mut screen = cleaned(0, 0);
+    screen.later(AGAIN * 2);
+    screen.send(Message::Focused(true));
+    assert_eq!(asks(&screen), None);
+    assert_eq!(in_trash(&screen), ALL_TRASH);
+}
+
+#[test]
+fn removing_old_items_asks_first_and_not_again() {
+    let mut screen = cleaned(30, 0);
+    assert_eq!(asks(&screen), Some((2, 30)));
+    assert!(screen.shows("Remove old items from the trash?"));
+    assert_eq!(in_trash(&screen), ALL_TRASH);
+    screen.click("Remove");
+    assert_eq!(asks(&screen), None);
+    assert_eq!(in_trash(&screen), ["fresh.txt", "undated.txt"]);
+    assert!(
+        screen
+            .toasts()
+            .iter()
+            .any(|text| text == "2 old items removed from the trash")
+    );
+    let stored = zestfiles_core::session::load(&screen.app.env.session_file);
+    assert_eq!(stored.trash_days_accepted, 30);
+}
+
+#[test]
+fn an_accepted_age_is_used_without_a_question() {
+    let screen = cleaned(30, 30);
+    assert_eq!(asks(&screen), None);
+    assert_eq!(in_trash(&screen), ["fresh.txt", "undated.txt"]);
+    let screen = cleaned(60, 30);
+    assert_eq!(asks(&screen), None);
+    assert_eq!(in_trash(&screen), ["fresh.txt", "undated.txt"]);
+    let screen = cleaned(7, 30);
+    assert_eq!(asks(&screen), Some((2, 7)));
+    assert_eq!(in_trash(&screen), ALL_TRASH);
+}
+
+#[test]
+fn the_question_can_be_cancelled_or_turn_the_option_off() {
+    let mut screen = cleaned(30, 0);
+    screen.key("escape");
+    assert_eq!(asks(&screen), None);
+    assert_eq!(screen.app.config.behaviour.trash_days, 30);
+    assert_eq!(in_trash(&screen), ALL_TRASH);
+    screen.send(Message::Focused(true));
+    assert_eq!(asks(&screen), None);
+    screen.app.now += AGAIN;
+    screen.app.handle(Message::Focused(true));
+    screen.send(Message::Nothing);
+    assert_eq!(asks(&screen), Some((2, 30)));
+    screen.click("Turn off");
+    assert_eq!(asks(&screen), None);
+    assert_eq!(screen.app.config.behaviour.trash_days, 0);
+    assert_eq!(in_trash(&screen), ALL_TRASH);
+}
+
+#[test]
+fn choosing_an_age_asks_and_turning_it_off_forgets_the_answer() {
+    let mut screen = cleaned(0, 0);
+    screen
+        .app
+        .change_config(|config| config.behaviour.trash_days = 3650);
+    screen.send(Message::Nothing);
+    assert_eq!(asks(&screen), Some((2, 3650)));
+    screen
+        .app
+        .change_config(|config| config.behaviour.trash_days = 90);
+    screen.send(Message::Nothing);
+    assert_eq!(asks(&screen), Some((2, 90)));
+    screen
+        .app
+        .change_config(|config| config.behaviour.trash_days = 0);
+    screen.send(Message::Nothing);
+    assert_eq!(asks(&screen), None);
+    let mut screen = cleaned(60, 60);
+    screen
+        .app
+        .change_config(|config| config.behaviour.trash_days = 0);
+    screen.send(Message::Nothing);
+    assert_eq!(screen.app.session.trash_days_accepted, 0);
+}
+
+#[test]
+fn a_window_in_the_background_does_not_ask() {
+    let mut screen = cleaned(0, 0);
+    screen.send(Message::Focused(false));
+    screen
+        .app
+        .change_config(|config| config.behaviour.trash_days = 30);
+    screen.send(Message::Nothing);
+    assert_eq!(asks(&screen), None);
+    screen.send(Message::Focused(true));
+    assert_eq!(asks(&screen), Some((2, 30)));
 }

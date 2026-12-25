@@ -44,6 +44,7 @@ pub struct Session {
     pub width: f32,
     pub height: f32,
     pub active: usize,
+    pub trash_days_accepted: u64,
     pub tabs: Vec<SavedTab>,
     pub folders: Vec<FolderView>,
 }
@@ -54,6 +55,7 @@ impl Default for Session {
             width: 1100.0,
             height: 720.0,
             active: 0,
+            trash_days_accepted: 0,
             tabs: Vec::new(),
             folders: Vec::new(),
         }
@@ -138,6 +140,7 @@ mod tests {
             width: 1300.5,
             height: 800.0,
             active: 1,
+            trash_days_accepted: 30,
             tabs: vec![
                 SavedTab {
                     location: "/home/a b".into(),
