@@ -6,6 +6,7 @@ use crate::app::cleaning::OldTrash;
 use crate::app::dialog::{DialogMessage, Facts, Folders, ModeChange};
 use crate::app::drives::{self, DriveMessage, DriveTask};
 use crate::app::errands::{self, Errand};
+use crate::app::leftovers;
 use crate::app::lookups::{self, Lookup};
 use crate::app::message::{
     DropAction, DropZone, Dropped, Failure, Generation, JobDone, JobId, JobMessage, Listing,
@@ -16,7 +17,9 @@ use crate::app::ownership::{self, GroupChange};
 use crate::app::results::Recheck;
 use crate::app::seeker::{self, Seek};
 use crate::app::signin::{self, SecretTask};
+use crate::app::turns::{self, Turn, Turns};
 use crate::app::{defaults, media};
+use crate::bus::{self, Awake, Buses};
 use iced::Point;
 use iced::widget::Id;
 use std::collections::{HashSet, VecDeque};
@@ -33,12 +36,15 @@ use zestfiles_core::apps::browser::Sources;
 use zestfiles_core::archive::{self, Choice, Compression, Destination, Visits};
 use zestfiles_core::arrivals::Arrivals;
 use zestfiles_core::clipboard::{self, Contents, Files};
-use zestfiles_core::config::{self, Config};
+use zestfiles_core::config::{self, Config, KeepAwake, OneAtATime};
 use zestfiles_core::devices::{self, Device};
+use zestfiles_core::drives::Drives;
 use zestfiles_core::icons::IconTheme;
 use zestfiles_core::nav::{self, Location};
 use zestfiles_core::network::{self, Attempt, Credentials, Share};
-use zestfiles_core::ops::{self, Conflict, Decision, Observer, OnFailure, Resolution, Transfer};
+use zestfiles_core::ops::{
+    self, Answered, Conflict, Decision, Observer, OnFailure, Question, Reply, Resolution, Transfer,
+};
 use zestfiles_core::places::{self, Bookmark};
 use zestfiles_core::rename::{self, media::Wanted};
 use zestfiles_core::search::{Area, Query, SearchChange, Tools};
@@ -59,6 +65,12 @@ pub enum JobSpec {
         sources: Vec<PathBuf>,
         folder: PathBuf,
     },
+    GoOn {
+        action: DropAction,
+        items: Vec<ops::Again>,
+        folder: PathBuf,
+    },
+    Leftovers(Vec<PathBuf>),
     Duplicate(Vec<PathBuf>),
     Trash(Vec<PathBuf>),
     Delete(Vec<PathBuf>),
@@ -99,6 +111,8 @@ pub enum JobSpec {
 pub enum Answer {
     Decision(Decision),
     Recovery(OnFailure),
+    Reply(Answered),
+    StartNow,
 }
 
 #[derive(Clone, Debug)]
@@ -111,6 +125,15 @@ impl Answers {
             .unwrap_or_else(PoisonError::into_inner)
             .recv()
             .ok()
+    }
+
+    fn hurried(&self) -> bool {
+        let next = self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .try_recv();
+        matches!(next, Ok(Answer::StartNow))
     }
 }
 
@@ -132,6 +155,10 @@ pub enum Effect {
     },
     StartDrag(Vec<PathBuf>),
     AcceptDrop(Option<DropAction>),
+    Window {
+        size: iced::Size,
+        small: bool,
+    },
     Exit,
 
     List {
@@ -193,6 +220,7 @@ pub enum Effect {
         spec: JobSpec,
         control: Control,
         answers: Answers,
+        turns: OneAtATime,
     },
     NewFolder {
         pane: PaneId,
@@ -206,6 +234,7 @@ pub enum Effect {
         template: Option<PathBuf>,
         contents: Option<Vec<u8>>,
     },
+    PutBack(Vec<PathBuf>),
     Rename {
         pane: PaneId,
         path: PathBuf,
@@ -287,6 +316,7 @@ pub enum Effect {
         set: bool,
     },
     ImportThunar,
+    KeepAwake(KeepAwake),
     Notify {
         title: String,
         text: String,
@@ -309,12 +339,14 @@ pub struct Env {
     pub programs: Sources,
     pub templates: PathBuf,
     pub trash: Trash,
+    pub drives: Drives,
     pub thumbnailer: Arc<Thumbnailer>,
     pub archives: Arc<Visits>,
     pub search: Tools,
     pub arrivals: Arrivals,
     pub outside: Arc<dyn Outside>,
     pub system: bool,
+    pub buses: Buses,
     pub clipboard: Arc<Mutex<Option<Contents>>>,
 }
 
@@ -336,12 +368,14 @@ impl Env {
             thunar_file: places::config_dir().join("Thunar/uca.xml"),
             templates,
             trash: Trash::system(),
+            drives: Drives::system(),
             thumbnailer: Arc::new(Thumbnailer::system()),
             archives: Arc::new(Visits::new(places::cache_dir().join("zestfiles/archives"))),
             search: Tools::system(),
             arrivals: Arrivals::system(),
             outside: Arc::new(System::default()),
             system: true,
+            buses: Buses::usual(),
             clipboard: Arc::default(),
             home,
         }
@@ -433,6 +467,12 @@ impl Watches {
     }
 }
 
+fn show_leftovers(named: Option<(PathBuf, Vec<PathBuf>)>, env: &Env, emit: &Emit) {
+    if let Some(found) = named.and_then(|named| leftovers::check(named, env.outside.as_ref())) {
+        emit(Message::Leftovers(found));
+    }
+}
+
 fn far_folder(effect: &Effect, outside: &dyn Outside) -> Option<PathBuf> {
     let folder = match effect {
         Effect::List { location, .. } => location.path()?,
@@ -481,6 +521,9 @@ pub struct Runtime {
     saves: Arc<Queue>,
     renames: Arc<Queue>,
     watches: Arc<Watches>,
+    turns: Arc<Turns>,
+    awake: Arc<Awake>,
+    last: Arc<(Mutex<usize>, Condvar)>,
     pub save_delay: Duration,
 }
 
@@ -496,6 +539,7 @@ impl Drop for Pending {
 const THUMB_WORKERS: usize = 6;
 const FAR_THUMB_WORKERS: usize = 3;
 const SAVE_DELAY: Duration = Duration::from_millis(400);
+const LAST: Duration = Duration::from_secs(3);
 pub const MOUNTS: &str = "/proc/self/mountinfo";
 pub const DISKS: &str = "/dev/disk/by-uuid";
 
@@ -533,6 +577,9 @@ impl Runtime {
                 wanted: Mutex::default(),
                 watcher: Mutex::new(watcher),
             }),
+            turns: Arc::default(),
+            awake: Arc::default(),
+            last: Arc::default(),
         }
     }
 
@@ -631,6 +678,41 @@ impl Runtime {
                     load_places(bookmarks.map_err(Failure::from), count, &env, &emit);
                 });
             }
+            Effect::Job {
+                id,
+                spec,
+                control,
+                answers,
+                turns: mode,
+            } => {
+                let (env, emit) = (self.env.clone(), self.emit.clone());
+                let turns = self.turns.clone();
+                self.background(move || {
+                    let disks = turns::disks(&spec, mode, &env);
+                    let turn = turns.take(
+                        id,
+                        disks,
+                        &control,
+                        || answers.hurried(),
+                        |waits| emit(Message::Job(id, JobMessage::Queued(waits))),
+                    );
+                    job(id, spec, &control, &answers, &turn, &env, &emit);
+                });
+            }
+            last @ (Effect::Notify { .. } | Effect::ClearClipboard) => {
+                *lock(&self.last.0) += 1;
+                let running = Pending(self.last.clone());
+                let (env, emit) = (self.env.clone(), self.emit.clone());
+                self.background(move || {
+                    let _running = running;
+                    work(last, &env, &emit);
+                });
+            }
+            Effect::KeepAwake(what) => {
+                let (awake, env) = (self.awake.clone(), self.env.clone());
+                awake.want(what);
+                self.background(move || awake.apply(&env.buses.system));
+            }
             Effect::SaveConfig(config) => self.save_config(config),
             Effect::LoadConfig => {
                 let (saver, env, emit) = self.saving();
@@ -663,6 +745,12 @@ impl Runtime {
         self.saver.write(&self.env.config_file, &self.emit);
         self.saver.changed.notify_all();
         self.finish_saves();
+        let running = lock(&self.last.0);
+        drop(
+            self.last
+                .1
+                .wait_timeout_while(running, LAST, |running| *running > 0),
+        );
         self.env.archives.close();
     }
 
@@ -737,6 +825,16 @@ struct JobObserver<'a> {
     id: JobId,
     emit: &'a Emit,
     answers: &'a Answers,
+    turn: &'a Turn<'a>,
+}
+
+impl JobObserver<'_> {
+    fn wait(&self) -> Option<Answer> {
+        self.turn.asking(true);
+        let answer = self.answers.wait();
+        self.turn.asking(false);
+        answer
+    }
 }
 
 impl Observer for JobObserver<'_> {
@@ -753,7 +851,7 @@ impl Observer for JobObserver<'_> {
             JobMessage::Conflict(Box::new(conflict.clone())),
         ));
         loop {
-            match self.answers.wait() {
+            match self.wait() {
                 Some(Answer::Decision(decision)) => return decision,
                 Some(Answer::Recovery(OnFailure::Cancel)) | None => {
                     return Decision {
@@ -761,7 +859,7 @@ impl Observer for JobObserver<'_> {
                         for_all: true,
                     };
                 }
-                Some(Answer::Recovery(_)) => {}
+                Some(_) => {}
             }
         }
     }
@@ -775,14 +873,32 @@ impl Observer for JobObserver<'_> {
             },
         ));
         loop {
-            match self.answers.wait() {
+            match self.wait() {
                 Some(Answer::Recovery(choice)) => return choice,
                 Some(Answer::Decision(Decision {
                     resolution: Resolution::Cancel,
                     ..
                 }))
                 | None => return OnFailure::Cancel,
-                Some(Answer::Decision(_)) => {}
+                Some(_) => {}
+            }
+        }
+    }
+
+    fn question(&self, question: &Question) -> Answered {
+        (self.emit)(Message::Job(
+            self.id,
+            JobMessage::Question(Box::new(question.clone())),
+        ));
+        let cancelled = Answered {
+            reply: Reply::Cancel,
+            for_all: true,
+        };
+        loop {
+            match self.wait() {
+                Some(Answer::Reply(answered)) => return answered,
+                Some(Answer::Recovery(OnFailure::Cancel)) | None => return cancelled,
+                Some(_) => {}
             }
         }
     }
@@ -799,6 +915,8 @@ pub(super) fn empty_done() -> JobDone {
         reverted: None,
         remaining: None,
         touched: Vec::new(),
+        unwritten: false,
+        again: Vec::new(),
     }
 }
 
@@ -814,6 +932,8 @@ fn finish(result: Result<ops::Outcome, Error>) -> JobDone {
                 .map(|(path, error)| (path, error.to_string()))
                 .collect(),
             cancelled: outcome.cancelled,
+            unwritten: outcome.unwritten,
+            again: outcome.again,
             ..empty_done()
         },
         Err(error) => failed(error),
@@ -881,23 +1001,59 @@ fn revert(result: Result<undo::Reverted, Error>) -> JobDone {
     }
 }
 
-fn job(id: JobId, spec: JobSpec, control: &Control, answers: &Answers, env: &Env, emit: &Emit) {
-    let observer = JobObserver { id, emit, answers };
+fn kind(action: DropAction) -> Transfer {
+    match action {
+        DropAction::Copy => Transfer::Copy,
+        DropAction::Move => Transfer::Move,
+        DropAction::Link => Transfer::Link,
+    }
+}
+
+fn job(
+    id: JobId,
+    spec: JobSpec,
+    control: &Control,
+    answers: &Answers,
+    turn: &Turn<'_>,
+    env: &Env,
+    emit: &Emit,
+) {
+    let observer = JobObserver {
+        id,
+        emit,
+        answers,
+        turn,
+    };
     let progress = |progress: &Progress| observer.progress(progress);
     let done = match spec {
         JobSpec::Transfer {
             action,
             sources,
             folder,
-        } => {
-            let kind = match action {
-                DropAction::Copy => Transfer::Copy,
-                DropAction::Move => Transfer::Move,
-                DropAction::Link => Transfer::Link,
-            };
-            finish(ops::transfer(kind, &sources, &folder, control, &observer))
+        } => finish(ops::transfer_on(
+            &env.drives,
+            kind(action),
+            &sources,
+            &folder,
+            control,
+            &observer,
+        )),
+        JobSpec::GoOn {
+            action,
+            items,
+            folder,
+        } => finish(ops::go_on(
+            &env.drives,
+            kind(action),
+            &items,
+            &folder,
+            control,
+            &observer,
+        )),
+        JobSpec::Leftovers(paths) => finish(ops::clear_leftovers(&paths, control, &observer)),
+        JobSpec::Duplicate(sources) => {
+            finish(ops::duplicate_on(&env.drives, &sources, control, &observer))
         }
-        JobSpec::Duplicate(sources) => finish(ops::duplicate(&sources, control, &observer)),
         JobSpec::Trash(paths) => finish(ops::trash_with(&env.trash, &paths, control, &observer)),
         JobSpec::Delete(paths) => finish(ops::delete(&paths, control, &observer)),
         JobSpec::EmptyTrash => match env.trash.empty(control) {
@@ -1111,7 +1267,10 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
         | Effect::Locate { .. }
         | Effect::StartDrag(_)
         | Effect::AcceptDrop(_)
+        | Effect::Window { .. }
         | Effect::Exit
+        | Effect::Job { .. }
+        | Effect::KeepAwake(_)
         | Effect::Watch(_)
         | Effect::Thumbnails(_)
         | Effect::Read(_)
@@ -1126,11 +1285,16 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             watch: _,
         } => {
             let result = list(&location, &control, env);
+            let named = match (&location, &result) {
+                (Location::Path(folder), Ok(listing)) => leftovers::named(folder, &listing.entries),
+                _ => None,
+            };
             if !control.is_cancelled() {
                 emit(Message::Pane(
                     pane,
                     PaneMessage::Listed(generation, result.map(Box::new).map_err(Failure::from)),
                 ));
+                show_leftovers(named, env, emit);
             }
         }
         Effect::Branch {
@@ -1148,6 +1312,10 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
                 );
                 (!gone).then(|| Failure::from(error))
             });
+            let named = result
+                .as_ref()
+                .ok()
+                .and_then(|entries| leftovers::named(&folder, entries));
             if !control.is_cancelled() {
                 emit(Message::Pane(
                     pane,
@@ -1157,6 +1325,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
                         result,
                     },
                 ));
+                show_leftovers(named, env, emit);
             }
         }
         Effect::Repository {
@@ -1296,12 +1465,6 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
                 ));
             }
         }
-        Effect::Job {
-            id,
-            spec,
-            control,
-            answers,
-        } => job(id, spec, &control, &answers, env, emit),
         Effect::NewFolder { pane, parent, name } => {
             env.outside.visit(&parent);
             loaded(Loaded::Created {
@@ -1331,6 +1494,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             }
             .map_err(Failure::from),
         }),
+        Effect::PutBack(paths) => emit(Message::Leftovers(leftovers::put_back(&paths))),
         Effect::Rename { pane, path, name } => {
             env.outside.visit(&path);
             let result = ops::rename(&path, &name).map_err(Failure::from);
@@ -1737,14 +1901,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
         Effect::Secrets(task) => signin::work(task, env, emit),
         Effect::Lookup(id, lookup) => lookups::work(id, &lookup, env, emit),
         Effect::Notify { title, text } => {
-            if env.system {
-                let _ = process::spawn_detached(
-                    Process::new("notify-send")
-                        .args(["-a", "zestfiles", "-i", "system-file-manager", "--"])
-                        .arg(title)
-                        .arg(text),
-                );
-            }
+            bus::notify(&env.buses.session, &title, &text);
         }
     }
 }

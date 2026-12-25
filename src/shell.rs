@@ -23,6 +23,7 @@ pub struct Shell {
     runtime: Runtime,
     drag: NativeDrag,
     answer: Arc<Mutex<Option<Answer>>>,
+    window: Option<window::Id>,
 }
 
 pub fn translate(event: &Event, status: event::Status, id: window::Id) -> Option<Message> {
@@ -98,12 +99,14 @@ impl Shell {
         let drag = NativeDrag::default();
         drag.set_scale(app.config.appearance.scale);
         let answer = Arc::default();
+        let window = None;
         (
             Self {
                 app,
                 runtime,
                 drag,
                 answer,
+                window,
             },
             receiver,
         )
@@ -118,15 +121,35 @@ impl Shell {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
-        if let Message::Opened(id) = message {
-            let connected = self.drag.connect(id, self.runtime.emit.clone());
-            self.app.handle(message);
-            return Task::batch([connected, self.perform()]);
-        }
+        let message = match message {
+            Message::Opened(id) => {
+                let opened = self.opened(id);
+                self.app.handle(message);
+                return Task::batch([opened, self.perform()]);
+            }
+            Message::From(id, _) if self.window.is_some_and(|window| window != id) => {
+                return Task::none();
+            }
+            Message::From(_, message) => *message,
+            message => message,
+        };
         self.app.now = Instant::now();
         self.app.handle(message);
         self.drag.set_scale(self.app.config.appearance.scale);
         self.perform()
+    }
+
+    fn opened(&mut self, id: window::Id) -> Task<Message> {
+        let old = self.window.replace(id).filter(|old| *old != id);
+        let connect = if self.app.leaving.small {
+            Task::none()
+        } else {
+            self.drag.connect(id, self.runtime.emit.clone())
+        };
+        match old {
+            Some(old) => Task::batch([window::close(old), connect]),
+            None => connect,
+        }
     }
 
     fn perform(&mut self) -> Task<Message> {
@@ -198,6 +221,11 @@ impl Shell {
                 self.drag.accept(action);
                 Task::none()
             }
+            Effect::Window { size, small } => {
+                self.drag.disconnect();
+                let scale = self.app.config.appearance.scale;
+                window::open(settings(size, small, scale)).1.discard()
+            }
             Effect::Exit => {
                 if let Some(chooser) = &mut self.app.chooser {
                     *lock(&self.answer) = chooser.outcome.take();
@@ -218,7 +246,12 @@ impl Shell {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        let events = event::listen_with(|event, status, id| translate(&event, status, id));
+        let events = event::listen_with(|event, status, id| {
+            translate(&event, status, id).map(|message| match message {
+                Message::Opened(_) => message,
+                message => Message::From(id, Box::new(message)),
+            })
+        });
         match self.app.tick_every() {
             Some(every) => {
                 Subscription::batch([events, iced::time::every(every).map(|_| Message::Tick)])
@@ -249,6 +282,23 @@ pub fn choose(request: Box<Request>) -> Result<Option<Answer>, iced::Error> {
     Ok(lock(&answer).take())
 }
 
+pub fn settings(size: Size, small: bool, scale: f32) -> window::Settings {
+    let fixed = small.then(|| Size::new(size.width * scale, size.height * scale));
+    window::Settings {
+        size,
+        min_size: Some(fixed.unwrap_or(Size::new(420.0, 300.0))),
+        max_size: fixed,
+        resizable: !small,
+        transparent: true,
+        exit_on_close_request: false,
+        platform_specific: window::settings::PlatformSpecific {
+            application_id: "zestfiles".into(),
+            ..window::settings::PlatformSpecific::default()
+        },
+        ..window::Settings::default()
+    }
+}
+
 pub fn run(start: Start) -> iced::Result {
     open(start, Arc::default())
 }
@@ -266,7 +316,7 @@ fn open(start: Start, answer: Arc<Mutex<Option<Answer>>>) -> iced::Result {
     let size = Size::new(session.width, session.height);
     let first = Mutex::new(Some((env, config, session, start, warnings)));
 
-    let mut settings = window_settings(size);
+    let mut settings = settings(size, false, 1.0);
     if choosing {
         settings.platform_specific.application_id = "zestfiles-chooser".into();
     }
@@ -311,18 +361,4 @@ fn open(start: Start, answer: Arc<Mutex<Option<Answer>>>) -> iced::Result {
     .antialiasing(true)
     .window(settings)
     .run()
-}
-
-fn window_settings(size: Size) -> window::Settings {
-    window::Settings {
-        size,
-        min_size: Some(Size::new(420.0, 300.0)),
-        transparent: true,
-        exit_on_close_request: false,
-        platform_specific: window::settings::PlatformSpecific {
-            application_id: "zestfiles".into(),
-            ..window::settings::PlatformSpecific::default()
-        },
-        ..window::Settings::default()
-    }
 }

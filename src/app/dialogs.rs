@@ -7,6 +7,7 @@ use super::errands::Errand;
 use super::files::refresh_rename;
 use super::lookups::{Lookup, Purpose, Reason};
 use super::message::{DropAction, JobId, JobMessage, Message, OpenIn};
+use super::questions::{asks_in_vain, belongs};
 use super::{App, ToastKind, ids, keys};
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
@@ -35,6 +36,7 @@ impl App {
             Some(Dialog::Failure { job, .. }) => {
                 self.answer(job, Answer::Recovery(OnFailure::Cancel));
             }
+            Some(Dialog::Question(asking)) => self.reply_to(asking.job, asking.escape(), true),
             Some(Dialog::Properties(_) | Dialog::Connect(_) | Dialog::BulkRename(_)) => {
                 self.dialog_control.cancel();
             }
@@ -288,6 +290,10 @@ impl App {
                 }
                 return;
             }
+            DialogMessage::Reply(reply) => {
+                self.reply(reply);
+                return;
+            }
             DialogMessage::ConnectShare(share) => {
                 if let Some(Dialog::Connect(connect)) = self.dialogs.last_mut()
                     && !connect.busy
@@ -431,6 +437,8 @@ impl App {
         match (dialog, message) {
             (Dialog::Conflict { for_all, .. }, DialogMessage::ForAll(all)) => *for_all = all,
             (Dialog::Conflict { name, .. }, DialogMessage::Text(text)) => *name = text,
+            (Dialog::Question(asking), DialogMessage::ForAll(all)) => asking.for_all = all,
+            (Dialog::Question(asking), DialogMessage::Text(text)) => asking.name = text,
             (Dialog::New(new), DialogMessage::Text(text)) => {
                 let path = new.parent.join(&text);
                 let taken = self
@@ -691,6 +699,8 @@ impl App {
                 self.dialogs.pop();
                 self.answer(job, Answer::Recovery(OnFailure::Skip));
             }
+            Dialog::Question(_) => self.reply_by_enter(),
+            Dialog::Confirm(Confirm::Finishing) => {}
             Dialog::Confirm(confirm) => {
                 self.dialogs.pop();
                 match confirm {
@@ -706,8 +716,10 @@ impl App {
                     }
                     Confirm::Open(opening) => self.open_agreed(opening),
                     Confirm::OldTrash { days, .. } => self.accept_trash_days(days),
-                    Confirm::Close { .. } => self.handle(Message::CloseNow),
+                    Confirm::Close { .. } => self.keep_running(),
+                    Confirm::Finishing => {}
                     Confirm::Overwrite(path) => self.finish_choosing(vec![path]),
+                    Confirm::Leftovers(paths) => self.remove_leftovers(paths),
                 }
             }
             Dialog::New(new) => {
@@ -1050,6 +1062,10 @@ impl App {
             return;
         };
         let job = &mut self.jobs[position];
+        if job.control.is_cancelled() && asks_in_vain(&message, self.leaving.stopping.is_some()) {
+            job.answer(Answer::Recovery(OnFailure::Cancel));
+            return;
+        }
         match message {
             JobMessage::Progress(progress) => job.update(progress, now),
             JobMessage::Conflict(conflict) => {
@@ -1061,6 +1077,7 @@ impl App {
                     conflict,
                     for_all: false,
                 });
+                self.tell_waiting(id);
             }
             JobMessage::Failed { path, text } => {
                 job.waiting = true;
@@ -1069,7 +1086,15 @@ impl App {
                     path,
                     text,
                 });
+                self.tell_waiting(id);
             }
+            JobMessage::Question(question) => {
+                job.waiting = true;
+                self.ask(id, *question);
+                self.tell_waiting(id);
+            }
+            JobMessage::Queued(queued) => job.queued = queued,
+            JobMessage::StartNow => job.start_now(),
             JobMessage::Decide(decision) => job.answer(Answer::Decision(decision)),
             JobMessage::Recover(choice) => job.answer(Answer::Recovery(choice)),
             JobMessage::Pause => {
@@ -1087,15 +1112,11 @@ impl App {
                 if job.waiting {
                     job.answer(Answer::Recovery(OnFailure::Cancel));
                 }
-                self.dialogs.retain(|dialog| {
-                    !matches!(dialog, Dialog::Conflict { job, .. } | Dialog::Failure { job, .. } if *job == id)
-                });
+                self.dialogs.retain(|dialog| !belongs(dialog, id));
             }
             JobMessage::Done(done) => {
                 let job = self.jobs.remove(position);
-                self.dialogs.retain(|dialog| {
-                    !matches!(dialog, Dialog::Conflict { job, .. } | Dialog::Failure { job, .. } if *job == id)
-                });
+                self.dialogs.retain(|dialog| !belongs(dialog, id));
                 self.job_done(job, *done);
             }
         }

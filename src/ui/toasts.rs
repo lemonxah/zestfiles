@@ -1,7 +1,7 @@
 use crate::app::message::Message;
 use crate::app::{App, STATUS_HEIGHT, Toast, ToastKind};
 use crate::ui::kit::{self, Element, Look, nothing, panel};
-use crate::ui::{jobs, shorten};
+use crate::ui::{jobs, shorten, small};
 use iced::widget::{Id, column, container, keyed_column, opaque, row};
 use iced::{Alignment, Length, Padding};
 
@@ -24,7 +24,11 @@ pub fn view(app: &App) -> Element<'_> {
     } else {
         0.0
     };
-    let below = MARGIN + status + jobs::height(app);
+    let below = if app.leaving.small {
+        MARGIN + small::foot(app)
+    } else {
+        MARGIN + status + jobs::height(app)
+    };
     let line = app.style.size * 1.3;
     let fitting = ((app.window.height - below - MARGIN) / (line * 2.0 + 32.0)).max(1.0) as usize;
     let first = app.toasts.len().saturating_sub(fitting);

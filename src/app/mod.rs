@@ -1,9 +1,11 @@
 mod access;
+pub mod again;
 pub mod archives;
 pub mod areas;
 pub mod bookmarks;
 pub mod chooser;
 pub mod cleaning;
+pub mod closing;
 mod columns;
 pub mod commands;
 pub mod defaults;
@@ -24,6 +26,7 @@ pub mod jobs;
 pub mod keys;
 pub mod known;
 pub mod layout;
+pub mod leftovers;
 mod loaded;
 pub mod lookups;
 mod media;
@@ -37,6 +40,7 @@ pub mod pane;
 pub mod panels;
 pub mod panes;
 pub mod pointer;
+pub mod questions;
 mod recent;
 mod results;
 mod seeker;
@@ -47,6 +51,7 @@ pub mod tags;
 mod targets;
 pub mod toolbar;
 pub mod tree;
+mod turns;
 mod visited;
 
 use crate::ui::icons::Icons;
@@ -69,7 +74,7 @@ use zestfiles_core::apps::Apps;
 use zestfiles_core::apps::browser::FileBrowser;
 use zestfiles_core::apps::launcher::Shown;
 use zestfiles_core::clipboard::Files;
-use zestfiles_core::config::{Config, Section, StartIn};
+use zestfiles_core::config::{Config, KeepAwake, OneAtATime, Section, StartIn};
 use zestfiles_core::devices::{Device, Usage};
 use zestfiles_core::keymap::Keymap;
 use zestfiles_core::nav::{self, Input, Location};
@@ -220,6 +225,9 @@ pub struct App {
     scroll_stale: bool,
     session_stale: bool,
     pub closing: bool,
+    pub leaving: closing::Closing,
+    leftovers: HashSet<PathBuf>,
+    awake: KeepAwake,
     pub chooser: Option<Box<chooser::Chooser>>,
     effects: Vec<Effect>,
 }
@@ -286,6 +294,9 @@ impl App {
             scroll_stale: false,
             session_stale: false,
             closing: false,
+            leaving: closing::Closing::default(),
+            leftovers: HashSet::new(),
+            awake: KeepAwake::No,
             chooser: None,
             effects: Vec::new(),
             env,
@@ -378,6 +389,9 @@ impl App {
         if let Some(chooser) = &self.chooser {
             return chooser.request.title().into();
         }
+        if self.leaving.small {
+            return self.small_title();
+        }
         format!(
             "{} — zestfiles",
             self.pane().location().title(&self.env.home)
@@ -462,6 +476,7 @@ impl App {
             spec,
             control: job.control.clone(),
             answers,
+            turns: self.config.behaviour.one_at_a_time,
         });
         self.jobs.push(job);
         id
@@ -513,7 +528,11 @@ impl App {
                 text,
             } => {
                 self.modifiers = modifiers;
-                self.key(&key, &modified, modifiers, text.as_deref());
+                if self.leaving.small && self.dialogs.is_empty() {
+                    self.small_key(&key, &modified, modifiers);
+                } else {
+                    self.key(&key, &modified, modifiers, text.as_deref());
+                }
             }
             Message::Modifiers(modifiers) => {
                 self.modifiers = modifiers;
@@ -542,28 +561,18 @@ impl App {
                 }
             }
             Message::Opened(_) => self.chooser_opened(),
+            Message::From(_, message) => return self.handle(*message),
             Message::ListClosed => self.list_closed = true,
-            Message::CloseRequested => {
-                self.chooser_closes();
-                if self.jobs.is_empty() {
-                    self.close();
-                } else {
-                    let jobs = self.jobs.len();
-                    self.dialogs
-                        .retain(|dialog| !matches!(dialog, Dialog::Confirm(_)));
-                    self.dialogs
-                        .push(Dialog::Confirm(dialog::Confirm::Close { jobs }));
-                }
-            }
-            Message::CloseNow => {
-                for job in &mut self.jobs {
-                    job.control.cancel();
-                }
-                self.close();
-            }
+            Message::CloseRequested => self.close_requested(),
+            Message::CloseNow => self.stop_and_close(),
+            Message::KeepRunning => self.keep_running(),
+            Message::ShowFiles => self.show_files(),
             Message::Tick => {
                 let now = self.now;
-                self.toasts.retain(|toast| toast.expires > now);
+                let kept = self.leaving.small || self.is_finishing();
+                self.toasts.retain(|toast| {
+                    toast.expires > now || (kept && toast.kind == ToastKind::Error)
+                });
                 self.drag_waits();
                 self.pull_bands();
                 self.sort_known();
@@ -574,6 +583,7 @@ impl App {
             }
             Message::Go(open, location) => {
                 self.menu = None;
+                self.show_files();
                 self.go(open, location);
             }
             Message::GoInput(pane, text) => self.go_input(pane, &text),
@@ -641,6 +651,8 @@ impl App {
             Message::Drives(message) => self.drive_message(message),
             Message::Secrets(message) => self.secret_message(message),
             Message::Lookup(message) => self.lookup_message(message),
+            Message::GoOn(wanted) => self.go_on(*wanted),
+            Message::Leftovers(message) => self.leftover_message(message),
             Message::Configure(config) => self.configure(*config, true),
             Message::Loaded(loaded) => self.loaded(loaded),
             Message::Chooser(message) => self.chooser_message(message),
@@ -667,6 +679,8 @@ impl App {
     }
 
     fn settle(&mut self) {
+        self.end_when_done();
+        self.keep_awake();
         if self.closing {
             return;
         }
@@ -699,7 +713,7 @@ impl App {
                 .collect();
             self.effects.extend(offsets);
         }
-        if std::mem::take(&mut self.session_stale) {
+        if !self.leaving.small && std::mem::take(&mut self.session_stale) {
             self.store_session();
             self.effects
                 .push(Effect::SaveSession(Box::new(self.session.clone())));
@@ -708,9 +722,11 @@ impl App {
 
     fn close(&mut self) {
         self.closing = true;
-        self.store_session();
-        self.effects
-            .push(Effect::SaveSession(Box::new(self.session.clone())));
+        if !self.leaving.small {
+            self.store_session();
+            self.effects
+                .push(Effect::SaveSession(Box::new(self.session.clone())));
+        }
         self.effects.push(Effect::Exit);
     }
 
@@ -867,6 +883,9 @@ impl App {
         }
         if remote || !old.view.git_status && config.view.git_status {
             self.reload_listed();
+        }
+        if config.behaviour.one_at_a_time == OneAtATime::Never {
+            self.jobs.iter_mut().for_each(Job::start_now);
         }
         self.thumbs_stale = true;
         if save {

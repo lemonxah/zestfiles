@@ -19,12 +19,14 @@ use zestfiles::app::effect::{Effect, Emit, Env, Runtime};
 use zestfiles::app::menu::MenuMessage;
 use zestfiles::app::message::{DragMessage, DropZone, Message};
 use zestfiles::app::{App, Start, ids};
+use zestfiles::bus::Buses;
 use zestfiles::shell;
 use zestfiles::ui;
 use zestfiles_core::apps::browser::Sources;
 use zestfiles_core::archive::Visits;
 use zestfiles_core::arrivals::Arrivals;
 use zestfiles_core::config::Config;
+use zestfiles_core::drives::Drives;
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
 use zestfiles_core::search::Tools;
@@ -41,6 +43,7 @@ pub struct Screen {
     pub cursor: Point,
     pub exited: bool,
     pub network: Arc<Network>,
+    pub impatient: bool,
     pub runtime: Runtime,
     pub receiver: Receiver<Message>,
     renderer: iced::Renderer,
@@ -98,6 +101,7 @@ pub fn test_env(root: &Path) -> Env {
         thunar_file: root.join("config/uca.xml"),
         templates: home.join("Templates"),
         trash: Trash::with(root.join("trash"), Vec::new()),
+        drives: Drives::none(),
         thumbnailer: Arc::new(Thumbnailer {
             cache: root.join("cache/thumbnails"),
             programs: Vec::new(),
@@ -113,6 +117,7 @@ pub fn test_env(root: &Path) -> Env {
         arrivals: Arrivals::within(&root.join("devices")),
         outside: Arc::new(Network::default()),
         system: false,
+        buses: Buses::default(),
         clipboard: Arc::new(Mutex::new(None)),
         home,
     }
@@ -195,6 +200,7 @@ impl Screen {
             cursor: Point::new(-1.0, -1.0),
             exited: false,
             network,
+            impatient: false,
             runtime,
             receiver,
             renderer,
@@ -300,6 +306,11 @@ impl Screen {
                     }));
                 }
                 Effect::StartDrag(_) | Effect::AcceptDrop(_) => {}
+                Effect::Window { size, .. } => {
+                    self.size = size;
+                    self.cache = None;
+                    self.dispatch(Message::Resized(size));
+                }
                 Effect::Exit => self.exited = true,
                 effect => self.runtime.run(effect),
             }
@@ -352,13 +363,17 @@ impl Screen {
     }
 
     pub fn settle(&mut self) {
+        if self.impatient {
+            self.pump();
+            return;
+        }
         let started = Instant::now();
         loop {
             let waiting = self
                 .app
                 .jobs
                 .iter()
-                .filter(|job| job.waiting || job.paused)
+                .filter(|job| job.waiting || job.paused || job.queued)
                 .count()
                 + self.network.held();
             let busy = self.runtime.pending() > waiting;
@@ -378,6 +393,14 @@ impl Screen {
             if quiet {
                 std::thread::sleep(Duration::from_millis(1));
             }
+        }
+    }
+
+    pub fn pump(&mut self) {
+        self.app.now = Instant::now();
+        self.perform();
+        while let Ok(message) = self.receiver.try_recv() {
+            self.dispatch(message);
         }
     }
 

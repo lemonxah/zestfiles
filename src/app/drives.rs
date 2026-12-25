@@ -166,7 +166,10 @@ impl App {
             here
         });
         self.toasts.retain(|toast| !gone.contains(&toast.id));
-        if self.config.behaviour.on_connect == OnConnect::Nothing || self.chooser.is_some() {
+        if self.config.behaviour.on_connect == OnConnect::Nothing
+            || self.chooser.is_some()
+            || self.leaving.small
+        {
             return;
         }
         let mut arrivals: Vec<Arrival> = Vec::new();

@@ -1,13 +1,25 @@
+#[cfg(test)]
+mod drive_tests;
 mod engine;
 mod files;
+mod leftovers;
 pub(crate) mod names;
+mod question;
+#[cfg(test)]
+mod resume_tests;
+mod windows;
 
 pub(crate) use engine::{Engine, remove_tree, transfer_exact};
 pub(crate) use files::{
     explain, found, lstat, names_in, protect, relocate, relocated, rename_entry,
 };
+pub(crate) use leftovers::hold;
+pub use leftovers::{Leftover, clear_leftovers, is_leftover_name, leftover, put_back};
+pub use question::{Answered, Question, Reply};
+
 pub(crate) use names::{Numbered, exists, fit, free, label, name_of, tidy};
 
+use crate::drives::Drives;
 use crate::trash::{Trash, TrashItem};
 use crate::undo::Change;
 use crate::{Control, Entry, Error, IoContext, Kind, Progress, Result};
@@ -72,6 +84,10 @@ pub trait Observer {
     fn progress(&self, progress: &Progress);
     fn conflict(&self, conflict: &Conflict) -> Decision;
     fn failure(&self, path: &Path, error: &Error) -> OnFailure;
+
+    fn question(&self, _: &Question) -> Answered {
+        Answered::default()
+    }
 }
 
 #[derive(Debug, Default)]
@@ -81,6 +97,14 @@ pub struct Outcome {
     pub skipped: Vec<PathBuf>,
     pub failed: Vec<(PathBuf, Error)>,
     pub cancelled: bool,
+    pub unwritten: bool,
+    pub again: Vec<Again>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Again {
+    pub source: PathBuf,
+    pub target: Option<PathBuf>,
 }
 
 fn folder_at(path: &Path) -> Result<PathBuf> {
@@ -105,7 +129,19 @@ pub fn transfer(
     control: &Control,
     observer: &dyn Observer,
 ) -> Result<Outcome> {
-    transfer_with(Engine::new(kind, control, observer), kind, sources, folder)
+    transfer_on(&Drives::system(), kind, sources, folder, control, observer)
+}
+
+pub fn transfer_on(
+    drives: &Drives,
+    kind: Transfer,
+    sources: &[PathBuf],
+    folder: &Path,
+    control: &Control,
+    observer: &dyn Observer,
+) -> Result<Outcome> {
+    let engine = Engine::new(kind, control, observer).on(drives);
+    transfer_with(engine, kind, sources, folder)
 }
 
 fn transfer_with(
@@ -126,12 +162,34 @@ fn transfer_with(
     Ok(engine.outcome)
 }
 
+pub fn go_on(
+    drives: &Drives,
+    kind: Transfer,
+    items: &[Again],
+    folder: &Path,
+    control: &Control,
+    observer: &dyn Observer,
+) -> Result<Outcome> {
+    let mut engine = Engine::new(kind, control, observer).on(drives);
+    engine.go_on(items, &folder_at(folder)?)?;
+    Ok(engine.outcome)
+}
+
 pub fn duplicate(
     sources: &[PathBuf],
     control: &Control,
     observer: &dyn Observer,
 ) -> Result<Outcome> {
-    let mut engine = Engine::new(Transfer::Copy, control, observer);
+    duplicate_on(&Drives::system(), sources, control, observer)
+}
+
+pub fn duplicate_on(
+    drives: &Drives,
+    sources: &[PathBuf],
+    control: &Control,
+    observer: &dyn Observer,
+) -> Result<Outcome> {
+    let mut engine = Engine::new(Transfer::Copy, control, observer).on(drives);
     engine.duplicate(&tidy_all(sources)?)?;
     Ok(engine.outcome)
 }
@@ -162,9 +220,7 @@ pub fn trash_with(
     observer: &dyn Observer,
 ) -> Result<Outcome> {
     let mut engine = Engine::new(Transfer::Move, control, observer);
-    engine.each(&names::outermost(&tidy_all(paths)?), |path| {
-        Ok((Change::Trashed(trash.put(path)?), None))
-    })?;
+    engine.trash(trash, &names::outermost(&tidy_all(paths)?))?;
     Ok(engine.outcome)
 }
 
@@ -260,7 +316,7 @@ fn write_part(
         .mode(mode)
         .open(&hidden)
         .map_err(|error| creation(path, error))?;
-    let part = files::Part::own(hidden);
+    let part = files::Part::claimed(hidden);
     fill(&mut output)?;
     Ok(part)
 }
@@ -330,6 +386,10 @@ pub fn folder_from_selection(
 
 pub fn check_name(name: &str) -> Result<()> {
     names::check(name)
+}
+
+pub fn name_problem(name: &str) -> Option<String> {
+    windows::problem(std::ffi::OsStr::new(name))
 }
 
 pub fn free_name(folder: &Path, name: &str) -> String {

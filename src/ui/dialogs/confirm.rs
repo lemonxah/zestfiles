@@ -31,6 +31,21 @@ fn question<'a>(app: &App, title: String, text: String) -> Frame<'a> {
     frame(title, width(app)).part(kit::wrapped(app.style, text))
 }
 
+fn titles<'a>(app: &'a App) -> Option<Element<'a>> {
+    let style = app.style;
+    let running = app.jobs.len();
+    let mut titles: Vec<Element<'a>> = app
+        .jobs
+        .iter()
+        .take(JOBS_SHOWN)
+        .map(|job| shortened(style, &job.title, style.size, style.muted, Length::Fill))
+        .collect();
+    if running > JOBS_SHOWN {
+        titles.push(kit::muted(style, format!("{} more", running - JOBS_SHOWN)).into());
+    }
+    (running > 0).then(|| Column::with_children(titles).spacing(4).into())
+}
+
 pub fn view<'a>(app: &'a App, confirm: &'a Confirm) -> Element<'a> {
     let style = app.style;
     let submit = Some(Message::Dialog(DialogMessage::Submit));
@@ -120,40 +135,86 @@ pub fn view<'a>(app: &'a App, confirm: &'a Confirm) -> Element<'a> {
         .mark("warning", style.danger)
         .cancel(app)
         .button(app, "Replace", Look::Danger, submit),
-        Confirm::Close { .. } => {
-            let running = app.jobs.len();
-            let mut titles: Vec<Element<'a>> = app
-                .jobs
+        Confirm::Leftovers(paths) => {
+            let mut names: Vec<Element<'a>> = paths
                 .iter()
                 .take(JOBS_SHOWN)
-                .map(|job| shortened(style, &job.title, style.size, style.muted, Length::Fill))
+                .map(|path| {
+                    let name = display_name(path);
+                    shortened(style, &name, style.size, style.muted, Length::Fill)
+                })
                 .collect();
-            if running > JOBS_SHOWN {
-                titles.push(kit::muted(style, format!("{} more", running - JOBS_SHOWN)).into());
+            if paths.len() > JOBS_SHOWN {
+                let more = format!("{} more", paths.len() - JOBS_SHOWN);
+                names.push(kit::muted(style, more).into());
             }
+            question(
+                app,
+                format!("Remove {}?", count(paths.len(), "leftover", "leftovers")),
+                "A task that was stopped from outside left unfinished copies or replaced versions here. They are deleted for good.".into(),
+            )
+            .mark("warning", style.danger)
+            .part(Column::with_children(names).spacing(4))
+            .cancel(app)
+            .button(app, "Remove", Look::Danger, submit)
+        }
+        Confirm::Finishing => question(
+            app,
+            match app.jobs.len() {
+                0 => "Waiting for an answer".into(),
+                many => format!("Waiting for {}", count(many, "task", "tasks")),
+            },
+            match app.jobs.len() {
+                0 | 1 => "The window closes when it is finished.".into(),
+                _ => "The window closes when they are finished.".into(),
+            },
+        )
+        .part_maybe(titles(app))
+        .button(
+            app,
+            "Keep open",
+            Look::Outlined,
+            Some(Message::Dialog(DialogMessage::Close)),
+        )
+        .button(app, "Stop and close", Look::Danger, Some(Message::CloseNow)),
+        Confirm::Close { .. } => {
+            let running = app.jobs.len();
+            let chooses = app.chooser.is_some();
             question(
                 app,
                 "Close the window?".into(),
                 match running {
                     0 => "All tasks are finished.".into(),
-                    1 => "1 task is still running and will be stopped.".into(),
-                    many => format!("{many} tasks are still running and will be stopped."),
+                    1 => "1 task is still running.".into(),
+                    many => format!("{many} tasks are still running."),
                 },
             )
-            .part_maybe((running > 0).then(|| Column::with_children(titles).spacing(4).into()))
+            .part_maybe(titles(app))
+            .part_maybe((running > 0 && !app.leaving.small && !chooses).then(|| {
+                kit::small(
+                    style,
+                    "When they keep running, a small window shows the progress.",
+                )
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+                .into()
+            }))
             .cancel(app)
-            .button(
+            .button_maybe(
                 app,
-                if running > 0 {
-                    "Stop and close"
-                } else {
-                    "Close"
+                running > 0,
+                "Stop and close",
+                Look::Danger,
+                Some(Message::CloseNow),
+            )
+            .button_maybe(
+                app,
+                running == 0 || !app.leaving.small,
+                match running {
+                    0 => "Close",
+                    _ if chooses => "Close when finished",
+                    _ => "Keep running",
                 },
-                if running > 0 {
-                    Look::Danger
-                } else {
-                    Look::Primary
-                },
+                Look::Primary,
                 submit,
             )
         }

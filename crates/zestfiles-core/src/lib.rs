@@ -7,6 +7,7 @@ pub mod clipboard;
 pub mod common;
 pub mod config;
 pub mod devices;
+pub mod drives;
 pub mod entry;
 mod far;
 pub mod format;

@@ -180,6 +180,15 @@ pub enum Archives {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+pub enum OneAtATime {
+    #[default]
+    Auto,
+    Always,
+    Never,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum FolderSizes {
     #[default]
     Items,
@@ -195,6 +204,15 @@ pub enum OnConnect {
     Show,
     Mount,
     Open,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum KeepAwake {
+    #[default]
+    Computer,
+    Screen,
+    No,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -269,6 +287,8 @@ pub struct Behaviour {
     pub middle_click_opens_tab: bool,
     pub open_extracted: bool,
     pub ask_on_drop: bool,
+    pub one_at_a_time: OneAtATime,
+    pub keep_awake: KeepAwake,
     pub notify_after_seconds: u64,
     pub trash_days: u64,
     pub on_connect: OnConnect,
@@ -288,6 +308,8 @@ impl Default for Behaviour {
             middle_click_opens_tab: true,
             open_extracted: false,
             ask_on_drop: false,
+            one_at_a_time: OneAtATime::Auto,
+            keep_awake: KeepAwake::Computer,
             notify_after_seconds: 10,
             trash_days: 0,
             on_connect: OnConnect::Show,
@@ -655,6 +677,8 @@ uri = "sftp://web"
                 middle_click_opens_tab: false,
                 open_extracted: true,
                 ask_on_drop: true,
+                one_at_a_time: OneAtATime::Never,
+                keep_awake: KeepAwake::Screen,
                 notify_after_seconds: 3,
                 trash_days: 30,
                 on_connect: OnConnect::Mount,

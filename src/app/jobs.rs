@@ -1,11 +1,13 @@
+use crate::app::App;
 use crate::app::archives::Purpose;
-use crate::app::effect::{Answer, Answers, JobSpec};
+use crate::app::effect::{Answer, Answers, Effect, JobSpec};
 use crate::app::message::JobId;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use zestfiles_core::config::KeepAwake;
 use zestfiles_core::nav::Location;
 use zestfiles_core::{Control, Progress};
 
@@ -18,12 +20,14 @@ pub struct Job {
     pub started: Instant,
     pub paused: bool,
     pub waiting: bool,
+    pub queued: bool,
     pub clears_clipboard: bool,
     samples: VecDeque<(Instant, u64)>,
     answer: Sender<Answer>,
 }
 
 const QUIET: Duration = Duration::from_secs(2);
+const SOON: Duration = Duration::from_secs(2);
 
 impl Job {
     pub fn new(id: JobId, title: String, spec: JobSpec, now: Instant) -> (Self, Answers) {
@@ -38,6 +42,7 @@ impl Job {
                 started: now,
                 paused: false,
                 waiting: false,
+                queued: false,
                 clears_clipboard: false,
                 samples: VecDeque::new(),
                 answer,
@@ -49,6 +54,12 @@ impl Job {
     pub fn answer(&mut self, answer: Answer) {
         self.waiting = false;
         let _ = self.answer.send(answer);
+    }
+
+    pub fn start_now(&mut self) {
+        if self.queued {
+            let _ = self.answer.send(Answer::StartNow);
+        }
     }
 
     pub fn update(&mut self, progress: Progress, now: Instant) {
@@ -90,7 +101,27 @@ impl Job {
     }
 
     pub fn visible(&self, now: Instant) -> bool {
-        self.waiting || now.duration_since(self.started) > Duration::from_millis(400)
+        self.waiting || self.queued || now.duration_since(self.started) > Duration::from_millis(400)
+    }
+}
+
+impl App {
+    pub(super) fn keep_awake(&mut self) {
+        let works = |job: &Job| {
+            !job.waiting
+                && !job.queued
+                && !job.paused
+                && self.now.saturating_duration_since(job.started) > SOON
+        };
+        let wanted = if self.jobs.iter().any(works) {
+            self.config.behaviour.keep_awake
+        } else {
+            KeepAwake::No
+        };
+        if self.awake != wanted {
+            self.awake = wanted;
+            self.effects.push(Effect::KeepAwake(wanted));
+        }
     }
 }
 
@@ -101,7 +132,20 @@ impl JobSpec {
             many => zestfiles_core::format::count(many.len(), "item", "items"),
         };
         let name = |path: &Path| zestfiles_core::entry::display_name(path);
+        if let (Self::GoOn { action, .. }, Some((sources, folder))) = (self, self.copied()) {
+            return Self::Transfer {
+                action: *action,
+                sources: sources.into_iter().map(Path::to_path_buf).collect(),
+                folder: folder.to_path_buf(),
+            }
+            .title(home);
+        }
         match self {
+            Self::GoOn { folder, .. } => name(folder),
+            Self::Leftovers(paths) => format!(
+                "Remove {} of stopped tasks",
+                zestfiles_core::format::count(paths.len(), "leftover", "leftovers")
+            ),
             Self::Transfer {
                 action,
                 sources,

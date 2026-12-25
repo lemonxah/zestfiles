@@ -155,7 +155,12 @@ impl App {
         let mut changes = done.changes.clone();
         match spec {
             JobSpec::Transfer { sources, .. } => others.extend(sources.iter().cloned()),
-            JobSpec::Trash(paths) | JobSpec::Delete(paths) => others.extend(paths.iter().cloned()),
+            JobSpec::GoOn { items, .. } => {
+                others.extend(items.iter().map(|item| item.source.clone()));
+            }
+            JobSpec::Trash(paths) | JobSpec::Delete(paths) | JobSpec::Leftovers(paths) => {
+                others.extend(paths.iter().cloned());
+            }
             JobSpec::Undo(record) | JobSpec::Redo(record) => {
                 changes.extend(record.changes.iter().cloned());
             }

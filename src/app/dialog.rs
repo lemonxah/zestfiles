@@ -29,7 +29,9 @@ pub enum Confirm {
     Open(Opening),
     OldTrash { items: usize, days: u64 },
     Close { jobs: usize },
+    Finishing,
     Overwrite(PathBuf),
+    Leftovers(Vec<PathBuf>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -607,6 +609,7 @@ pub enum Dialog {
         path: PathBuf,
         text: String,
     },
+    Question(Box<super::questions::Asking>),
     Confirm(Confirm),
     New(NewItem),
     BulkRename(Box<BulkRename>),
@@ -653,6 +656,7 @@ pub enum DialogMessage {
     Resolve(Resolution),
     ForAll(bool),
     Recover(OnFailure),
+    Reply(zestfiles_core::ops::Reply),
     Rename(Box<RenameForm>),
     Media(Box<Found>),
     CompressFormat(Format),

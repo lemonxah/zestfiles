@@ -11,6 +11,7 @@ A file browser for Wayland, written in Rust with iced. The interface is small, s
 - Copy, move, link, duplicate and delete, with progress, pause, conflict questions, undo and redo
 - File commands for folders in the sidebar, the folder tree and the path bar, and for files in Recent, tag lists and search results
 - Copy and move to recent targets, bookmarks and removable drives from the context menu
+- Checks for free space, file size and names before copying, and stopped copies that go on where they stopped
 - Trash shared with other programs, on every disk, with restore and removal of old items
 - Archives: browse them like folders, extract, and create zip, 7z and tar files
 - Search by name and contents in a folder, the home folder or all local disks, with regular expressions and filters for type, name ending, size and date
@@ -72,7 +73,6 @@ zestfiles starts other programs for some tasks. Without them only that task is m
 | `ffprobe` | ffmpeg | ffmpeg | Details of audio and video, renaming music by its tags |
 | `git` | git | git | Git status |
 | `avahi-browse` | avahi | avahi-utils | Finding servers on the local network |
-| `notify-send` | libnotify | libnotify-bin | Notifications for long jobs |
 | `gsettings` | glib2 | libglib2.0-bin | Name of the system icon theme |
 | `xdg-open` | xdg-utils | xdg-utils | Web links when no default web browser is set |
 
@@ -122,6 +122,26 @@ The location bar takes the same locations. `Ctrl+L` starts editing it, and it co
 | Right click or long press on Back or Forward in the toolbar | List of the visited places. A click opens one and keeps the others |
 
 Dropping files moves them on the same disk and copies them to another disk or the network. Hold `Shift` to move, `Ctrl` to copy, and `Ctrl+Shift` or `Alt` to link. With `ask-on-drop = true`, a menu asks when no key is held.
+
+### Copying and moving
+
+Before anything is written, the target is checked:
+
+- When the free space is too small, a question shows how much is needed and how much is free. Moves on the same file system and copies on the same btrfs or XFS file system need no space
+- Files of 4 GiB and more are listed when the target is FAT32, and can be left out
+- Names that FAT, exFAT or NTFS do not allow can be changed one by one, or all at once with "Do this for all"
+
+Items on a drive without a trash can be deleted permanently instead. The question appears before the task starts and is never answered by `Enter`.
+
+Tasks that write to the same hard disk or removable drive run one after another, see `one-at-a-time`. "Start now" in the task list starts a waiting task at once. A task that is paused or waits for an answer does not hold up the others.
+
+At the end of a copy to a removable or network drive the task shows "Writing to the drive" until all data is on the drive. Cancelling this leaves the files in place, but the drive has to be ejected before it is removed.
+
+A folder copy that is cancelled after 100 items or 32 MiB can be kept. "Continue" then copies what is missing. Copying the folder again and choosing Merge does the same, because files with the same size and modification time are not copied again. "Retry" repeats items that failed.
+
+Unfinished copies have hidden names that end in `.zestfiles-part`, and folders that are being replaced have names that end in `.zestfiles-old`. If the program was killed, they are offered for removal when their folder is opened, and a replaced folder without a replacement is offered for restoring.
+
+When the window is closed while tasks run, they can be stopped or go on in a small window. The small window closes when all tasks are finished. The file chooser has no small window, see [File chooser](#file-chooser).
 
 ### Folders in the details view
 
@@ -434,6 +454,8 @@ uri = "smb://media/films"
 | `open-extracted` | `false` | Open the folder after extracting an archive |
 | `ask-on-drop` | `false` | Ask whether to move, copy or link on every drop without a key |
 | `trash-days` | `0` | Remove items from the trash this many days after they were deleted, from 0 to 3650. 0 turns it off. See [Trash](#trash) |
+| `one-at-a-time` | `"auto"` | Whether tasks that write to the same disk wait for each other: `auto` for hard disks and removable drives, `always` or `never` |
+| `keep-awake` | `"computer"` | What stays awake while a task runs: `computer` prevents suspend, `screen` also prevents what happens when the user is idle, such as locking, `no` prevents nothing |
 | `notify-after-seconds` | `10` | Send a notification for jobs that took at least this long when the window has no focus. 0 turns it off |
 | `on-connect` | `"show"` | What happens with a drive that is connected while a window is open: `nothing`, `show` for a message with buttons to open and mount it, `mount`, or `open` to mount it and open it in a new tab. See [Drives](#drives) |
 
@@ -839,6 +861,7 @@ It is the normal window without tabs, split view and trash, with a bar for the n
 | `~/name`, `/folder/name` or `file://` in the name field | A file in another folder. A folder opens |
 
 - Choosing a folder without a selected one returns the folder that is shown. In results from other folders, a folder has to be selected
+- When the window is closed while tasks run, they can be stopped, or the window waits until they are finished and then returns the result. It stays open when a task fails
 - Saving over an existing file asks first. With `--save-file`, a file whose name is taken gets a number instead
 - Dropping a file from another window selects it. It is not copied or moved
 - Only files on this computer and in mounted network folders can be chosen. The contents of an archive can be looked at but not chosen
@@ -889,6 +912,12 @@ just test
 - Undo does not bring back files that were deleted permanently
 - Launchers show their name in the list, but sorting, search and renaming use the file name. The file name is shown when the name in the launcher looks like that of another type of file. On network folders the file name is always shown
 - An icon file named by a launcher is shown only when it belongs to an installed program
+- Tasks of different windows do not wait for each other
+- The free space is not checked for extracting and creating archives
+- A cancelled move of one folder to another drive starts again from the beginning. The original stays until its copy is complete
+- Files are compared by size, modification time, and their first and last 64 KiB when a copy goes on
+- Leftovers on network drives and in read-only folders are not offered for removal
+- `keep-awake` needs logind. It does not stop the computer from sleeping when the lid is closed
 - A window has at most 100 tabs
 - The status bar, the headers of the columns and the borders between the panels need a mouse. Zoom, sorting and the parts of the window have commands or are in menus and preferences
 - A search shows at most 100000 results

@@ -41,7 +41,12 @@ impl App {
             .cleaning
             .checked
             .is_some_and(|checked| self.now.duration_since(checked) < AGAIN);
-        if days == 0 || recent || self.cleaning.running || self.chooser.is_some() {
+        if days == 0
+            || recent
+            || self.cleaning.running
+            || self.chooser.is_some()
+            || self.leaving.small
+        {
             return;
         }
         self.cleaning.checked = Some(self.now);
@@ -85,7 +90,9 @@ impl App {
             OldTrash::Erased(result) => self.old_trash_erased(result),
             OldTrash::Found(_) if days != self.config.behaviour.trash_days => {}
             OldTrash::Found(0) => {}
-            OldTrash::Found(_) if !self.focused => self.cleaning.checked = None,
+            OldTrash::Found(_) if !self.focused || self.leaving.small => {
+                self.cleaning.checked = None;
+            }
             OldTrash::Found(items) => self
                 .dialogs
                 .push(Dialog::Confirm(Confirm::OldTrash { items, days })),
