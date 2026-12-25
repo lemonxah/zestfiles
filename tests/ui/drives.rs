@@ -1,3 +1,4 @@
+mod bookmarks;
 mod far;
 mod groups;
 mod hidden;

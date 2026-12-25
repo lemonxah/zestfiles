@@ -97,6 +97,8 @@ The location bar takes the same locations. `Ctrl+L` starts editing it, and it co
 | Double click | Open. A single click with `single-click = true` |
 | Middle click on a folder | Open in a new tab, or in a new window with `middle-click-opens-tab = false` |
 | Right click | Context menu |
+| Drag a bookmark in the sidebar | Put the bookmarks in another order. `Escape` cancels |
+| Drop a folder between two bookmarks | Add a bookmark at that place, or move the bookmark of the folder there |
 | Drag on empty space | Select items inside the frame |
 | `Ctrl` click, `Shift` click | Add one item, add everything up to the item |
 | `Ctrl` and wheel | Zoom |
@@ -447,6 +449,8 @@ The page "Permissions" of the properties changes the permissions and the group o
 ## Sidebar
 
 "Hide" in the menu of a place, a drive, a server or a share takes it out of the sidebar. "Show hidden" in the same menu, and in the menu of an empty part of the sidebar, lists what is hidden and brings it back. A hidden drive stays hidden when it is connected again, and nothing happens when it is connected, whatever `on-connect` says.
+
+A folder that is dropped on the title of the bookmarks is added at the end. Dropped between two bookmarks, where a line is shown, it is added there. Dropped on the middle of a bookmark, it is moved or copied into that folder.
 
 ## Network
 

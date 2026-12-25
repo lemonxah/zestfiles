@@ -194,6 +194,7 @@ impl App {
                     self.save_bookmarks(bookmarks);
                 }
             }
+            SidebarMessage::PlaceBookmark(uri, place) => self.place_bookmark(&uri, &place),
             SidebarMessage::Mount(device) => {
                 self.menu = None;
                 self.open_sidebar(OpenIn::Here, SidebarItem::Device(device));

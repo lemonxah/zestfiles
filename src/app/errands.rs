@@ -1,3 +1,4 @@
+use super::bookmarks::Place;
 use super::dialog::{Dialog, DialogMessage, NewKind};
 use super::effect::{Effect, Emit, Env, next_id};
 use super::message::{Message, OpenIn, PaneId, SidebarMessage};
@@ -39,12 +40,13 @@ pub enum Reason {
     Choose,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Purpose {
     Open,
     Properties,
     Enter(PaneId),
     Bookmarks,
+    BookmarksAt(Place),
 }
 
 #[derive(Clone, Debug)]
@@ -252,6 +254,10 @@ impl App {
                         if entries[0].is_dir() && self.find_pane(pane).is_some() {
                             self.navigate(pane, Location::Path(entries[0].path.clone()));
                         }
+                    }
+                    Purpose::BookmarksAt(place) => {
+                        let folders = entries.into_iter().filter(Entry::is_dir);
+                        self.insert_bookmarks(folders.map(|folder| folder.path).collect(), &place);
                     }
                     Purpose::Bookmarks => {
                         for folder in entries.into_iter().filter(Entry::is_dir) {

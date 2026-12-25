@@ -6,6 +6,7 @@ mod network;
 mod places;
 
 mod short;
+mod sort;
 mod spinner;
 pub mod tags;
 

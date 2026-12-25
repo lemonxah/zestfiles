@@ -373,6 +373,7 @@ impl App {
         }
         zones.push(DropZone::Trash);
         zones.push(DropZone::Bookmarks);
+        zones.extend((0..self.sidebar.bookmarks.len()).map(DropZone::BookmarkRow));
         let mut seen = std::collections::HashSet::new();
         zones
             .into_iter()
@@ -513,8 +514,12 @@ impl App {
     }
 
     pub fn target(&self, point: Point, zones: &[(DropZone, Rectangle)]) -> Option<DropTarget> {
+        if let Some(gap) = self.bookmark_gap(point, zones) {
+            return Some(gap);
+        }
         let (zone, _) = zones
             .iter()
+            .filter(|(zone, _)| !matches!(zone, DropZone::BookmarkRow(_)))
             .filter(|(_, bounds)| bounds.contains(point))
             .min_by(|(_, a), (_, b)| a.area().total_cmp(&b.area()))?;
         let mut target = DropTarget {
@@ -523,7 +528,10 @@ impl App {
             item: None,
         };
         match zone {
-            DropZone::Trash | DropZone::Bookmarks => {}
+            DropZone::Trash
+            | DropZone::Bookmarks
+            | DropZone::BookmarkRow(_)
+            | DropZone::BookmarkGap(_) => {}
             DropZone::Folder(path) => target.folder = Some(path.clone()),
             DropZone::Tab(index) => {
                 let pane = self.tabs.get(*index)?.pane();
@@ -556,10 +564,14 @@ impl App {
     }
 
     fn carries_folder(&self) -> bool {
+        self.carries_folder_among(usize::MAX)
+    }
+
+    pub(super) fn carries_folder_among(&self, limit: usize) -> bool {
         let Some(drag) = &self.drag else {
             return false;
         };
-        drag.paths.iter().any(|path| {
+        drag.paths.iter().take(limit).any(|path| {
             let known = self.tabs.iter().flat_map(|tab| &tab.panes);
             match known.filter_map(|pane| pane.find(path)).next() {
                 Some(entry) => entry.is_dir(),
@@ -588,6 +600,7 @@ impl App {
         }
         let action = target.as_ref().and_then(|target| match &target.zone {
             DropZone::Trash => Some(DropAction::Move),
+            DropZone::BookmarkGap(_) => Some(DropAction::Link),
             DropZone::Bookmarks => match &drag.over {
                 Some(over) if over.zone == DropZone::Bookmarks => drag.action,
                 _ if drag.paths.is_empty() => Some(DropAction::Link),
@@ -632,6 +645,13 @@ impl App {
         match &target.zone {
             DropZone::Trash => {
                 self.start_job(JobSpec::Trash(paths));
+            }
+            DropZone::BookmarkGap(gap) => {
+                let place = self.place_of_gap(*gap);
+                self.ask(Errand::Read {
+                    paths,
+                    purpose: Purpose::BookmarksAt(place),
+                });
             }
             DropZone::Bookmarks => {
                 self.ask(Errand::Read {

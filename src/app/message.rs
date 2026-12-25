@@ -1,3 +1,4 @@
+use crate::app::bookmarks::Place;
 use crate::app::dialog::DialogMessage;
 use crate::app::drives::DriveMessage;
 use crate::app::errands::ErrandMessage;
@@ -206,6 +207,7 @@ pub enum SidebarMessage {
     RemoveBookmark(String),
     RenameBookmark(String),
     MoveBookmark { uri: String, by: i32 },
+    PlaceBookmark(String, Place),
     Mount(Box<Device>),
     Unmount(Box<Device>),
     Eject(Box<Device>),
@@ -259,6 +261,8 @@ pub enum DropZone {
     Trash,
     Tab(usize),
     Bookmarks,
+    BookmarkRow(usize),
+    BookmarkGap(usize),
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -1,4 +1,5 @@
 pub mod access;
+pub mod bookmarks;
 pub mod commands;
 pub mod dialog;
 mod dialogs;
