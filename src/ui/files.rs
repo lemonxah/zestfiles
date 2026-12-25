@@ -25,7 +25,7 @@ use iced::border::{Border, Radius};
 use iced::widget::{column, container, keyed_column, pin, row, stack};
 use iced::{Alignment, Color, Length, Padding, Point, Rectangle, Size};
 use item::{GAP, List, MARGIN};
-pub use place::is_grip;
+pub use place::{is_arrow, is_grip};
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::time::SystemTime;
@@ -152,10 +152,15 @@ fn group_header<'a>(app: &'a App, pane: &'a Pane, group: usize) -> Element<'a> {
     let Some(group) = pane.arrangement.groups.get(group) else {
         return nothing();
     };
+    let items = group
+        .range
+        .clone()
+        .filter(|index| pane.depth(*index) == 0)
+        .count();
     container(
         row![
             fit(style, group.label.as_str()).font(strong(style)),
-            fit(style, format::count(group.range.len(), "item", "items"))
+            fit(style, format::count(items, "item", "items"))
                 .size(style.size * SMALL)
                 .colour(style.muted),
         ]
@@ -175,9 +180,9 @@ fn rename<'a>(
     geometry: &Geometry,
     slots: &[columns::Slot],
 ) -> Element<'a> {
-    let Some((rename, cell)) = pane.rename.as_ref().and_then(|rename| {
-        let rect = geometry.rect(pane.index_of(&rename.path)?)?;
-        Some((rename, rect))
+    let Some((rename, index, cell)) = pane.rename.as_ref().and_then(|rename| {
+        let index = pane.index_of(&rename.path)?;
+        Some((rename, index, geometry.rect(index)?))
     }) else {
         return nothing();
     };
@@ -200,7 +205,7 @@ fn rename<'a>(
             ),
             None => (item::INSET, cell.width - item::INSET * 2.0),
         };
-        let before = MARGIN + icon + GAP - 8.0;
+        let before = MARGIN + place::lead(app, pane, index, room) + icon + GAP - 8.0;
         let width = (room - before - 4.0).max(wide.min(cell.width - start - before - 4.0));
         let vertical = ((cell.height - 2.0 - line) / 2.0).clamp(0.0, 4.0);
         let height = line + vertical * 2.0;

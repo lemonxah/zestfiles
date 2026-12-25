@@ -246,7 +246,9 @@ impl App {
             .iter()
             .flat_map(|tab| &tab.panes)
             .filter(|pane| match pane.location() {
-                Location::Path(path) => pane.search.is_none() && folders.contains(path),
+                Location::Path(_) => {
+                    pane.search.is_none() && folders.iter().any(|folder| pane.shows_folder(folder))
+                }
                 Location::Trash => folders
                     .iter()
                     .any(|folder| trash.iter().any(|trash| folder.starts_with(trash))),
@@ -458,6 +460,11 @@ impl App {
             },
             Loaded::Renamed(pane, result) => match result {
                 Ok((path, change)) => {
+                    if let Change::Moved { from, to } = &change {
+                        for pane in self.tabs.iter_mut().flat_map(|tab| &mut tab.panes) {
+                            pane.tree.moved(from, to);
+                        }
+                    }
                     let moved_on = self.find_pane(pane).is_some_and(|pane| {
                         let old = match &change {
                             Change::Moved { from, .. } => pane.selection.contains(from),

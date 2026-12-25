@@ -273,7 +273,10 @@ fn icon_area(screen: &mut Screen, name: &str) -> Rectangle {
     let (x, y) = match screen.app.pane().mode {
         ViewMode::Icons => (area.center_x() - size / 2.0, area.y + 9.0),
         ViewMode::Compact => (area.x + 11.0, area.center_y() - size / 2.0),
-        ViewMode::Details => (area.x + 9.0, area.center_y() - size / 2.0),
+        ViewMode::Details => {
+            let arrow = (screen.app.style.size * 1.35).round();
+            (area.x + 9.0 + arrow, area.center_y() - size / 2.0)
+        }
     };
     Rectangle::new(Point::new(x, y), iced::Size::new(size, size))
 }

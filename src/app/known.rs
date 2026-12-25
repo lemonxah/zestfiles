@@ -174,9 +174,6 @@ impl App {
     }
 
     pub(super) fn count_items(&mut self, id: PaneId) {
-        if self.config.view.folder_sizes != FolderSizes::Items {
-            return;
-        }
         let Some(pane) = self.find_pane(id) else {
             return;
         };
@@ -185,6 +182,16 @@ impl App {
             .filter(|entry| entry.is_dir())
             .map(|entry| entry.path.clone())
             .collect();
+        self.count_folders(id, folders);
+    }
+
+    pub(super) fn count_folders(&mut self, id: PaneId, folders: Vec<PathBuf>) {
+        if self.config.view.folder_sizes != FolderSizes::Items {
+            return;
+        }
+        let Some(pane) = self.find_pane(id) else {
+            return;
+        };
         if !folders.is_empty() {
             self.effects.push(Effect::Counts {
                 pane: id,

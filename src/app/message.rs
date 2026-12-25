@@ -152,6 +152,12 @@ pub enum PaneMessage {
         column: Column,
         by: i32,
     },
+    ToggleFolder(PathBuf),
+    Branched {
+        generation: Generation,
+        folder: PathBuf,
+        result: Result<Vec<Entry>, Option<Failure>>,
+    },
     PlaceColumn {
         column: Column,
         after: Option<Column>,

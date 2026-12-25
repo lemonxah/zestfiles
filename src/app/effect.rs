@@ -115,6 +115,13 @@ pub enum Effect {
         control: Control,
         watch: Vec<PathBuf>,
     },
+    Branch {
+        pane: PaneId,
+        generation: Generation,
+        folder: PathBuf,
+        control: Control,
+        watch: Option<Vec<PathBuf>>,
+    },
     Watch(Vec<PathBuf>),
     Repository {
         pane: PaneId,
@@ -935,6 +942,34 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
                 ));
             }
         }
+        Effect::Branch {
+            pane,
+            generation,
+            folder,
+            control,
+            watch: watched,
+        } => {
+            if let Some(watched) = watched {
+                watch(watcher, &watched);
+            }
+            let result = entry::list(&folder, &control).map_err(|error| {
+                let gone = std::fs::metadata(&folder).map_or_else(
+                    |error| error.kind() == std::io::ErrorKind::NotFound,
+                    |found| !found.is_dir(),
+                );
+                (!gone).then(|| Failure::from(error))
+            });
+            if !control.is_cancelled() {
+                emit(Message::Pane(
+                    pane,
+                    PaneMessage::Branched {
+                        generation,
+                        folder,
+                        result,
+                    },
+                ));
+            }
+        }
         Effect::Repository {
             pane,
             generation,
@@ -982,9 +1017,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
                     return;
                 }
                 let tags = tags::read(&path);
-                if !tags.is_empty() {
-                    found.push((path, tags));
-                }
+                found.push((path, tags));
             }
             emit(Message::Pane(pane, PaneMessage::Tags(generation, found)));
         }

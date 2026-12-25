@@ -5,7 +5,7 @@ use super::message::{
 };
 use super::pane::{Band, Press};
 use super::{App, Drag, DropTarget, ids};
-use crate::ui::files::is_grip;
+use crate::ui::files::{is_arrow, is_grip};
 use crate::ui::pointer::{Kind, Pointer};
 use iced::keyboard::Modifiers;
 use iced::mouse::Button;
@@ -39,6 +39,24 @@ impl App {
         let path = index
             .and_then(|index| pane.entry(index))
             .map(|entry| entry.path.clone());
+        let clicks = matches!(pointer.kind, Kind::Press(Button::Left) | Kind::DoubleClick);
+        if clicks
+            && let Some(folder) = &path
+            && self
+                .find_pane(id)
+                .is_some_and(|pane| is_arrow(self, pane, &geometry, index, content))
+        {
+            if pointer.kind != Kind::DoubleClick {
+                self.focus_pane(id);
+                self.menu = None;
+                self.commit_rename(id);
+                self.toggle_folder(id, folder);
+            }
+            return;
+        }
+        let Some(pane) = self.find_pane_mut(id) else {
+            return;
+        };
         match pointer.kind {
             Kind::Press(Button::Left) => {
                 let framed = path.as_ref().is_some_and(|path| {
@@ -569,7 +587,11 @@ impl App {
                     }
                     (_, Location::Trash) => target.zone = DropZone::Trash,
                     (_, Location::Path(path)) if pane.search.is_none() => {
-                        target.folder = Some(path.clone());
+                        let above = index.and_then(|index| pane.parent_row(index));
+                        let folder = above.and_then(|above| pane.entry(above));
+                        target.item = above;
+                        target.folder =
+                            Some(folder.map_or_else(|| path.clone(), |entry| entry.path.clone()));
                     }
                     _ => return None,
                 }

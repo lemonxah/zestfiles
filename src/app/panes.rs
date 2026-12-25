@@ -51,7 +51,11 @@ impl App {
                 watch,
             },
         };
+        let lists = matches!(effect, Effect::List { .. });
         self.effects.push(effect);
+        if lists {
+            self.load_branches(id);
+        }
         if self.find_pane(id).map(|pane| pane.location()) == Some(&Location::Network)
             && !self.sidebar.discovered
         {
@@ -87,7 +91,7 @@ impl App {
         let config = self.config.clone();
         let session = std::mem::take(&mut self.session);
         if let Some(pane) = self.find_pane_mut(id) {
-            pane.entries.clear();
+            pane.clear_entries();
             pane.arrangement = Default::default();
             pane.selection.clear();
             pane.filter = None;
@@ -97,6 +101,7 @@ impl App {
             pane.repository = None;
             pane.counts.clear();
             pane.known = Default::default();
+            pane.tree = Default::default();
             pane.tags.clear();
             pane.lines.clear();
             pane.trashed.clear();
@@ -187,7 +192,7 @@ impl App {
             .iter()
             .flat_map(|tab| &tab.panes)
             .filter(|pane| match pane.location() {
-                Location::Path(path) => folders.iter().any(|folder| folder == path),
+                Location::Path(_) => folders.iter().any(|folder| pane.shows_folder(folder)),
                 _ => true,
             })
             .map(|pane| pane.id)
@@ -196,7 +201,10 @@ impl App {
             if let Some(pane) = self.find_pane_mut(id) {
                 let here: Vec<PathBuf> = select
                     .iter()
-                    .filter(|path| path.parent() == pane.folder())
+                    .filter(|path| {
+                        path.parent()
+                            .is_some_and(|folder| pane.shows_folder(folder))
+                    })
                     .cloned()
                     .collect();
                 if !here.is_empty() && id == current {
@@ -257,6 +265,7 @@ impl App {
     }
 
     pub fn set_mode(&mut self, id: PaneId, mode: ViewMode) {
+        let changes = self.find_pane(id).is_some_and(|pane| pane.mode != mode);
         let zoom = default_zoom(mode, &self.config);
         self.change_view(id, |pane| {
             if pane.mode != mode {
@@ -264,6 +273,9 @@ impl App {
                 pane.zoom = zoom;
             }
         });
+        if changes {
+            self.show_branches(id);
+        }
     }
 
     pub fn zoom(&mut self, id: PaneId, by: i32) {
@@ -380,18 +392,24 @@ impl App {
                         let Some(pane) = self.find_pane_mut(id) else {
                             return;
                         };
-                        pane.entries = listing.entries;
+                        pane.set_entries(listing.entries);
                         pane.arrange(&config);
                         self.listed(id, first);
                     }
                     Err(failure) => {
-                        pane.entries.clear();
+                        pane.clear_entries();
                         pane.arrange(&config);
                         pane.status = Status::Failed(failure.text);
                     }
                 }
                 self.thumbs_stale = true;
             }
+            PaneMessage::Branched {
+                generation,
+                folder,
+                result,
+            } => self.branched(id, generation, &folder, result),
+            PaneMessage::ToggleFolder(folder) => self.toggle_folder(id, &folder),
             PaneMessage::Repository(generation, repository) => {
                 if let Some(pane) = self.current(id, generation) {
                     pane.repository = repository.map(|repository| *repository);
@@ -404,7 +422,13 @@ impl App {
             }
             PaneMessage::Tags(generation, tags) => {
                 if let Some(pane) = self.current(id, generation) {
-                    pane.tags = tags.into_iter().collect();
+                    for (path, tags) in tags {
+                        if tags.is_empty() {
+                            pane.tags.remove(&path);
+                        } else {
+                            pane.tags.insert(path, tags);
+                        }
+                    }
                 }
             }
             PaneMessage::Pointer(pointer) => self.pointer(id, pointer),
@@ -429,7 +453,7 @@ impl App {
                     && pane.is_waiting()
                 {
                     pane.slow = true;
-                    pane.entries.clear();
+                    pane.clear_entries();
                     pane.arrange(&config);
                 }
             }
@@ -609,7 +633,7 @@ impl App {
                     && pane.search.take().is_some()
                 {
                     pane.lines.clear();
-                    pane.entries.clear();
+                    pane.clear_entries();
                     pane.arrange(&config);
                     pane.status = Status::Loading;
                     self.load(id);
@@ -619,7 +643,7 @@ impl App {
                 if let Some(pane) = self.current(id, generation) {
                     let first = pane.search.as_ref().is_some_and(|search| search.found == 0);
                     if first {
-                        pane.entries.clear();
+                        pane.clear_entries();
                         pane.lines.clear();
                         pane.selection.clear();
                     }
@@ -642,12 +666,12 @@ impl App {
                 if let Some(pane) = self.current(id, generation) {
                     pane.status = Status::Ready;
                     pane.slow = false;
+                    if pane.search.as_ref().is_some_and(|search| search.found == 0) {
+                        pane.clear_entries();
+                        pane.lines.clear();
+                    }
                     if let Some(search) = &mut pane.search {
                         search.running = false;
-                        if search.found == 0 {
-                            pane.entries.clear();
-                            pane.lines.clear();
-                        }
                         search.problem = result.err().map(|failure| failure.text);
                     }
                     pane.arrange(&config);
@@ -681,6 +705,12 @@ impl App {
         let present: Vec<PathBuf> = wanted
             .iter()
             .filter(|path| pane.index_of(path).is_some())
+            .cloned()
+            .collect();
+        pane.select_after = wanted
+            .iter()
+            .filter(|path| !present.contains(path))
+            .filter(|path| path.parent().is_some_and(|folder| pane.is_open(folder)))
             .cloned()
             .collect();
         if !present.is_empty() {
@@ -719,7 +749,7 @@ impl App {
                 pane: id,
                 generation,
                 paths: pane
-                    .entries
+                    .roots()
                     .iter()
                     .map(|entry| entry.path.clone())
                     .collect(),

@@ -22,6 +22,7 @@ pub mod pointer;
 mod sidebar;
 mod tabs;
 pub mod toolbar;
+pub mod tree;
 
 use crate::ui::icons::Icons;
 use crate::ui::style::Style;
@@ -442,6 +443,7 @@ impl App {
             || !self.toasts.is_empty()
             || self.awaits_preview()
             || self.is_unsorted()
+            || self.awaits_folders()
         {
             Some(Duration::from_millis(250))
         } else {
@@ -555,7 +557,7 @@ impl App {
             }
             Message::ToggleTag(tag) => {
                 self.menu = None;
-                let paths = self.pane().selected_paths();
+                let paths = self.pane().every_selected();
                 if !paths.is_empty() {
                     self.effects.push(Effect::ToggleTag(paths, tag));
                 }
@@ -768,6 +770,17 @@ impl App {
             }
         }
         self.known_settings_changed(&old.view);
+        if old.view.mode != config.view.mode {
+            let panes: Vec<PaneId> = self
+                .tabs
+                .iter()
+                .flat_map(|tab| &tab.panes)
+                .map(|pane| pane.id)
+                .collect();
+            for id in panes {
+                self.show_branches(id);
+            }
+        }
         if old.behaviour.trash_days != config.behaviour.trash_days {
             self.trash_days_changed();
         }
@@ -813,6 +826,9 @@ impl App {
                 _ => None,
             })
             .collect();
+        for pane in self.tabs.iter().flat_map(|tab| &tab.panes) {
+            paths.extend(pane.open_folders().cloned());
+        }
         paths.extend(self.sidebar.tree_open.iter().cloned());
         paths.extend(self.config_paths());
         if self.env.system {

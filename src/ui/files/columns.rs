@@ -56,7 +56,18 @@ pub fn git_status(app: &App, pane: &Pane, entry: &Entry) -> Option<vcs::Status> 
     if !app.config.view.git_status {
         return None;
     }
-    pane.repository.as_ref()?.statuses.get(&entry.path).copied()
+    let statuses = &pane.repository.as_ref()?.statuses;
+    if let Some(status) = statuses.get(&entry.path) {
+        return Some(*status);
+    }
+    entry
+        .path
+        .ancestors()
+        .skip(1)
+        .take_while(|folder| pane.is_open(folder))
+        .find_map(|folder| statuses.get(folder))
+        .copied()
+        .filter(|status| matches!(status, vcs::Status::Untracked | vcs::Status::Ignored))
 }
 
 pub fn git_text(status: vcs::Status) -> &'static str {

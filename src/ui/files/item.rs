@@ -1,7 +1,7 @@
-use crate::app::App;
 use crate::app::layout::Geometry;
 use crate::app::message::DropZone;
 use crate::app::pane::Pane;
+use crate::app::{App, ids};
 use crate::ui::files::columns::{self, Slot, git_status, value};
 use crate::ui::files::fit::{Cut, fit};
 use crate::ui::files::full::full;
@@ -9,6 +9,8 @@ use crate::ui::files::icon::icon;
 use crate::ui::files::inside::inside;
 use crate::ui::files::marks::{Marks, corners, small_link, trailing};
 use crate::ui::files::names;
+use crate::ui::files::place::{arrow_size, indent, lead};
+use crate::ui::files::watch::Spinner;
 use crate::ui::kit::{self, Element, SMALL, fade, mix, nothing};
 use iced::alignment::Horizontal;
 use iced::border::{Border, Radius};
@@ -105,7 +107,7 @@ impl<'a> List<'a, '_> {
         let content = match self.geometry.mode {
             ViewMode::Icons => self.tile(entry, &look, &marks),
             ViewMode::Compact => self.short_row(entry, &look, &marks),
-            ViewMode::Details => self.long_row(entry, &look, &marks),
+            ViewMode::Details => self.long_row(index, entry, &look, &marks),
         };
         let inset = inset(self.geometry);
         let radius = self.app.style.radius;
@@ -254,15 +256,63 @@ impl<'a> List<'a, '_> {
             .into()
     }
 
-    fn long_row(&self, entry: &'a Entry, look: &Look, marks: &Marks<'_>) -> Element<'a> {
+    fn arrow(&self, index: usize, entry: &Entry, look: &Look, room: f32) -> Element<'a> {
+        if !self.pane.expands() {
+            return nothing();
+        }
+        let style = self.app.style;
+        let size = arrow_size(style);
+        let symbol: Element<'a> = if !entry.is_dir() {
+            nothing()
+        } else if self.pane.is_slow(&entry.path, self.app.now) {
+            Spinner {
+                size: style.size,
+                colour: look.muted,
+            }
+            .into()
+        } else {
+            let open = self.pane.is_open(&entry.path);
+            container(kit::symbol(
+                if open {
+                    "chevron-down"
+                } else {
+                    "chevron-right"
+                },
+                style.size,
+                look.muted,
+            ))
+            .id(ids::arrow(self.pane.id, &entry.path))
+            .into()
+        };
+        container(symbol)
+            .padding(Padding::default().left(indent(self.app, self.pane, index, room)))
+            .width(size + indent(self.app, self.pane, index, room))
+            .into()
+    }
+
+    fn long_row(
+        &self,
+        index: usize,
+        entry: &'a Entry,
+        look: &Look,
+        marks: &Marks<'_>,
+    ) -> Element<'a> {
         let style = self.app.style;
         let status = self
             .slots
             .iter()
             .any(|slot| slot.column == Column::GitStatus);
         let cells = self.slots.iter().map(|slot| {
-            let content = match slot.column {
-                Column::Name => self.name(entry, look, marks, slot.width, !status),
+            let content: Element<'a> = match slot.column {
+                Column::Name => {
+                    let room = slot.width - lead(self.app, self.pane, index, slot.width);
+                    row![
+                        self.arrow(index, entry, look, slot.width),
+                        self.name(entry, look, marks, room, !status),
+                    ]
+                    .align_y(Alignment::Center)
+                    .into()
+                }
                 column => {
                     let text = value(self.app, self.pane, entry, column, self.now);
                     let cell = fit(style, text)

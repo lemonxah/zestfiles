@@ -5,10 +5,11 @@ A file browser for Wayland, written in Rust with iced. The interface is small, s
 ## Features
 
 - Icon, compact and details views, with sorting, grouping, zoom and thumbnails. Every folder can keep its own view
+- Details view with folders that open in the list, sizes of folders, and columns for the details of pictures, audio and video
 - Tabs, split view, folder tree and a preview panel for text, pictures, PDF files, archives and media details
 - Sidebar with places, bookmarks, devices, network and tags
 - Copy, move, link, duplicate and delete, with progress, pause, conflict questions, undo and redo
-- Trash shared with other programs, on every disk, with restore
+- Trash shared with other programs, on every disk, with restore and removal of old items
 - Archives: look inside, extract, and create zip, 7z and tar files
 - Search by name or contents, with regular expressions and filters for type, size and date
 - Renaming many files at once: replace text, insert, remove, number, date, change case and templates
@@ -98,6 +99,7 @@ The location bar takes the same locations. `Ctrl+L` starts editing it, and it co
 | Middle click on a folder | Open in a new tab, or in a new window with `middle-click-opens-tab = false` |
 | Right click | Context menu |
 | Drag on empty space | Select items inside the frame. In the details view, the part of a row beside the icon and the name counts as empty space when the row is not selected |
+| Click on the arrow before a folder | Show or hide its contents below it in the details view |
 | Drag a column header | Move the column. `Esc` cancels. A click sorts, and dragging the line between two headers changes the width |
 | Rest on a shortened name | Show the whole name. This also works for the values of the columns |
 | `Ctrl` click, `Shift` click | Add one item, add everything up to the item |
@@ -105,6 +107,14 @@ The location bar takes the same locations. `Ctrl+L` starts editing it, and it co
 | Back and forward buttons | Back and forward |
 
 Dropping files moves them on the same disk and copies them to another disk or the network. Hold `Shift` to move, `Ctrl` to copy, and `Ctrl+Shift` or `Alt` to link. With `ask-on-drop = true`, a menu asks when no key is held.
+
+### Folders in the details view
+
+The arrow before a folder shows its contents below it, at any depth. Every level is sorted and filtered like the list, and the filter keeps the folders of the items it finds. Selecting, dragging, renaming, deleting and all other commands work across the levels. When a folder and items inside it are selected, copying, moving, deleting and dragging use the folder only.
+
+- Dropping on a file inside a folder puts the files into that folder. New items and pasted files go to the folder of the tab
+- Grouping, and the numbers in the status bar, use the items of the first level only
+- The open folders are forgotten when the tab goes to another folder. Search results, the trash, recent files and tags have no levels
 
 ### Folder sizes
 
@@ -206,7 +216,7 @@ The names in the first column are used in `[keys]`.
 | `menu` | Context menu | `Menu`, `Shift+F10` |
 | `cancel` | Cancel | `Escape` |
 
-These keys are fixed: the arrow keys, `Home`, `End`, `PageUp` and `PageDown` move the selection and extend it with `Shift`. `Space` shows or hides the preview, `Ctrl+Space` adds or removes the current item. Typing letters jumps to a name.
+These keys are fixed: the arrow keys, `Home`, `End`, `PageUp` and `PageDown` move the selection and extend it with `Shift`. `Space` shows or hides the preview, `Ctrl+Space` adds or removes the current item. In the details view, `Right` shows the contents of a folder below it and then goes to its first item, and `Left` hides them or goes to the folder that holds the item. Typing letters jumps to a name.
 
 ## Settings
 
