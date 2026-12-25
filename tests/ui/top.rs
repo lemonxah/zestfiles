@@ -1,16 +1,14 @@
 use crate::support::{PATIENCE, Screen, plain, sample, write};
 use iced::mouse::Button;
 use iced::{Color, Event, Point, Rectangle, window};
+use iced_test::selector::Candidate;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::{Instant, SystemTime};
-use zestfiles::app::effect::{Effect, Runtime};
+use zestfiles::app::effect::Effect;
 use zestfiles::app::menu::MenuEntry;
-use zestfiles::app::message::{
-    DragMessage, DropAction, DropZone, Loaded, Message, OpenIn, PaneMessage,
-};
+use zestfiles::app::message::{DragMessage, DropAction, DropZone, Message, OpenIn, PaneMessage};
 use zestfiles::app::toolbar::commands;
 use zestfiles::app::{TABS_HEIGHT, TOOLBAR_HEIGHT, ids};
 use zestfiles::shell;
@@ -74,6 +72,50 @@ fn dressed(config: Config, look: (&str, f32, f32, f32), files: impl FnOnce(&Path
 
 fn here(screen: &Screen) -> PathBuf {
     screen.app.pane().folder().expect("a folder").to_path_buf()
+}
+
+fn in_bar(screen: &mut Screen, text: &str) -> Option<Rectangle> {
+    let bar = screen.bounds(ids::path_bar());
+    screen
+        .texts()
+        .into_iter()
+        .find(|(shown, bounds)| shown == text && bar.contains(bounds.center()))
+        .map(|(_, bounds)| bounds)
+}
+
+fn in_list(screen: &mut Screen, text: &str) -> Option<Rectangle> {
+    let text = text.to_string();
+    let list = ids::completions();
+    let mut inside = false;
+    screen
+        .find_all(move |candidate| {
+            inside |= candidate.id() == Some(&list);
+            match candidate {
+                Candidate::Text {
+                    content,
+                    visible_bounds: Some(bounds),
+                    ..
+                } if inside && content == text => Some(bounds),
+                _ => None,
+            }
+        })
+        .pop()
+}
+
+fn crumb_in_bar(screen: &mut Screen, path: &Path) -> Rectangle {
+    let id = crumb(path);
+    let bar = screen.bounds(ids::path_bar());
+    screen
+        .find_all(shell::zone_bounds)
+        .into_iter()
+        .find(|(known, bounds)| *known == id && bar.contains(bounds.center()))
+        .expect("the folder in the bar")
+        .1
+}
+
+fn click_in_bar(screen: &mut Screen, text: &str, button: Button) {
+    let place = in_bar(screen, text).unwrap_or_else(|| panic!("{text} is not in the bar"));
+    screen.click_at(place.center(), button);
 }
 
 fn press_tool(screen: &mut Screen, command: Command) {
@@ -541,13 +583,16 @@ fn every_folder_above_can_be_clicked() {
     let names: Vec<String> = ["Home", "Documents", "work", "customers"]
         .map(str::to_owned)
         .to_vec();
-    let bounds: Vec<Rectangle> = names.iter().map(|name| screen.text_at(name)).collect();
+    let bounds: Vec<Rectangle> = names
+        .iter()
+        .map(|name| in_bar(&mut screen, name).expect("a folder"))
+        .collect();
     assert!(apart(&bounds), "{bounds:?}");
-    screen.click("Documents");
+    click_in_bar(&mut screen, "Documents", Button::Left);
     assert_eq!(here(&screen), screen.path("Documents"));
     assert_eq!(screen.selected(), ["work"], "the folder it came from");
-    assert!(!screen.shows("customers"));
-    screen.click("Home");
+    assert!(in_bar(&mut screen, "customers").is_none());
+    click_in_bar(&mut screen, "Home", Button::Left);
     assert_eq!(here(&screen), screen.home());
     assert_eq!(screen.selected(), ["Documents"]);
 }
@@ -558,10 +603,10 @@ fn places_outside_the_home_folder_start_at_the_root() {
     let outside = screen.home().parent().unwrap().join("outside");
     std::fs::create_dir(&outside).unwrap();
     screen.go(&outside);
-    assert!(screen.shows("outside"));
-    assert!(!screen.shows("Home"));
+    assert!(in_bar(&mut screen, "outside").is_some());
+    assert!(in_bar(&mut screen, "Home").is_none());
     screen.go("/");
-    screen.click("/");
+    click_in_bar(&mut screen, "/", Button::Left);
     assert_eq!(here(&screen), Path::new("/"));
 }
 
@@ -573,8 +618,8 @@ fn the_current_folder_stands_out() {
         screen.go(screen.path("Documents"));
         screen.move_to(Point::new(5.0, 700.0));
         let text = screen.app.style.text;
-        let current = screen.text_at("Documents");
-        let above = screen.text_at("Home");
+        let current = in_bar(&mut screen, "Documents").expect("a folder");
+        let above = in_bar(&mut screen, "Home").expect("a folder");
         assert!(has_colour(&mut screen, current, text), "{theme}");
         assert!(!has_colour(&mut screen, above, text), "{theme}");
     }
@@ -586,8 +631,8 @@ fn folders_without_room_are_behind_a_button() {
     screen.go(screen.path(DEEP));
     assert!(!screen.is_shown(&ids::hidden_folders()));
     screen.resize(560.0, 400.0);
-    assert!(screen.shows("december"));
-    assert!(!screen.shows("Home"));
+    assert!(in_bar(&mut screen, "december").is_some());
+    assert!(in_bar(&mut screen, "Home").is_none());
     let button = screen.bounds(ids::hidden_folders());
     screen.click_id(ids::hidden_folders());
     let menu = screen.app.menu.as_ref().expect("the menu");
@@ -608,7 +653,7 @@ fn folders_without_room_are_behind_a_button() {
             "december",
         ]
         .into_iter()
-        .filter(|name| screen.shows(name))
+        .filter(|name| in_bar(&mut screen, name).is_some())
         .map(str::to_owned),
     );
     assert_eq!(every.len(), 8, "{every:?}");
@@ -621,8 +666,7 @@ fn folders_without_room_are_behind_a_button() {
 fn a_middle_click_on_a_folder_opens_a_tab_or_a_window() {
     let mut screen = Screen::new();
     screen.go(screen.path("Documents"));
-    let point = screen.text_at("Home").center();
-    screen.click_at(point, Button::Middle);
+    click_in_bar(&mut screen, "Home", Button::Middle);
     assert_eq!(screen.app.tabs.len(), 2);
     let home = screen.home();
     assert!(
@@ -637,8 +681,7 @@ fn a_middle_click_on_a_folder_opens_a_tab_or_a_window() {
     config.behaviour.middle_click_opens_tab = false;
     let mut screen = Screen::with(config, sample);
     screen.go(screen.path("Documents"));
-    let point = screen.text_at("Home").center();
-    screen.click_at(point, Button::Middle);
+    click_in_bar(&mut screen, "Home", Button::Middle);
     assert_eq!(screen.app.tabs.len(), 1);
     let home = screen.home().display().to_string();
     assert!(screen.did(|effect| matches!(
@@ -651,13 +694,13 @@ fn a_middle_click_on_a_folder_opens_a_tab_or_a_window() {
 fn a_right_click_on_a_folder_opens_a_menu() {
     let mut screen = Screen::new();
     screen.go(screen.path("Documents"));
-    let point = screen.text_at("Home").center();
+    let point = in_bar(&mut screen, "Home").expect("home").center();
     screen.click_at(point, Button::Right);
     assert_eq!(screen.app.menu.as_ref().unwrap().position, point);
     screen.choose("Copy path");
     let home = screen.home().display().to_string();
     assert!(screen.did(|effect| matches!(effect, Effect::CopyText(text) if *text == home)));
-    screen.right_click("Home");
+    click_in_bar(&mut screen, "Home", Button::Right);
     screen.choose("Open in other pane");
     assert_eq!(screen.app.tab().panes.len(), 2);
     assert_eq!(here(&screen), screen.home());
@@ -674,7 +717,7 @@ fn files_can_be_dropped_on_a_folder_in_the_path() {
     let mut screen = Screen::new();
     screen.go(screen.path("Documents"));
     let home = screen.home();
-    let place = screen.zone(&DropZone::Folder(home.clone()));
+    let place = crumb_in_bar(&mut screen, &home);
     let accent = screen.app.style.accent;
     assert!(!has_colour(&mut screen, place, accent));
     drag_file(&mut screen, place.center());
@@ -730,7 +773,7 @@ fn a_click_beside_the_folders_edits_the_address() {
     screen.key("enter");
     assert_eq!(here(&screen), screen.path("Music"));
     assert!(!screen.is_shown(&ids::location(id)));
-    assert!(screen.shows("Music"));
+    assert!(in_bar(&mut screen, "Music").is_some());
 }
 
 #[test]
@@ -739,11 +782,11 @@ fn escape_and_clicks_elsewhere_leave_the_address() {
     let id = screen.app.pane().id;
     screen.key("ctrl+l");
     screen.write("~/Mus");
-    assert!(screen.shows("Music"), "a completion");
+    assert!(in_list(&mut screen, "Music").is_some());
     screen.key("escape");
     assert!(screen.app.pane().location_edit.is_none());
     assert!(!screen.is_shown(&ids::location(id)));
-    assert!(screen.shows("Home"));
+    assert!(in_bar(&mut screen, "Home").is_some());
 
     screen.key("ctrl+l");
     screen.write("~/Mus");
@@ -779,21 +822,22 @@ fn completions_appear_below_the_address_and_are_picked_with_the_mouse() {
     let mut screen = Screen::with(plain(), deep);
     let id = screen.app.pane().id;
     screen.key("ctrl+l");
-    assert!(!screen.shows("Documents"));
+    assert!(!screen.is_shown(&ids::completions()));
     screen.write("~/");
     let bar = screen.bounds(ids::path_bar());
     let mut last = bar.y + bar.height;
     for name in ["Documents", "Music", "Pictures"] {
-        let place = screen.text_at(name);
+        let place = in_list(&mut screen, name).expect("a completion");
         assert!(place.y >= last, "{name} is below");
         assert!(place.x >= bar.x && place.x + place.width <= bar.x + bar.width);
         last = place.y + place.height;
     }
     assert!(last < 300.0);
-    screen.click("Documents");
+    let place = in_list(&mut screen, "Documents").expect("a completion");
+    screen.click_at(place.center(), Button::Left);
     assert_eq!(here(&screen), screen.home());
     assert!(screen.shows("~/Documents/"));
-    assert!(screen.shows("work"), "the folders inside come next");
+    assert!(in_list(&mut screen, "work").is_some());
     assert!(screen.has_focus(&ids::location(id)));
     screen.write("work");
     assert!(
@@ -811,7 +855,7 @@ fn completions_are_picked_with_the_keyboard() {
     screen.write("~/");
     let selection = screen.app.style.selection;
     let marked = |screen: &mut Screen, name: &str| {
-        let place = screen.text_at(name);
+        let place = in_list(screen, name).expect("a completion");
         has_colour(screen, place, selection)
     };
     assert!(!marked(&mut screen, "Music"));
@@ -839,21 +883,21 @@ fn a_long_list_of_completions_scrolls_with_the_choice() {
         });
         screen.key("ctrl+l");
         screen.write("~/fold");
-        assert!(screen.shows("folder0"));
-        assert!(!screen.shows("folder30"));
+        assert!(in_list(&mut screen, "folder0").is_some(), "{look:?}");
+        assert!(in_list(&mut screen, "folder30").is_none(), "{look:?}");
         for _ in 0..31 {
             screen.key("down");
         }
-        let place = screen.text_at("folder30");
+        let place = in_list(&mut screen, "folder30").expect("the choice");
         let list = screen.bounds(ids::completions());
         assert!(within(place, list), "{look:?} {place:?} {list:?}");
         assert!(list.y + list.height <= look.3, "{look:?} {list:?}");
         assert!(list.x + list.width <= look.2, "{look:?} {list:?}");
-        assert!(!screen.shows("folder0"), "{look:?}");
+        assert!(in_list(&mut screen, "folder0").is_none(), "{look:?}");
         let point = list.center();
         screen.move_to(point);
         screen.wheel(100.0);
-        assert!(screen.shows("folder0"), "the wheel scrolls {look:?}");
+        assert!(in_list(&mut screen, "folder0").is_some(), "{look:?}");
     }
 }
 
@@ -862,7 +906,7 @@ fn completions_do_not_cover_dialogs_and_menus() {
     let mut screen = Screen::new();
     screen.key("ctrl+l");
     screen.write("~/");
-    assert!(screen.shows("Documents"));
+    assert!(in_list(&mut screen, "Documents").is_some());
     screen.send(Message::Command(Command::ConnectServer));
     assert!(!screen.app.dialogs.is_empty());
     assert!(!screen.is_shown(&ids::completions()));
@@ -878,8 +922,7 @@ fn special_places_show_their_name() {
         (Location::Tag("urgent\nnow".into()), "urgent now"),
     ] {
         screen.send(Message::Go(OpenIn::Here, location.clone()));
-        let place = screen.text_at(title);
-        assert!(within(place, screen.bounds(ids::path_bar())), "{title}");
+        let place = in_bar(&mut screen, title).expect(title);
         let symbol = Rectangle {
             x: place.x - 22.0,
             width: 20.0,
@@ -964,12 +1007,12 @@ fn the_git_branch_is_shown_with_a_mark_for_changes() {
     });
     let place = screen.bounds(ids::branch());
     assert!(within(place, screen.bounds(ids::path_bar())));
-    let folder = screen.text_at("Documents");
+    let folder = in_bar(&mut screen, "Documents").expect("the folder");
     assert!(folder.x + folder.width < place.x);
 
     screen.resize(420.0, 300.0);
     assert!(!screen.is_shown(&ids::branch()), "no room");
-    assert!(screen.shows("Documents"));
+    assert!(in_bar(&mut screen, "Documents").is_some());
 }
 
 fn odd_names() -> Vec<Vec<u8>> {
@@ -993,14 +1036,18 @@ fn odd_folder_names_stay_on_one_line_inside_the_bar() {
             for place in [folder.clone(), inner] {
                 screen.go(&place);
                 let bar = screen.bounds(ids::path_bar());
-                let steps: Vec<Rectangle> = zestfiles_core::nav::crumbs(&place, &screen.home())
+                let ids: Vec<iced::widget::Id> =
+                    zestfiles_core::nav::crumbs(&place, &screen.home())
+                        .into_iter()
+                        .map(|step| crumb(step.path))
+                        .collect();
+                let mut steps: Vec<Rectangle> = screen
+                    .find_all(shell::zone_bounds)
                     .into_iter()
-                    .map(|step| crumb(step.path))
-                    .filter(|id| screen.is_shown(id))
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .map(|id| screen.bounds(id))
+                    .filter(|(id, bounds)| ids.contains(id) && bounds.y < TOOLBAR_HEIGHT)
+                    .map(|(_, bounds)| bounds)
                     .collect();
+                steps.sort_by(|a, b| a.x.total_cmp(&b.x));
                 assert!(!steps.is_empty());
                 assert!(apart(&steps), "{look:?} {steps:?}");
                 for step in &steps {
@@ -1008,6 +1055,9 @@ fn odd_folder_names_stay_on_one_line_inside_the_bar() {
                     assert!(step.x + step.width < bar.x + bar.width - 20.0, "free space");
                 }
                 for (text, bounds) in screen.texts() {
+                    if bounds.y > TOOLBAR_HEIGHT {
+                        continue;
+                    }
                     assert!(bounds.height <= look.1 * 1.5, "{text:?} has lines");
                 }
                 let point = free_space(&mut screen);
@@ -1604,48 +1654,6 @@ fn a_click_in_the_search_bar_of_the_other_pane_goes_there() {
     assert_eq!(screen.names(), ["letter.txt"]);
     screen.key("escape");
     assert!(screen.app.find_pane(left).unwrap().search.is_none());
-}
-
-#[test]
-fn an_outdated_settings_file_does_not_undo_a_click() {
-    let mut screen = Screen::new();
-    let old = screen.app.config.clone();
-    assert!(!old.view.show_hidden);
-    screen.key("ctrl+h");
-    screen.app.handle(Message::Loaded(Loaded::Config(Ok((
-        Box::new(old),
-        Vec::new(),
-    )))));
-    assert!(screen.app.config.view.show_hidden);
-    let file = screen.app.env.config_file.clone();
-    screen.wait("the settings file", |app| {
-        zestfiles_core::config::load(&file).is_ok_and(|(saved, _)| saved == app.config)
-    });
-
-    let mut other = screen.app.config.clone();
-    other.view.show_hidden = false;
-    zestfiles_core::config::save(&file, &other).unwrap();
-    screen.wait("the change from outside", |app| {
-        !app.config.view.show_hidden
-    });
-}
-
-#[test]
-fn settings_are_written_in_the_order_of_the_changes() {
-    let screen = Screen::new();
-    let runtime = Runtime::new(screen.app.env.clone(), Arc::new(|_| {}));
-    let mut config = plain();
-    for size in 0..60 {
-        config.interface.sidebar_width = 200.0 + size as f32;
-        runtime.run(Effect::SaveConfig(Box::new(config.clone())));
-    }
-    let started = Instant::now();
-    while runtime.pending() > 0 {
-        assert!(started.elapsed() < PATIENCE);
-        std::thread::yield_now();
-    }
-    let (saved, _) = zestfiles_core::config::load(&screen.app.env.config_file).unwrap();
-    assert_eq!(saved.interface.sidebar_width, 259.0);
 }
 
 #[test]

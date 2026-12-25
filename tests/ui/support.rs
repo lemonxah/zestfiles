@@ -179,13 +179,18 @@ impl Screen {
             self.performed.push(effect.clone());
             match effect {
                 Effect::Focus(id) => self.operate(operation::focusable::focus::<()>(id)),
-                Effect::FocusNext(true) => {
-                    let mut first = operation::focusable::focus_next::<()>();
-                    self.operate_chain(&mut first);
+                Effect::FocusNext(forward) => {
+                    let mut first = ui::focus::step::<()>(forward);
+                    self.operate_chain(first.as_mut());
                 }
-                Effect::FocusNext(false) => {
-                    let mut first = operation::focusable::focus_previous::<()>();
-                    self.operate_chain(&mut first);
+                Effect::ScrollTo(id, offset) => {
+                    self.operate(operation::scrollable::scroll_to::<()>(
+                        id,
+                        operation::scrollable::AbsoluteOffset {
+                            x: None,
+                            y: Some(offset),
+                        },
+                    ));
                 }
                 Effect::SelectText(id, length) => {
                     self.operate(operation::focusable::focus::<()>(id.clone()));
@@ -297,6 +302,13 @@ impl Screen {
         }
     }
 
+    pub fn later(&mut self, by: Duration) {
+        self.app.now = Instant::now() + by;
+        self.app.handle(Message::Tick);
+        self.perform();
+        self.settle();
+    }
+
     pub fn wait(&mut self, what: &str, check: impl Fn(&App) -> bool) {
         let started = Instant::now();
         loop {
@@ -328,7 +340,7 @@ impl Screen {
                 .1
         });
         let status = statuses.first().copied().unwrap_or(event::Status::Ignored);
-        messages.extend(shell::translate(&event, status));
+        messages.extend(shell::translate(&event, status, window::Id::unique()));
         for message in messages {
             self.send(message);
         }
@@ -337,6 +349,9 @@ impl Screen {
     pub fn resize(&mut self, width: f32, height: f32) {
         self.size = Size::new(width, height);
         self.interact(Event::Window(window::Event::Resized(self.size)));
+        self.interact(Event::Window(
+            window::Event::RedrawRequested(Instant::now()),
+        ));
     }
 
     pub fn move_to(&mut self, point: Point) {

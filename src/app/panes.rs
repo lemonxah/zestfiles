@@ -15,6 +15,7 @@ use zestfiles_core::view::SortKey;
 
 impl App {
     pub fn load(&mut self, id: PaneId) {
+        self.follow_in_tree();
         let watch = self.watched();
         let Some(pane) = self.find_pane_mut(id) else {
             return;
@@ -104,16 +105,15 @@ impl App {
             pane.band = None;
             pane.press = None;
             pane.offset = 0.0;
+            pane.slow = false;
             pane.status = Status::Loading;
             pane.apply_view(&session, &config);
             pane.select_after = select.into_iter().collect();
         }
         self.session = session;
         self.scroll_stale = true;
+        self.sidebar.followed = None;
         self.load(id);
-        if self.config.interface.tree {
-            self.reveal_in_tree();
-        }
         self.session_stale =
             self.config.behaviour.start_in == zestfiles_core::config::StartIn::LastSession;
     }
@@ -361,6 +361,7 @@ impl App {
                 if pane.generation != generation {
                     return;
                 }
+                pane.slow = false;
                 match result {
                     Ok(listing) => {
                         let first = pane.status != Status::Ready;
@@ -414,6 +415,22 @@ impl App {
                     self.thumbs_stale = true;
                 }
             }
+            PaneMessage::Placed(area) => {
+                if let Some(pane) = self.find_pane_mut(id) {
+                    pane.origin = area.position();
+                    pane.viewport = area.size();
+                    self.thumbs_stale = true;
+                }
+            }
+            PaneMessage::Slow(generation) => {
+                if let Some(pane) = self.current(id, generation)
+                    && pane.is_waiting()
+                {
+                    pane.slow = true;
+                    pane.entries.clear();
+                    pane.arrange(&config);
+                }
+            }
             PaneMessage::Zoom(by) => self.zoom(id, by),
             PaneMessage::SetZoom(zoom) => {
                 self.change_view(id, |pane| pane.zoom = zoom.clamp(16, 256));
@@ -459,10 +476,7 @@ impl App {
                             columns.remove(at);
                         }
                         Some(_) => {}
-                        None => columns.push(ColumnWidth {
-                            column,
-                            width: 140.0,
-                        }),
+                        None => columns.push(ColumnWidth::from(column)),
                     }
                 });
             }
@@ -645,6 +659,7 @@ impl App {
                         search.found += hits.len();
                     }
                     pane.status = Status::Ready;
+                    pane.slow = false;
                     for hit in hits {
                         if let Some(line) = hit.line {
                             pane.lines.insert(hit.entry.path.clone(), line);
@@ -658,6 +673,7 @@ impl App {
             PaneMessage::SearchDone(generation, result) => {
                 if let Some(pane) = self.current(id, generation) {
                     pane.status = Status::Ready;
+                    pane.slow = false;
                     if let Some(search) = &mut pane.search {
                         search.running = false;
                         if search.found == 0 {

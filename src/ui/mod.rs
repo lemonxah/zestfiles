@@ -1,17 +1,22 @@
 pub mod anchor;
+mod choice;
 pub mod dialogs;
 pub mod drag;
 pub mod dropdown;
 pub mod files;
 pub mod fit;
+pub mod focus;
+pub mod fresh;
 pub mod icons;
 pub mod jobs;
 pub mod kit;
+pub mod measure;
 pub mod menu;
 pub mod pathbar;
 pub mod pointer;
 pub mod preview;
 pub mod searchbar;
+pub mod shorten;
 pub mod sidebar;
 pub mod spinner;
 pub mod splitter;
@@ -35,12 +40,13 @@ use splitter::splitter;
 pub fn view(app: &App) -> Element<'_> {
     let style = app.style;
     let interface = &app.config.interface;
+    let panels = app.panels();
     let window = app.window.width;
 
-    let (sidebar, sidebar_edge) = if interface.sidebar {
+    let (sidebar, sidebar_edge) = if panels.sidebar > 0.0 {
         (
             container(sidebar::view(app))
-                .width(interface.sidebar_width)
+                .width(panels.sidebar)
                 .height(Length::Fill)
                 .clip(true)
                 .style(move |_| filled(style.sidebar))
@@ -54,10 +60,10 @@ pub fn view(app: &App) -> Element<'_> {
     } else {
         (nothing(), nothing())
     };
-    let (preview, preview_edge) = if interface.preview {
+    let (preview, preview_edge) = if panels.preview > 0.0 {
         (
             container(preview::view(app))
-                .width(interface.preview_width)
+                .width(panels.preview)
                 .height(Length::Fill)
                 .clip(true)
                 .style(move |_| filled(style.sidebar))
@@ -103,8 +109,9 @@ pub fn view(app: &App) -> Element<'_> {
                             .style(|_| filled(Color::from_rgba(0.0, 0.0, 0.0, 0.45)))
                     ),
                     container(opaque(dialogs::view(app, dialog)))
+                        .id(ids::dialog_layer())
                         .center(Length::Fill)
-                        .padding(24),
+                        .padding(dialogs::margin(app)),
                 ]
                 .width(Length::Fill)
                 .height(Length::Fill),
@@ -123,16 +130,9 @@ pub fn view(app: &App) -> Element<'_> {
 fn panes(app: &App) -> Element<'_> {
     let style = app.style;
     let tab = app.tab();
-    let sidebar = if app.config.interface.sidebar {
-        app.config.interface.sidebar_width + splitter::THICKNESS
-    } else {
-        0.0
-    };
-    let preview = if app.config.interface.preview {
-        app.config.interface.preview_width + splitter::THICKNESS
-    } else {
-        0.0
-    };
+    let panels = app.panels();
+    let sidebar = panels.beside(panels.sidebar);
+    let preview = panels.beside(panels.preview);
     let width = (app.window.width - sidebar - preview).max(1.0);
     let split = tab.panes.len() > 1;
     let ratio = if split { tab.ratio } else { 1.0 };

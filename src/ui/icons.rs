@@ -28,6 +28,10 @@ impl Icons {
         self.theme.as_ref().map_or("", |theme| &theme.name)
     }
 
+    pub fn path(&self, names: &[&str], size: u32) -> Option<PathBuf> {
+        self.theme.as_ref()?.find(names, size)
+    }
+
     pub fn find(&self, names: &[&str], size: u32) -> Option<Icon> {
         let theme = self.theme.as_ref()?;
         let key = (names.join("\n"), size);

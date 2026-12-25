@@ -12,6 +12,7 @@ pub mod menu;
 pub mod menus;
 pub mod message;
 pub mod pane;
+pub mod panels;
 pub mod panes;
 pub mod pointer;
 mod sidebar;
@@ -31,7 +32,7 @@ use pane::Pane;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use zestfiles_core::Control;
 use zestfiles_core::apps::Apps;
 use zestfiles_core::clipboard::Files;
@@ -94,11 +95,14 @@ pub enum Thumb {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Drag {
     pub paths: Vec<PathBuf>,
+    pub copy_only: bool,
     pub own: bool,
     pub native: bool,
     pub point: Point,
     pub over: Option<DropTarget>,
     pub action: Option<DropAction>,
+    pub since: Instant,
+    pub edge: Option<(PaneId, f32)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -112,7 +116,9 @@ pub struct DropTarget {
 pub struct Sidebar {
     pub places: Vec<Place>,
     pub bookmarks: Vec<Bookmark>,
+    pub bookmarks_problem: Option<String>,
     pub trash_empty: bool,
+    pub trash_items: Option<usize>,
     pub devices: Vec<(Device, Option<Usage>)>,
     pub shares: Vec<Share>,
     pub hosts: Vec<Host>,
@@ -121,8 +127,10 @@ pub struct Sidebar {
     pub discovered: bool,
     pub collapsed: HashSet<Section>,
     pub busy: HashSet<PathBuf>,
+    pub missing: HashSet<PathBuf>,
     pub tree_open: HashSet<PathBuf>,
     pub tree: HashMap<PathBuf, Vec<(PathBuf, String)>>,
+    pub followed: Option<PathBuf>,
 }
 
 pub struct App {
@@ -148,9 +156,12 @@ pub struct App {
     pub drag: Option<Drag>,
     pub native_drag: bool,
     pub preview: Option<(PathBuf, Preview)>,
-    preview_path: Option<PathBuf>,
+    pub preview_picture: Option<(PathBuf, iced::widget::image::Handle)>,
+    pub preview_since: Instant,
+    preview_of: Option<(PathBuf, Option<SystemTime>, u64)>,
     preview_control: Control,
     dialog_control: Control,
+    saving: Option<Config>,
     pub window: Size,
     pub focused: bool,
     pub modifiers: Modifiers,
@@ -159,7 +170,6 @@ pub struct App {
     thumbs_stale: bool,
     scroll_stale: bool,
     session_stale: bool,
-    config_newer: bool,
     pub closing: bool,
     effects: Vec<Effect>,
 }
@@ -204,9 +214,12 @@ impl App {
             drag: None,
             native_drag: false,
             preview: None,
-            preview_path: None,
+            preview_picture: None,
+            preview_since: Instant::now(),
+            preview_of: None,
             preview_control: Control::default(),
             dialog_control: Control::default(),
+            saving: None,
             focused: true,
             modifiers: Modifiers::empty(),
             cursor: Point::ORIGIN,
@@ -214,7 +227,6 @@ impl App {
             thumbs_stale: true,
             scroll_stale: false,
             session_stale: false,
-            config_newer: false,
             closing: false,
             effects: Vec::new(),
             env,
@@ -275,8 +287,18 @@ impl App {
                 }
             }
         }
-        if !start.select.is_empty() {
-            self.add_tab_showing(start.select.clone());
+        let mut folders: Vec<Vec<PathBuf>> = Vec::new();
+        for path in &start.select {
+            match folders
+                .iter_mut()
+                .find(|known| known[0].parent() == path.parent())
+            {
+                Some(known) => known.push(path.clone()),
+                None => folders.push(vec![path.clone()]),
+            }
+        }
+        for paths in folders {
+            self.add_tab_showing(paths);
         }
         if self.tabs.is_empty() {
             self.add_tab(Location::Path(self.env.home.clone()));
@@ -393,8 +415,24 @@ impl App {
         id
     }
 
-    pub fn needs_tick(&self) -> bool {
-        !self.jobs.is_empty() || !self.toasts.is_empty()
+    pub fn tick_every(&self) -> Option<Duration> {
+        let scrolls = self.drag.as_ref().is_some_and(|drag| drag.edge.is_some())
+            || self
+                .tab()
+                .panes
+                .iter()
+                .any(|pane| pane.band.as_ref().is_some_and(|band| band.pull != 0.0));
+        if scrolls {
+            Some(Duration::from_millis(16))
+        } else if self.drag.is_some()
+            || !self.jobs.is_empty()
+            || !self.toasts.is_empty()
+            || self.awaits_preview()
+        {
+            Some(Duration::from_millis(250))
+        } else {
+            None
+        }
     }
 
     pub fn take_effects(&mut self) -> Vec<Effect> {
@@ -402,6 +440,7 @@ impl App {
     }
 
     pub fn handle(&mut self, message: Message) {
+        let dialogs = self.dialogs.len();
         match message {
             Message::Nothing => {}
             Message::Command(command) => {
@@ -429,12 +468,16 @@ impl App {
             Message::Focused(focused) => {
                 self.focused = focused;
                 if focused {
-                    self.effects.push(Effect::LoadDevices);
-                    self.effects.push(Effect::LoadShares);
+                    self.effects.extend([
+                        Effect::LoadPlaces,
+                        Effect::LoadDevices,
+                        Effect::LoadShares,
+                    ]);
                 } else {
                     self.modifiers = Modifiers::empty();
                 }
             }
+            Message::Opened(_) => {}
             Message::CloseRequested => {
                 if self.jobs.is_empty() {
                     self.close();
@@ -455,6 +498,8 @@ impl App {
             Message::Tick => {
                 let now = self.now;
                 self.toasts.retain(|toast| toast.expires > now);
+                self.drag_waits();
+                self.pull_bands();
             }
             Message::Go(open, location) => {
                 self.menu = None;
@@ -518,10 +563,34 @@ impl App {
             Message::Job(id, message) => self.job_message(id, message),
             Message::Drag(message) => self.drag_message(message),
             Message::CloseToast(id) => self.toasts.retain(|toast| toast.id != id),
+            Message::ToastAction(id) => {
+                if let Some(position) = self.toasts.iter().position(|toast| toast.id == id)
+                    && let Some((_, message)) = self.toasts.remove(position).action
+                {
+                    self.handle(message);
+                }
+            }
             Message::Configure(config) => self.configure(*config, true),
             Message::Loaded(loaded) => self.loaded(loaded),
         }
+        self.refocus(dialogs);
         self.settle();
+    }
+
+    fn refocus(&mut self, dialogs: usize) {
+        let focused = self
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Focus(_) | Effect::SelectText(..)));
+        if focused || self.dialogs.is_empty() || self.dialogs.len() == dialogs {
+            return;
+        }
+        self.effects
+            .push(Effect::Focus(if self.dialogs.len() > dialogs {
+                ids::nothing()
+            } else {
+                ids::dialog()
+            }));
     }
 
     fn settle(&mut self) {
@@ -530,6 +599,16 @@ impl App {
         }
         self.leave_other_addresses();
         self.refresh_preview();
+        let index = self.active.min(self.tabs.len() - 1);
+        for pane in &mut self.tabs[index].panes {
+            if pane.settle(&self.config) {
+                self.effects.push(Effect::Scroll(pane.id, pane.offset));
+                self.thumbs_stale = true;
+            }
+        }
+        if self.follow_in_tree() {
+            self.effects.push(Effect::Watch(self.watched()));
+        }
         if std::mem::take(&mut self.thumbs_stale) {
             self.request_thumbnails();
         }
@@ -552,9 +631,8 @@ impl App {
     fn close(&mut self) {
         self.closing = true;
         self.store_session();
-        if let Err(error) = zestfiles_core::session::save(&self.env.session_file, &self.session) {
-            self.toast(ToastKind::Error, error.to_string());
-        }
+        self.effects
+            .push(Effect::SaveSession(Box::new(self.session.clone())));
         self.effects.push(Effect::Exit);
     }
 
@@ -576,6 +654,30 @@ impl App {
         match message {
             MenuMessage::Open(menu) => self.menu = Some(menu),
             MenuMessage::Close => self.menu = None,
+            MenuMessage::Pointer(pointer) => {
+                let levels = self.menu_levels();
+                if let Some(message) = self
+                    .menu
+                    .as_mut()
+                    .and_then(|menu| menu.pointer(&levels, pointer))
+                {
+                    self.menu_message(message);
+                }
+            }
+            MenuMessage::Scroll(lines) => {
+                let levels = self.menu_levels();
+                if let Some(menu) = &mut self.menu {
+                    let depth = match menu::spot(&levels, menu.pointer) {
+                        menu::Spot::Row(path) => path.len() - 1,
+                        menu::Spot::Above(depth)
+                        | menu::Spot::Below(depth)
+                        | menu::Spot::Gap(depth) => depth,
+                        menu::Spot::Outside => return,
+                    };
+                    let by = if lines > 0.0 { -1 } else { 1 };
+                    menu.scroll(&levels, depth, by * lines.abs().ceil().max(1.0) as isize);
+                }
+            }
             MenuMessage::Hover(path) => {
                 if let Some(menu) = &mut self.menu {
                     menu.open = path;
@@ -649,8 +751,8 @@ impl App {
                     .push(Effect::Tree(folder, config.view.show_hidden));
             }
         }
-        if old.interface.tree != config.interface.tree && config.interface.tree {
-            self.reveal_in_tree();
+        if old.interface.hidden_places != config.interface.hidden_places {
+            self.sidebar.followed = None;
         }
         if !old.view.thumbnails && config.view.thumbnails {
             self.thumbs
@@ -662,8 +764,8 @@ impl App {
         }
     }
 
-    fn save_config(&mut self) {
-        self.config_newer = true;
+    pub(super) fn save_config(&mut self) {
+        self.saving = Some(self.config.clone());
         self.effects
             .push(Effect::SaveConfig(Box::new(self.config.clone())));
     }
@@ -726,6 +828,7 @@ impl App {
             SidebarItem::Share(share) => current.path() == Some(&share.path),
             SidebarItem::Host(_) => false,
             SidebarItem::Tag(tag) => *current == Location::Tag(tag.clone()),
+            SidebarItem::Folder(folder) => current.path() == Some(folder),
         }
     }
 }

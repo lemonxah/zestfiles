@@ -1,0 +1,142 @@
+mod devices;
+mod frame;
+pub mod ids;
+mod item;
+mod network;
+mod places;
+
+mod short;
+mod spinner;
+pub mod tags;
+
+use crate::app::App;
+use crate::app::menus::section_title;
+use crate::app::message::{DropZone, Message, SidebarMessage};
+use crate::ui::kit::{self, Element, nothing};
+use iced::border::Border;
+use iced::widget::{button, column, container, row};
+use iced::{Alignment, Color, Length, Padding};
+use std::path::Path;
+use zestfiles_core::config::Section;
+
+pub const PADDING: f32 = 8.0;
+pub const ROOMY: f32 = 180.0;
+
+pub fn view(app: &App) -> Element<'_> {
+    let interface = &app.config.interface;
+    let missing = interface.tree && !interface.sections.contains(&Section::Places);
+    let follow = places::followed(app);
+    let sections = missing
+        .then_some(Section::Places)
+        .into_iter()
+        .chain(interface.sections.iter().copied())
+        .map(|section| view_section(app, section, follow.as_deref()))
+        .collect::<Vec<_>>();
+    frame::frame(
+        kit::scroll(
+            app.style,
+            column(sections)
+                .spacing(12)
+                .padding(PADDING)
+                .width(Length::Fill),
+        )
+        .id(ids::scroll())
+        .width(Length::Fill)
+        .height(Length::Fill),
+        follow,
+    )
+}
+
+fn view_section<'a>(app: &'a App, section: Section, follow: Option<&Path>) -> Element<'a> {
+    let style = app.style;
+    let open = !app.sidebar.collapsed.contains(&section);
+    let rows = if open {
+        match section {
+            Section::Places => places::places(app, follow),
+            Section::Bookmarks => places::bookmarks(app),
+            Section::Devices => devices::devices(app),
+            Section::Network => network::network(app),
+            Section::Tags => tags::tags(app),
+        }
+    } else {
+        Vec::new()
+    };
+    let action = match section {
+        Section::Network => network::search(app),
+        _ => nothing(),
+    };
+    let content = column![
+        row![title(app, section, open), action]
+            .padding(Padding::default().right(PADDING))
+            .align_y(Alignment::Center),
+        column(rows).width(Length::Fill),
+    ]
+    .width(Length::Fill);
+
+    let zone = DropZone::Bookmarks;
+    let bookmarks = section == Section::Bookmarks;
+    let over = bookmarks && item::is_over(app, &zone);
+    let content = container(content).style(move |_| container::Style {
+        border: Border {
+            color: if over {
+                style.accent
+            } else {
+                Color::TRANSPARENT
+            },
+            width: if over { 1.0 } else { 0.0 },
+            radius: style.radius.into(),
+        },
+        ..kit::filled(if over {
+            kit::fade(style.accent, 0.12)
+        } else {
+            Color::TRANSPARENT
+        })
+    });
+    if bookmarks {
+        content.id(crate::app::ids::zone(&zone)).into()
+    } else {
+        content.into()
+    }
+}
+
+fn title(app: &App, section: Section, open: bool) -> Element<'_> {
+    let style = app.style;
+    let chevron = if open {
+        "chevron-down"
+    } else {
+        "chevron-right"
+    };
+    let content = row![
+        kit::small(style, section_title(section)).font(kit::strong(style)),
+        kit::symbol(
+            chevron,
+            style.size * kit::SMALL,
+            kit::fade(style.muted, 0.7)
+        ),
+    ]
+    .spacing(4)
+    .align_y(Alignment::Center);
+    container(
+        button(content)
+            .width(Length::Fill)
+            .padding([4.0, PADDING])
+            .on_press(Message::Sidebar(SidebarMessage::ToggleSection(section)))
+            .style(move |_, status| kit::button_style(style, kit::Look::Flat, status)),
+    )
+    .id(ids::title(section))
+    .width(Length::Fill)
+    .into()
+}
+
+fn note<'a>(app: &App, text: &str) -> Element<'a> {
+    let style = app.style;
+    container(short::short(
+        text,
+        style.size * kit::SMALL,
+        style.font,
+        Some(kit::fade(style.muted, 0.8)),
+    ))
+    .padding([4.0, PADDING])
+    .width(Length::Fill)
+    .into()
+}

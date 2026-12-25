@@ -289,6 +289,10 @@ const SYMBOLS: &[(&str, &[u8])] = &[
         "user-trash",
         include_bytes!("../../assets/symbols/trash-2.svg"),
     ),
+    (
+        "user-trash-empty",
+        include_bytes!("../../assets/symbols/trash-empty.svg"),
+    ),
     ("users", include_bytes!("../../assets/symbols/users.svg")),
     (
         "utilities-terminal",

@@ -1,4 +1,4 @@
-use super::dialog::{Connect, Dialog, Password, PasswordFor};
+use super::dialog::{Connect, Dialog, DialogMessage, Password, PasswordFor};
 use super::effect::{DISKS, Effect, JobSpec, MOUNTS};
 use super::jobs::Job;
 use super::message::{Failure, FailureKind, JobDone, Loaded, Message, PaneId};
@@ -44,11 +44,17 @@ fn touched(changes: &[Change]) -> HashSet<PathBuf> {
 impl App {
     fn record(&mut self, label: impl Into<String>, changes: Vec<Change>) {
         if !changes.is_empty() {
+            self.withdraw_undo();
             self.journal.push(Record {
                 label: label.into(),
                 changes,
             });
         }
+    }
+
+    pub(super) fn withdraw_undo(&mut self) {
+        self.toasts
+            .retain(|toast| !matches!(toast.action, Some((_, Message::Command(Command::Undo)))));
     }
 
     pub(super) fn job_done(&mut self, job: Job, done: JobDone) {
@@ -198,7 +204,6 @@ impl App {
         let mut folders = Vec::new();
         for path in paths {
             if *path == self.env.config_file {
-                self.config_newer = false;
                 self.effects.push(Effect::LoadConfig);
             } else if *path == theme_file {
                 self.effects
@@ -206,8 +211,8 @@ impl App {
             } else if *path == self.env.bookmarks_file {
                 self.effects.push(Effect::LoadPlaces);
             } else if path.as_path() == Path::new(MOUNTS) || path.starts_with(DISKS) {
-                self.effects.push(Effect::LoadDevices);
-                self.effects.push(Effect::LoadShares);
+                self.effects
+                    .extend([Effect::LoadPlaces, Effect::LoadDevices, Effect::LoadShares]);
             } else if trash.iter().any(|trash| path.starts_with(trash)) {
                 self.effects.push(Effect::LoadPlaces);
                 folders.push(path.clone());
@@ -226,6 +231,15 @@ impl App {
         }
         if folders.is_empty() {
             return;
+        }
+        if self
+            .sidebar
+            .bookmarks
+            .iter()
+            .filter_map(|bookmark| bookmark.path())
+            .any(|path| folders.contains(&path))
+        {
+            self.effects.push(Effect::LoadPlaces);
         }
         let panes: Vec<PaneId> = self
             .tabs
@@ -261,7 +275,13 @@ impl App {
     pub(super) fn loaded(&mut self, loaded: Loaded) {
         match loaded {
             Loaded::Changed(paths) => self.changed(&paths),
-            Loaded::Config(_) if self.config_newer => {}
+            Loaded::ConfigSaved(config, result) => {
+                if self.saving.as_ref() == Some(&*config) {
+                    self.saving = None;
+                }
+                self.report(result);
+            }
+            Loaded::Config(Ok(_)) if self.saving.is_some() => {}
             Loaded::Config(Ok((config, warnings))) => {
                 self.configure(*config, false);
                 for warning in warnings {
@@ -280,18 +300,30 @@ impl App {
                 self.icons = Icons::new(theme);
                 self.effects.push(Effect::Watch(self.watched()));
             }
-            Loaded::Apps(apps) => self.apps = apps,
+            Loaded::Apps(apps) => {
+                self.apps = apps;
+                self.refresh_applications();
+            }
             Loaded::Places {
                 bookmarks,
                 trash_empty,
             } => {
-                self.sidebar.bookmarks = bookmarks;
+                match bookmarks {
+                    Ok(bookmarks) => {
+                        self.sidebar.bookmarks = bookmarks;
+                        self.sidebar.bookmarks_problem = None;
+                    }
+                    Err(failure) => {
+                        if self.sidebar.bookmarks_problem.as_ref() != Some(&failure.text) {
+                            self.toast(ToastKind::Error, failure.text.clone());
+                        }
+                        self.sidebar.bookmarks_problem = Some(failure.text);
+                    }
+                }
                 self.sidebar.trash_empty = trash_empty;
             }
-            Loaded::Devices(devices) => {
-                self.sidebar.devices = devices;
-                self.sidebar.busy.clear();
-            }
+            Loaded::MissingPlaces(missing) => self.sidebar.missing = missing,
+            Loaded::Devices(devices) => self.sidebar.devices = devices,
             Loaded::Shares(shares) => self.sidebar.shares = shares,
             Loaded::Hosts(hosts) => {
                 self.sidebar.hosts = hosts;
@@ -318,8 +350,13 @@ impl App {
                 }
             },
             Loaded::Preview(path, preview) => {
-                if self.preview_path.as_ref() == Some(&path) {
+                if self.previews(&path) {
                     self.preview = Some((path, *preview));
+                }
+            }
+            Loaded::PreviewPicture(path, picture) => {
+                if self.previews(&path) {
+                    self.preview_picture = Some((path, picture));
                 }
             }
             Loaded::Clipboard {
@@ -331,22 +368,31 @@ impl App {
                 Err(failure) => self.toast(ToastKind::Error, failure.text),
             },
             Loaded::ClipboardChanged => self.clipboard = None,
+            Loaded::Settled(path) => {
+                self.sidebar.busy.remove(&path);
+            }
+            Loaded::TrashCounted(items) => self.sidebar.trash_items = Some(items),
             Loaded::Arrived(open, result) => {
                 self.effects.push(Effect::LoadDevices);
                 self.effects.push(Effect::LoadShares);
                 match result {
                     Ok(location) => {
-                        if matches!(
-                            self.dialogs.last(),
-                            Some(
-                                Dialog::Connect(_)
+                        let waiting = self.dialogs.iter().rposition(|dialog| {
+                            matches!(
+                                dialog,
+                                Dialog::Connect(Connect { busy: true, .. })
                                     | Dialog::Password(Password {
                                         purpose: PasswordFor::Unlock(_),
+                                        busy: true,
                                         ..
                                     })
                             )
-                        ) {
-                            self.dialogs.pop();
+                        });
+                        if let Some(waiting) = waiting
+                            && let Dialog::Connect(connect) = self.dialogs.remove(waiting)
+                            && connect.remember
+                        {
+                            self.remember_server(&connect);
                         }
                         self.forget_connecting();
                         self.go(open, location);
@@ -372,6 +418,8 @@ impl App {
                     password.busy = false;
                     password.wrong = failure.kind == FailureKind::WrongPassword;
                     told = password.wrong;
+                    self.effects
+                        .push(Effect::SelectText(ids::dialog(), usize::MAX));
                 }
                 if !told {
                     self.toast(ToastKind::Error, failure.text);
@@ -379,21 +427,49 @@ impl App {
             }
             Loaded::Created { pane, result, .. } => match result {
                 Ok((path, change)) => {
-                    if matches!(self.dialogs.last(), Some(Dialog::New(_))) {
-                        self.dialogs.pop();
-                    }
                     self.record(format!("create “{}”", display_name(&path)), vec![change]);
+                    if let Some(waiting) = self.waiting_new() {
+                        self.dialogs.remove(waiting);
+                        if let Some(Dialog::Choose(_)) =
+                            waiting.checked_sub(1).and_then(|at| self.dialogs.get(at))
+                        {
+                            if let Some(parent) = path.parent() {
+                                self.reload_showing(&[parent.to_path_buf()], &[]);
+                            }
+                            self.dialog_message(DialogMessage::ChooseFolder(path));
+                            return;
+                        }
+                    }
                     self.show_new(pane, &path);
                 }
-                Err(failure) => match self.dialogs.last_mut() {
-                    Some(Dialog::New(new)) => new.problem = Some(failure.text),
-                    _ => self.toast(ToastKind::Error, failure.text),
-                },
+                Err(failure) => {
+                    let waiting = self.waiting_new();
+                    match waiting.and_then(|waiting| self.dialogs.get_mut(waiting)) {
+                        Some(Dialog::New(new)) => {
+                            new.busy = false;
+                            new.problem = Some(failure.text);
+                            self.effects.push(Effect::Focus(ids::dialog()));
+                        }
+                        _ => self.toast(ToastKind::Error, failure.text),
+                    }
+                }
             },
             Loaded::Renamed(pane, result) => match result {
                 Ok((path, change)) => {
+                    let moved_on = self.find_pane(pane).is_some_and(|pane| {
+                        let old = match &change {
+                            Change::Moved { from, .. } => pane.selection.contains(from),
+                            _ => true,
+                        };
+                        !pane.selection.is_empty() && !old
+                    });
                     self.record(format!("rename to “{}”", display_name(&path)), vec![change]);
-                    self.show_new(pane, &path);
+                    match path.parent() {
+                        Some(parent) if moved_on => {
+                            self.reload_showing(&[parent.to_path_buf()], &[]);
+                        }
+                        _ => self.show_new(pane, &path),
+                    }
                 }
                 Err(failure) => self.toast(ToastKind::Error, failure.text),
             },
@@ -413,15 +489,12 @@ impl App {
                 }
                 Err(failure) => self.toast(ToastKind::Error, failure.text),
             },
+            Loaded::NoApplication(paths) => self.open_with(paths),
             Loaded::Launched(result) => {
-                if result.is_err() {
-                    self.sidebar.busy.clear();
-                }
                 self.report(result);
             }
             Loaded::Saved(result) => self.report(result),
             Loaded::Notice(text) => {
-                self.sidebar.busy.clear();
                 self.toast(ToastKind::Info, text);
                 self.effects.push(Effect::LoadDevices);
             }
@@ -438,7 +511,17 @@ impl App {
         }
     }
 
+    fn waiting_new(&self) -> Option<usize> {
+        self.dialogs
+            .iter()
+            .rposition(|dialog| matches!(dialog, Dialog::New(new) if new.busy))
+    }
+
     fn connect_failed(&mut self, uri: String, failure: Failure) {
+        if failure.kind == FailureKind::Cancelled {
+            self.forget_connecting();
+            return;
+        }
         let asks = matches!(
             failure.kind,
             FailureKind::PasswordNeeded | FailureKind::WrongPassword
@@ -451,8 +534,12 @@ impl App {
         let connect = self.connect_dialog(uri);
         if asks {
             connect.ask_credentials = true;
-            connect.problem = (failure.kind == FailureKind::WrongPassword)
-                .then(|| "The user name or password is wrong".to_string());
+            connect.problem = if std::mem::take(&mut connect.credentials.anonymous) {
+                Some("This server does not accept guests".to_string())
+            } else {
+                (failure.kind == FailureKind::WrongPassword)
+                    .then(|| "The user name or password is wrong".to_string())
+            };
             self.effects.push(Effect::Focus(ids::dialog_secret()));
         } else {
             connect.problem = Some(failure.text);

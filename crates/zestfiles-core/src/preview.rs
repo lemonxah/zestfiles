@@ -1,3 +1,4 @@
+use crate::view::natural_key;
 use crate::{Control, Entry, Error, IoContext, Kind, Result, archive, process, thumbs};
 use exif::{In, Tag, Value};
 use flate2::read::GzDecoder;
@@ -83,7 +84,7 @@ fn read_file(entry: &Entry, control: &Control) -> Result<Preview> {
             ),
         });
     } else if is_archive(mime) {
-        return archive_preview(archive::list(&path, None, control));
+        return archive_preview(archive::inspect(&path, None, control));
     }
     let mut head = Vec::new();
     file.take(TEXT_LIMIT as u64 + 1)
@@ -202,7 +203,7 @@ fn is_archive(mime: &str) -> bool {
 fn read_folder(path: &Path, control: &Control) -> Result<Content> {
     let mut names: Vec<String> = Vec::new();
     let mut total = 0;
-    let order = |name: &String| (name.starts_with('.'), name.to_lowercase(), name.clone());
+    let order = |name: &String| (name.starts_with('.'), natural_key(name, false));
     for item in fs::read_dir(path).at(path)? {
         control.check()?;
         names.push(item.at(path)?.file_name().to_string_lossy().into_owned());
@@ -217,12 +218,21 @@ fn read_folder(path: &Path, control: &Control) -> Result<Content> {
     Ok(Content::Folder { names, total })
 }
 
-fn archive_preview(listing: Result<Vec<archive::Item>>) -> Result<Preview> {
+fn archive_preview(listing: Result<archive::Listing>) -> Result<Preview> {
     match listing {
-        Ok(mut items) => {
+        Ok(archive::Listing {
+            mut items,
+            encrypted,
+        }) => {
             let total = items.len();
             items.truncate(ITEM_LIMIT);
-            Ok(Content::Archive { items, total }.into())
+            Ok(Preview {
+                content: Content::Archive { items, total },
+                details: encrypted
+                    .then(|| detail("Encrypted", "Yes"))
+                    .into_iter()
+                    .collect(),
+            })
         }
         Err(Error::Cancelled) => Err(Error::Cancelled),
         Err(Error::PasswordNeeded | Error::WrongPassword) => Ok(Preview {
@@ -1207,7 +1217,11 @@ mod tests {
             modified: None,
             is_dir: false,
         };
-        let preview = archive_preview(Ok((0..450).map(item).collect())).unwrap();
+        let preview = archive_preview(Ok(archive::Listing {
+            items: (0..450).map(item).collect(),
+            encrypted: false,
+        }))
+        .unwrap();
         let Content::Archive { items, total } = preview.content else {
             panic!("no archive");
         };

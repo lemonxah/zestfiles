@@ -803,9 +803,8 @@ fn resolves_local_names(nsswitch: &str) -> bool {
 
 pub fn discover(control: &Control) -> Result<Vec<Host>> {
     control.check()?;
-    let Some(program) = process::find_program("avahi-browse") else {
-        return Ok(Vec::new());
-    };
+    let program = process::find_program("avahi-browse")
+        .ok_or_else(|| Error::MissingProgram("avahi-browse".into()))?;
     let by_name =
         resolves_local_names(&fs::read_to_string("/etc/nsswitch.conf").unwrap_or_default());
     discover_with(

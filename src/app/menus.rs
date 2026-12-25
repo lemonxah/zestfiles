@@ -241,7 +241,7 @@ impl App {
         if files {
             entries.push(self.open_with_menu(selected));
         }
-        if one && folders {
+        if one && (folders || pane.folder().is_some()) {
             entries.push(self.entry_as(Command::OpenTerminal, "Open terminal here"));
         }
         if one && let Some(entry) = selected.first() {
@@ -771,14 +771,17 @@ impl App {
                         "media-eject",
                         SidebarMessage::Unmount(device.clone()),
                     )
-                    .when(mounted && !device.system),
+                    .when(self.can_unmount(device)),
                 );
                 if device.ejectable {
-                    entries.push(sidebar(
-                        "Eject",
-                        "media-eject",
-                        SidebarMessage::Eject(device.clone()),
-                    ));
+                    entries.push(
+                        sidebar(
+                            "Eject",
+                            "media-eject",
+                            SidebarMessage::Eject(device.clone()),
+                        )
+                        .when(self.can_eject(device)),
+                    );
                 }
             }
             SidebarItem::Share(share) => {
@@ -814,6 +817,18 @@ impl App {
                 ));
             }
             SidebarItem::Tag(_) => {}
+            SidebarItem::Folder(folder) => {
+                let uri = places::Bookmark::for_path(folder).uri;
+                let known = self.sidebar.bookmarks.iter().any(|known| known.uri == uri);
+                entries.push(
+                    sidebar(
+                        "Add bookmark",
+                        "bookmark-new",
+                        SidebarMessage::AddBookmark(folder.clone()),
+                    )
+                    .when(!known),
+                );
+            }
         }
         entries
     }

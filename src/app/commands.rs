@@ -9,6 +9,7 @@ use super::{App, ToastKind, ids, keys};
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 use iced::{Point, Rectangle};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use zestfiles_core::archive::Destination;
@@ -16,7 +17,18 @@ use zestfiles_core::config::{Section, ViewMode};
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
 use zestfiles_core::properties::Totals;
-use zestfiles_core::{Control, Entry};
+use zestfiles_core::{Control, Entry, Kind, thumbs};
+
+fn locked(entries: &[Entry]) -> Option<String> {
+    let user = std::fs::metadata("/proc/self").map_or(u32::MAX, |process| process.uid());
+    if entries.iter().any(Entry::is_symlink) {
+        Some("Links have no permissions of their own. These belong to the target.".into())
+    } else if user != 0 && entries.iter().any(|entry| entry.uid != user) {
+        Some("Only the owner can change the permissions.".into())
+    } else {
+        None
+    }
+}
 
 impl App {
     pub fn command(&mut self, command: Command) {
@@ -26,7 +38,16 @@ impl App {
             Command::OpenInNewTab => self.open_selected(OpenIn::NewTab),
             Command::OpenInNewWindow => self.open_selected(OpenIn::NewWindow),
             Command::OpenInOtherPane => self.open_selected(OpenIn::OtherPane),
-            Command::OpenWith => self.open_with(),
+            Command::OpenWith => {
+                let paths = self
+                    .pane()
+                    .selected()
+                    .into_iter()
+                    .filter(|entry| !entry.is_dir())
+                    .map(|entry| entry.path.clone())
+                    .collect();
+                self.open_with(paths);
+            }
             Command::OpenTerminal => {
                 let folder = self.terminal_folder();
                 self.effects.push(Effect::Terminal(
@@ -142,9 +163,14 @@ impl App {
                     self.start_job(JobSpec::Restore(items));
                 }
             }
-            Command::EmptyTrash => self.dialogs.push(Dialog::Confirm(Confirm::EmptyTrash)),
+            Command::EmptyTrash => {
+                self.sidebar.trash_items = None;
+                self.effects.push(Effect::CountTrash);
+                self.dialogs.push(Dialog::Confirm(Confirm::EmptyTrash));
+            }
             Command::Undo => match self.journal.take_undo() {
                 Some(record) => {
+                    self.withdraw_undo();
                     self.start_job(JobSpec::Undo(Box::new(record)));
                 }
                 None => self.toast(ToastKind::Info, "Nothing to undo"),
@@ -265,13 +291,8 @@ impl App {
     }
 
     fn menu_point(&self) -> Point {
-        let sidebar = if self.config.interface.sidebar {
-            self.config.interface.sidebar_width
-        } else {
-            0.0
-        };
-        let origin = Point::new(sidebar, self.top_height());
         let pane = self.pane();
+        let origin = pane.origin;
         pane.selection
             .cursor()
             .filter(|path| pane.selection.contains(path))
@@ -280,7 +301,7 @@ impl App {
             .map_or(origin, |rect: Rectangle| {
                 Point::new(
                     origin.x + rect.center_x(),
-                    origin.y + (rect.center_y() - pane.offset).max(0.0),
+                    origin.y + (rect.center_y() - pane.offset).clamp(0.0, pane.viewport.height),
                 )
             })
     }
@@ -321,7 +342,8 @@ impl App {
         let paths: Vec<PathBuf> = entries.iter().map(|entry| entry.path.clone()).collect();
         self.effects
             .push(Effect::Totals(paths, self.dialog_control.clone()));
-        let mut opens_with = None;
+        self.effects
+            .push(Effect::Facts(entries.clone(), self.dialog_control.clone()));
         if let [entry] = entries.as_slice()
             && !entry.is_dir()
         {
@@ -329,13 +351,16 @@ impl App {
                 Box::new(entry.clone()),
                 self.dialog_control.clone(),
             ));
-            opens_with = self
-                .apps
-                .default_for(&entry.mime)
-                .map(|app| app.name.clone());
         }
-        self.dialogs.push(Dialog::Properties(Box::new(Properties {
+        let mime = entries
+            .first()
+            .map(|entry| entry.mime.to_string())
+            .filter(|mime| entries.iter().all(|entry| *entry.mime == **mime));
+        let mut properties = Properties {
             mode: entries.first().map_or(0, |entry| entry.mode),
+            touched: 0,
+            octal: String::new(),
+            locked: locked(&entries),
             entries,
             page: PropertiesPage::General,
             totals: Totals::default(),
@@ -345,9 +370,41 @@ impl App {
             checksum_progress: None,
             expected: String::new(),
             details: Vec::new(),
-            opens_with,
+            facts: None,
+            mime,
+            applications: Vec::new(),
+            opens_with: None,
             problem: None,
-        })));
+        };
+        properties.show_octal();
+        self.dialogs.push(Dialog::Properties(Box::new(properties)));
+        self.refresh_applications();
+    }
+
+    pub(super) fn refresh_applications(&mut self) {
+        let apps = self.apps.clone();
+        let Some(properties) = self.properties() else {
+            return;
+        };
+        let opened = properties
+            .entries
+            .iter()
+            .all(|entry| entry.kind == Kind::File);
+        let Some(mime) = properties.mime.as_deref().filter(|_| opened) else {
+            return;
+        };
+        let fitting = apps.for_mime(mime);
+        properties.opens_with = apps.default_for(mime).map(|app| app.id.clone());
+        properties.applications = fitting
+            .iter()
+            .copied()
+            .chain(
+                apps.visible()
+                    .into_iter()
+                    .filter(|app| fitting.iter().all(|known| known.id != app.id)),
+            )
+            .map(|app| (app.id.clone(), app.name.clone()))
+            .collect();
     }
 
     fn cancel(&mut self) {
@@ -412,6 +469,8 @@ impl App {
                 Key::Named(Named::Tab) => {
                     self.effects.push(Effect::FocusNext(!modifiers.shift()));
                 }
+                Key::Named(Named::ArrowUp) => self.dialog_message(DialogMessage::Step(-1)),
+                Key::Named(Named::ArrowDown) => self.dialog_message(DialogMessage::Step(1)),
                 _ => {}
             }
             return;
@@ -514,35 +573,55 @@ impl App {
     }
 
     pub(super) fn refresh_preview(&mut self) {
-        if !self.config.interface.preview {
-            self.preview_path = None;
-            return;
-        }
-        let selected = self.pane().selected();
-        let entry = match selected.as_slice() {
-            [entry] => Some((*entry).clone()),
+        let entry = match self.pane().selected().as_slice() {
+            [entry] if self.config.interface.preview => Some((*entry).clone()),
             _ => None,
         };
-        let path = entry.as_ref().map(|entry| entry.path.clone());
-        if path == self.preview_path {
+        let wanted = entry
+            .as_ref()
+            .map(|entry| (entry.path.clone(), entry.modified, entry.size));
+        if wanted == self.preview_of {
             return;
         }
         self.preview_control.cancel();
         self.preview_control = Control::default();
-        self.preview_path = path;
-        self.preview = None;
+        self.preview_picture = None;
+        if !entry
+            .as_ref()
+            .is_some_and(|entry| self.previews(&entry.path))
+        {
+            self.preview = None;
+            self.preview_since = self.now;
+        }
+        self.preview_of = wanted;
         if let Some(entry) = entry {
-            let wanted = self.config.view.thumbnails
-                && !self.thumbs.contains_key(&entry.path)
-                && self.env.thumbnailer.supports(&entry.mime);
-            if wanted {
-                self.thumbs_stale = true;
-            }
+            let picture = self.preview_size(&entry);
             self.effects.push(Effect::Preview(
                 Box::new(entry),
+                picture,
                 self.preview_control.clone(),
             ));
         }
+    }
+
+    pub(super) fn previews(&self, path: &Path) -> bool {
+        self.preview_of
+            .as_ref()
+            .is_some_and(|(wanted, _, _)| wanted == path)
+    }
+
+    pub fn awaits_preview(&self) -> bool {
+        self.preview_of.is_some() && self.preview.is_none()
+    }
+
+    fn preview_size(&self, entry: &Entry) -> Option<thumbs::Size> {
+        let view = &self.config.view;
+        let fits = entry.size > 0 && entry.size <= view.thumbnail_limit_mb.saturating_mul(1 << 20);
+        let near = view.remote_thumbnails || !zestfiles_core::network::is_remote(&entry.path);
+        (fits && near && !entry.is_dir() && self.env.thumbnailer.supports(&entry.mime)).then(|| {
+            let width = self.panels().preview * self.config.appearance.scale;
+            thumbs::Size::for_pixels(width.ceil() as u32)
+        })
     }
 
     pub fn toggle_section(&mut self, section: Section) {

@@ -1,25 +1,27 @@
 use crate::app::effect::{Effect, Emit, Env, Runtime};
 use crate::app::message::{DragMessage, DropZone, Message};
 use crate::app::{App, Start, ids};
+use crate::drag_icon;
+use crate::native_drag::NativeDrag;
 use crate::ui;
-use iced::advanced::widget::operation::scrollable::AbsoluteOffset;
-use iced::futures::StreamExt;
+use iced::advanced::widget::{self, operation::scrollable::AbsoluteOffset};
 use iced::futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key};
 use iced::widget::{Id, operation, selector};
 use iced::{Event, Rectangle, Size, Subscription, Task, event, window};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use zestfiles_core::config::Config;
 use zestfiles_core::session::Session;
 
 pub struct Shell {
     pub app: App,
     runtime: Runtime,
+    drag: NativeDrag,
 }
 
-pub fn translate(event: &Event, status: event::Status) -> Option<Message> {
+pub fn translate(event: &Event, status: event::Status, id: window::Id) -> Option<Message> {
     match event {
         Event::Keyboard(keyboard::Event::KeyPressed {
             key,
@@ -38,6 +40,7 @@ pub fn translate(event: &Event, status: event::Status) -> Option<Message> {
         Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
             Some(Message::Modifiers(*modifiers))
         }
+        Event::Window(window::Event::Opened { .. }) => Some(Message::Opened(id)),
         Event::Window(window::Event::Resized(size)) => Some(Message::Resized(*size)),
         Event::Window(window::Event::Focused) => Some(Message::Focused(true)),
         Event::Window(window::Event::Unfocused) => Some(Message::Focused(false)),
@@ -83,19 +86,22 @@ impl Shell {
         let env = Arc::new(env);
         let runtime = Runtime::new(env.clone(), emit);
         let app = App::new(env, config, session, start);
-        (Self { app, runtime }, receiver)
+        let drag = NativeDrag::default();
+        drag.set_scale(app.config.appearance.scale);
+        (Self { app, runtime, drag }, receiver)
     }
 
     pub fn begin(&mut self, receiver: UnboundedReceiver<Message>) -> Task<Message> {
-        Task::batch([
-            Task::stream(receiver.map(|message| message)),
-            self.perform(),
-        ])
+        Task::batch([Task::stream(receiver), self.perform()])
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        if let Message::Opened(id) = message {
+            return self.drag.connect(id, self.runtime.emit.clone());
+        }
         self.app.now = Instant::now();
         self.app.handle(message);
+        self.drag.set_scale(self.app.config.appearance.scale);
         self.perform()
     }
 
@@ -112,8 +118,7 @@ impl Shell {
     fn perform_one(&mut self, effect: Effect) -> Task<Message> {
         match effect {
             Effect::Focus(id) => operation::focus(id),
-            Effect::FocusNext(true) => operation::focus_next(),
-            Effect::FocusNext(false) => operation::focus_previous(),
+            Effect::FocusNext(forward) => widget::operate(ui::focus::step(forward)),
             Effect::SelectText(id, usize::MAX) => {
                 operation::focus(id.clone()).chain(operation::select_all(id))
             }
@@ -122,6 +127,13 @@ impl Shell {
             }
             Effect::Scroll(pane, offset) => operation::scroll_to(
                 ids::files(pane),
+                AbsoluteOffset {
+                    x: None,
+                    y: Some(offset),
+                },
+            ),
+            Effect::ScrollTo(id, offset) => operation::scroll_to(
+                id,
                 AbsoluteOffset {
                     x: None,
                     y: Some(offset),
@@ -138,8 +150,23 @@ impl Shell {
                     dropped: dropped.clone(),
                 })
             }),
-            Effect::StartDrag(_) | Effect::AcceptDrop(_) => Task::none(),
-            Effect::Exit => iced::exit(),
+            Effect::StartDrag(paths) => {
+                let picture = drag_icon::picture(&self.app, &paths);
+                if self.drag.start(&paths, picture) {
+                    Task::none()
+                } else {
+                    Task::done(Message::Drag(DragMessage::Refused))
+                }
+            }
+            Effect::AcceptDrop(action) => {
+                self.drag.accept(action);
+                Task::none()
+            }
+            Effect::Exit => {
+                self.runtime.finish();
+                self.drag.disconnect();
+                iced::exit()
+            }
             effect => {
                 self.runtime.run(effect);
                 Task::none()
@@ -152,14 +179,12 @@ impl Shell {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        let events = event::listen_with(|event, status, _| translate(&event, status));
-        if self.app.needs_tick() {
-            Subscription::batch([
-                events,
-                iced::time::every(Duration::from_millis(250)).map(|_| Message::Tick),
-            ])
-        } else {
-            events
+        let events = event::listen_with(|event, status, id| translate(&event, status, id));
+        match self.app.tick_every() {
+            Some(every) => {
+                Subscription::batch([events, iced::time::every(every).map(|_| Message::Tick)])
+            }
+            None => events,
         }
     }
 }
@@ -170,7 +195,6 @@ pub fn run(start: Start) -> iced::Result {
         .unwrap_or_else(|error| (Config::default(), vec![error.to_string()]));
     let session = zestfiles_core::session::load(&env.session_file);
     let size = Size::new(session.width, session.height);
-    let transparent = config.appearance.opacity < 1.0;
     let first = Mutex::new(Some((env, config, session, start, warnings)));
 
     iced::application(
@@ -210,7 +234,7 @@ pub fn run(start: Start) -> iced::Result {
     .window(window::Settings {
         size,
         min_size: Some(Size::new(420.0, 300.0)),
-        transparent,
+        transparent: true,
         exit_on_close_request: false,
         platform_specific: window::settings::PlatformSpecific {
             application_id: "zestfiles".into(),

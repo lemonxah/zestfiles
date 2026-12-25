@@ -1,0 +1,23 @@
+[Desktop Entry]
+Type=Application
+Name=Zestfiles
+GenericName=File browser
+Comment=Browse, copy, rename and archive files
+Exec=zestfiles %U
+TryExec=zestfiles
+Icon=zestfiles
+Terminal=false
+Categories=System;FileTools;FileManager;
+Keywords=files;folders;directory;file manager;explorer;disk;network;trash;
+MimeType=inode/directory;x-scheme-handler/trash;x-scheme-handler/smb;x-scheme-handler/sftp;x-scheme-handler/nfs;x-scheme-handler/ftp;x-scheme-handler/ftps;x-scheme-handler/dav;x-scheme-handler/davs;
+StartupNotify=false
+StartupWMClass=zestfiles
+Actions=new-window;trash;
+
+[Desktop Action new-window]
+Name=New window
+Exec=zestfiles --new-window
+
+[Desktop Action trash]
+Name=Trash
+Exec=zestfiles trash:

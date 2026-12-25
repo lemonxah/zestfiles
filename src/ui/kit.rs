@@ -19,7 +19,7 @@ pub const SMALL: f32 = 0.86;
 pub const CONTROL_HEIGHT: f32 = 32.0;
 
 pub fn nothing<'a>() -> Element<'a> {
-    space().width(0).height(0).into()
+    space().into()
 }
 
 pub fn fade(colour: Color, amount: f32) -> Color {
@@ -36,6 +36,32 @@ pub fn mix(first: Color, second: Color, amount: f32) -> Color {
         g: blend(first.g, second.g),
         b: blend(first.b, second.b),
         a: blend(first.a, second.a),
+    }
+}
+
+pub fn tag_colour(style: Style, tag: &str) -> Color {
+    let hue = match tag.to_lowercase().as_str() {
+        "red" => 0.0,
+        "orange" => 28.0,
+        "yellow" => 50.0,
+        "green" => 125.0,
+        "blue" => 215.0,
+        "purple" => 280.0,
+        "grey" | "gray" => return style.muted,
+        _ => return style.accent,
+    };
+    let Color { r, g, b, a } = style.danger;
+    let (most, least) = (r.max(g).max(b), r.min(g).min(b));
+    let part = |offset: f32| {
+        let turn = (hue / 60.0_f32 + offset).rem_euclid(6.0);
+        let share = (2.0 - (turn - 3.0).abs()).clamp(0.0, 1.0);
+        least + (most - least) * share
+    };
+    Color {
+        r: part(3.0),
+        g: part(1.0),
+        b: part(5.0),
+        a,
     }
 }
 
@@ -280,9 +306,14 @@ pub fn hint<'a>(
 ) -> Tooltip<'a, Message> {
     tooltip(
         content,
-        container(small(style, text).color(style.text))
-            .padding([4, 8])
-            .style(move |_| panel(style)),
+        container(
+            small(style, text)
+                .color(style.text)
+                .wrapping(Wrapping::WordOrGlyph),
+        )
+        .padding([4, 8])
+        .max_width(480)
+        .style(move |_| panel(style)),
         position,
     )
     .gap(4)
@@ -403,7 +434,7 @@ pub fn check<'a>(
                     color: if on || hovered {
                         style.accent
                     } else {
-                        style.border
+                        fade(style.text, 0.3)
                     },
                     width: 1.0,
                     radius: Radius::from(style.radius.min(5.0)),
@@ -432,7 +463,7 @@ pub fn switch<'a>(style: Style, on: bool, change: impl Fn(bool) -> Message + 'a)
                 }),
                 background_border_width: 0.0,
                 background_border_color: Color::TRANSPARENT,
-                foreground: Background::Color(if on { style.accent_text } else { style.text }),
+                foreground: Background::Color(if on { style.accent_text } else { style.muted }),
                 foreground_border_width: 0.0,
                 foreground_border_color: Color::TRANSPARENT,
                 text_color: Some(style.text),
@@ -452,7 +483,34 @@ pub fn choice<'a, T>(
 where
     T: ToString + PartialEq + Clone + 'a,
 {
-    pick_list(options, selected, change)
+    picker(style, options, selected, change, Length::Shrink)
+}
+
+pub fn wide_choice<'a, T>(
+    style: Style,
+    options: Vec<T>,
+    selected: Option<T>,
+    change: impl Fn(T) -> Message + 'a,
+) -> Element<'a>
+where
+    T: ToString + PartialEq + Clone + 'a,
+{
+    picker(style, options, selected, change, Length::Fill)
+}
+
+fn picker<'a, T>(
+    style: Style,
+    options: Vec<T>,
+    selected: Option<T>,
+    change: impl Fn(T) -> Message + 'a,
+    width: Length,
+) -> Element<'a>
+where
+    T: ToString + PartialEq + Clone + 'a,
+{
+    let label = selected.as_ref().map(ToString::to_string);
+    let list = pick_list(options, selected, change)
+        .width(width)
         .text_size(style.size)
         .font(style.font)
         .padding([6, 10])
@@ -482,8 +540,8 @@ where
                 offset: Vector::new(0.0, 4.0),
                 blur_radius: 16.0,
             },
-        })
-        .into()
+        });
+    Element::new(super::choice::Choice::new(list, label))
 }
 
 pub fn range<'a>(

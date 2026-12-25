@@ -5,7 +5,7 @@ fn main() -> ExitCode {
     let current = std::env::current_dir().unwrap_or_else(|_| "/".into());
     let arguments = std::env::args_os()
         .skip(1)
-        .map(|argument| argument.to_string_lossy().into_owned());
+        .map(|argument| cli::text(argument, &current));
     match cli::parse(arguments, &current) {
         Run::Print(text) => {
             print!("{text}");

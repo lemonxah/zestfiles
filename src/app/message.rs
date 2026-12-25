@@ -4,6 +4,7 @@ use crate::app::pane::SearchForm;
 use crate::ui::pointer::Pointer;
 use iced::keyboard::{Key, Modifiers};
 use iced::{Point, Rectangle, Size};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use zestfiles_core::apps::Apps;
@@ -79,6 +80,7 @@ pub enum Message {
     Resized(Size),
     Focused(bool),
     CloseRequested,
+    Opened(iced::window::Id),
     CloseNow,
     Tick,
     Go(OpenIn, Location),
@@ -104,6 +106,7 @@ pub enum Message {
     Job(JobId, JobMessage),
     Drag(DragMessage),
     CloseToast(u64),
+    ToastAction(u64),
     Configure(Box<Config>),
     Loaded(Loaded),
 }
@@ -125,6 +128,8 @@ pub enum PaneMessage {
     Tags(Generation, Vec<(PathBuf, Vec<String>)>),
     Pointer(Pointer),
     Scrolled { offset: f32, viewport: Size },
+    Placed(Rectangle),
+    Slow(Generation),
     Zoom(i32),
     SetZoom(u32),
     SetMode(ViewMode),
@@ -177,11 +182,13 @@ pub enum SidebarItem {
     Share(Share),
     Host(Host),
     Tag(String),
+    Folder(PathBuf),
 }
 
 #[derive(Clone, Debug)]
 pub enum SidebarMessage {
     Open(OpenIn, SidebarItem),
+    OpenBehind(SidebarItem),
     Menu(SidebarItem, Point),
     ToggleSection(Section),
     HidePlace(String),
@@ -201,7 +208,6 @@ pub enum SidebarMessage {
     ResizeDone,
     PreviewResized(f32),
     TreeToggle(PathBuf),
-    TreeOpen(PathBuf),
 }
 
 #[derive(Clone, Debug)]
@@ -246,21 +252,36 @@ pub enum DropZone {
     Bookmarks,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum Dropped {
+    Files(Vec<PathBuf>, DropAction),
+    Text(String),
+}
+
 #[derive(Clone, Debug)]
 pub enum DragMessage {
     Ready,
+    Refused,
     Motion(Point),
+    Files {
+        paths: Vec<PathBuf>,
+        copy_only: bool,
+    },
     Leave,
     Drop {
         point: Point,
         paths: Vec<PathBuf>,
         action: DropAction,
     },
+    DropText {
+        point: Point,
+        text: String,
+    },
     Finished(Option<DropAction>),
     Located {
         point: Point,
         zones: Vec<(DropZone, Rectangle)>,
-        dropped: Option<(Vec<PathBuf>, DropAction)>,
+        dropped: Option<Dropped>,
     },
     Perform {
         action: DropAction,
@@ -273,15 +294,18 @@ pub enum DragMessage {
 pub enum Loaded {
     Changed(Vec<PathBuf>),
     Config(Result<(Box<Config>, Vec<String>), Failure>),
+    ConfigSaved(Box<Config>, Result<(), Failure>),
     Theme(Box<Theme>, Option<String>),
     Icons(Arc<IconTheme>),
     Apps(Arc<Apps>),
     Places {
-        bookmarks: Vec<Bookmark>,
+        bookmarks: Result<Vec<Bookmark>, Failure>,
         trash_empty: bool,
     },
+    MissingPlaces(HashSet<PathBuf>),
     Devices(Vec<(Device, Option<Usage>)>),
     Shares(Vec<Share>),
+    Settled(PathBuf),
     Hosts(Vec<Host>),
     Tree(PathBuf, Vec<(PathBuf, String)>),
     Thumbnail {
@@ -289,12 +313,14 @@ pub enum Loaded {
         thumbnail: Option<PathBuf>,
     },
     Preview(PathBuf, Box<Preview>),
+    PreviewPicture(PathBuf, iced::widget::image::Handle),
     Clipboard {
         pane: PaneId,
         link: bool,
         contents: Result<Option<Contents>, Failure>,
     },
     ClipboardChanged,
+    TrashCounted(usize),
     Arrived(OpenIn, Result<Location, Failure>),
     ConnectFailed {
         uri: String,
@@ -317,6 +343,7 @@ pub enum Loaded {
     },
     Renamed(PaneId, Result<(PathBuf, Change), Failure>),
     BulkRenamed(Result<Vec<Change>, Failure>),
+    NoApplication(Vec<PathBuf>),
     Launched(Result<(), Failure>),
     Saved(Result<(), Failure>),
     Notice(String),

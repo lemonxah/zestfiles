@@ -1,3 +1,4 @@
+use chrono::format::{Item, StrftimeItems};
 use chrono::{DateTime, Datelike, Local, TimeDelta, TimeZone, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 use std::fmt::{Display, Write};
@@ -81,6 +82,10 @@ pub(crate) fn utc(time: SystemTime) -> Option<DateTime<Utc>> {
         }
     };
     DateTime::from_timestamp(seconds, nanos).filter(|time| time.year().abs() < 10_000)
+}
+
+pub fn is_date_format(format: &str) -> bool {
+    !StrftimeItems::new(format).any(|item| matches!(item, Item::Error))
 }
 
 pub fn date(time: SystemTime, style: &DateStyle, now: SystemTime) -> String {
@@ -453,6 +458,16 @@ mod tests {
         }
         let before = UNIX_EPOCH - Duration::from_millis(1500);
         assert_eq!(utc(before).unwrap().timestamp_millis(), -1500);
+    }
+
+    #[test]
+    fn date_formats_are_checked() {
+        for format in ["", "%Y-%m-%d", "%d.%m.%Y %H:%M", "plain", "100%%"] {
+            assert!(is_date_format(format), "{format}");
+        }
+        for format in ["%", "%Y-%", "%Q"] {
+            assert!(!is_date_format(format), "{format}");
+        }
     }
 
     #[test]

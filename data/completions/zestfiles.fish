@@ -1,0 +1,7 @@
+complete -c zestfiles -s n -l new-window -d 'Do not restore the last session'
+complete -c zestfiles -s s -l select -r -F -d 'Open the folder of a path and select it'
+complete -c zestfiles -s p -l properties -r -F -d 'Show the properties of a path'
+complete -c zestfiles -l service -f -d 'Answer org.freedesktop.FileManager1 on the session bus'
+complete -c zestfiles -s h -l help -f -d 'Print the help text'
+complete -c zestfiles -s V -l version -f -d 'Print the version'
+complete -c zestfiles -a 'trash: recent: network:' -d 'Place'

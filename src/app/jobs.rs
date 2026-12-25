@@ -21,6 +21,8 @@ pub struct Job {
     answer: Sender<Answer>,
 }
 
+const QUIET: Duration = Duration::from_secs(2);
+
 impl Job {
     pub fn new(id: JobId, title: String, spec: JobSpec, now: Instant) -> (Self, Answers) {
         let (answer, answers) = channel();
@@ -64,19 +66,24 @@ impl Job {
         self.samples.clear();
     }
 
-    pub fn speed(&self) -> Option<u64> {
+    pub fn speed(&self, now: Instant) -> Option<u64> {
         let (first, start) = self.samples.front()?;
         let (last, end) = self.samples.back()?;
+        let last = if now.saturating_duration_since(*last) > QUIET {
+            now
+        } else {
+            *last
+        };
         let elapsed = last.duration_since(*first).as_secs_f64();
         (elapsed > 0.4 && end > start).then(|| ((end - start) as f64 / elapsed) as u64)
     }
 
-    pub fn remaining(&self) -> Option<Duration> {
+    pub fn remaining(&self, now: Instant) -> Option<Duration> {
         let left = self
             .progress
             .total_bytes
             .checked_sub(self.progress.done_bytes)?;
-        let speed = self.speed().filter(|speed| *speed > 0)?;
+        let speed = self.speed(now).filter(|speed| *speed > 0)?;
         Some(Duration::from_secs(left / speed))
     }
 
@@ -121,7 +128,14 @@ impl JobSpec {
             Self::Extract { archive, .. } => format!("Extract “{}”", name(archive)),
             Self::Compress { target, .. } => format!("Create “{}”", name(target)),
             Self::Gather { name, .. } => format!("Move to new folder “{name}”"),
-            Self::Mode { paths, .. } => format!("Change permissions of {}", count(paths)),
+            Self::Mode(changes) => format!(
+                "Change permissions of {}",
+                zestfiles_core::format::count(
+                    changes.iter().map(|change| change.paths.len()).sum(),
+                    "item",
+                    "items"
+                )
+            ),
             Self::Undo(record) => format!("Undo {}", record.label),
             Self::Redo(record) => format!("Redo {}", record.label),
         }
@@ -147,8 +161,9 @@ mod tests {
     #[test]
     fn speed_and_time_left_come_from_recent_samples() {
         let start = Instant::now();
+        let end = start + Duration::from_secs(19);
         let mut job = job(start);
-        assert_eq!(job.speed(), None);
+        assert_eq!(job.speed(start), None);
         for second in 0..20 {
             let rate = if second < 10 { 1 } else { 100 };
             job.update(
@@ -156,8 +171,11 @@ mod tests {
                 start + Duration::from_secs(second),
             );
         }
-        assert_eq!(job.speed(), Some(100));
-        assert_eq!(job.remaining(), Some(Duration::from_secs(9)));
+        assert_eq!(job.speed(end), Some(100));
+        assert_eq!(job.remaining(end), Some(Duration::from_secs(9)));
+        let later = end + Duration::from_secs(100);
+        assert!(job.speed(later).unwrap() < 10);
+        assert!(job.remaining(later).unwrap() > Duration::from_secs(90));
     }
 
     #[test]
@@ -165,9 +183,10 @@ mod tests {
         let start = Instant::now();
         let mut job = job(start);
         job.update(bytes(10, 100), start);
-        job.update(bytes(10, 100), start + Duration::from_secs(2));
-        assert_eq!(job.speed(), None);
-        assert_eq!(job.remaining(), None);
+        let end = start + Duration::from_secs(2);
+        job.update(bytes(10, 100), end);
+        assert_eq!(job.speed(end), None);
+        assert_eq!(job.remaining(end), None);
     }
 
     #[test]

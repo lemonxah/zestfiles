@@ -1,14 +1,16 @@
 use crate::app::message::{DropAction, Failure, JobId, PaneId};
 use std::path::PathBuf;
+use std::time::Instant;
 use zestfiles_core::Entry;
 use zestfiles_core::actions::Action;
 use zestfiles_core::archive::{Destination, Format};
-use zestfiles_core::devices::Device;
+use zestfiles_core::devices::{Device, Usage};
 use zestfiles_core::keymap::Command;
-use zestfiles_core::network::{Credentials, Host};
+use zestfiles_core::network::{Credentials, Host, Protocol, Server};
 use zestfiles_core::ops::{Conflict, OnFailure, Resolution};
 use zestfiles_core::properties::{Checksums, Totals};
 use zestfiles_core::rename::{Case, DateSource, Part, Place, Preview, Rule};
+use zestfiles_core::theme::Theme;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Confirm {
@@ -32,6 +34,34 @@ pub struct ChooseFolder {
     pub purpose: ChooseFor,
     pub folder: PathBuf,
     pub folders: Vec<(PathBuf, String)>,
+    pub address: Option<String>,
+    pub listing: bool,
+    pub writable: bool,
+    pub problem: Option<String>,
+}
+
+impl ChooseFolder {
+    pub fn new(purpose: ChooseFor, folder: PathBuf) -> Self {
+        Self {
+            purpose,
+            folder,
+            folders: Vec::new(),
+            address: None,
+            listing: true,
+            writable: true,
+            problem: None,
+        }
+    }
+
+    pub fn ready(&self) -> bool {
+        self.address.is_some() || (self.writable && !self.listing)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Folders {
+    pub list: Vec<(PathBuf, String)>,
+    pub writable: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +79,7 @@ pub struct NewItem {
     pub name: String,
     pub sources: Vec<PathBuf>,
     pub problem: Option<String>,
+    pub busy: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -187,6 +218,26 @@ pub struct BulkRename {
     pub problem: Option<String>,
 }
 
+impl BulkRename {
+    pub fn changes(&self) -> usize {
+        self.previews
+            .iter()
+            .filter(|preview| preview.changed())
+            .count()
+    }
+
+    pub fn problems(&self) -> usize {
+        self.previews
+            .iter()
+            .filter(|preview| preview.problem.is_some())
+            .count()
+    }
+
+    pub fn ready(&self) -> bool {
+        self.problem.is_none() && self.changes() > 0 && self.problems() == 0
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Compress {
     pub sources: Vec<PathBuf>,
@@ -228,6 +279,41 @@ pub struct Connect {
     pub problem: Option<String>,
 }
 
+pub const PROTOCOLS: [(Protocol, &str, &str); 8] = [
+    (Protocol::Smb, "smb", "Windows share"),
+    (Protocol::Sftp, "sftp", "SFTP"),
+    (Protocol::Nfs, "nfs", "NFS"),
+    (Protocol::Ftp, "ftp", "FTP"),
+    (Protocol::Ftps, "ftps", "FTPS"),
+    (Protocol::Dav, "dav", "WebDAV"),
+    (Protocol::Davs, "davs", "WebDAV over HTTPS"),
+    (Protocol::Afp, "afp", "Apple share"),
+];
+
+impl Connect {
+    pub fn protocol(&self) -> Option<Protocol> {
+        let normal = zestfiles_core::network::normalise_uri(&self.uri).ok();
+        let address = normal.as_deref().unwrap_or(&self.uri);
+        let (scheme, _) = address.split_once("://")?;
+        PROTOCOLS
+            .iter()
+            .find(|(_, name, _)| name.eq_ignore_ascii_case(scheme.trim()))
+            .map(|(protocol, _, _)| *protocol)
+    }
+
+    pub fn set_protocol(&mut self, protocol: Protocol) {
+        let Some((_, scheme, _)) = PROTOCOLS.iter().find(|(known, _, _)| *known == protocol) else {
+            return;
+        };
+        let address = self.uri.trim().replace('\\', "/");
+        let rest = address
+            .split_once("://")
+            .map_or(address.as_str(), |(_, rest)| rest)
+            .trim_start_matches('/');
+        self.uri = format!("{scheme}://{rest}");
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct OpenWithDialog {
     pub paths: Vec<PathBuf>,
@@ -236,6 +322,23 @@ pub struct OpenWithDialog {
     pub selected: Option<String>,
     pub make_default: bool,
     pub command: String,
+    pub clicked: Option<(String, Instant)>,
+}
+
+pub fn list_row(font_size: f32) -> f32 {
+    (font_size * 2.3).round()
+}
+
+pub fn conflict_name(conflict: &Conflict, name: &str) -> Result<Option<String>, String> {
+    if name.is_empty() || name == conflict.suggested_name {
+        return Ok(None);
+    }
+    if name == conflict.target.name {
+        return Err("This name is already taken".into());
+    }
+    zestfiles_core::ops::check_name(name)
+        .map(|()| Some(name.to_string()))
+        .map_err(|error| error.to_string())
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -246,6 +349,21 @@ pub enum PropertiesPage {
     Checksums,
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Facts {
+    pub owner: Option<String>,
+    pub group: Option<String>,
+    pub usage: Option<Usage>,
+    pub mime: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModeChange {
+    pub paths: Vec<PathBuf>,
+    pub mode: u32,
+    pub inside: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Properties {
     pub entries: Vec<Entry>,
@@ -253,13 +371,108 @@ pub struct Properties {
     pub totals: Totals,
     pub counting: bool,
     pub mode: u32,
+    pub touched: u32,
+    pub octal: String,
+    pub locked: Option<String>,
     pub recursive: bool,
     pub checksums: Option<Checksums>,
     pub checksum_progress: Option<f32>,
     pub expected: String,
     pub details: Vec<(String, String)>,
+    pub facts: Option<Facts>,
+    pub mime: Option<String>,
+    pub applications: Vec<(String, String)>,
     pub opens_with: Option<String>,
     pub problem: Option<String>,
+}
+
+pub fn octal(mode: u32) -> String {
+    format!("{mode:04o}")
+}
+
+impl Properties {
+    pub fn mode_of(&self, entry: &Entry) -> u32 {
+        (entry.mode & !self.touched) | (self.mode & self.touched)
+    }
+
+    pub fn has(&self, bits: u32) -> Option<bool> {
+        if self.recursive {
+            return Some(self.mode & bits != 0);
+        }
+        let mut found = self
+            .entries
+            .iter()
+            .map(|entry| self.mode_of(entry) & bits != 0);
+        let first = found.next()?;
+        found.all(|other| other == first).then_some(first)
+    }
+
+    pub fn mode_changes(&self) -> Vec<ModeChange> {
+        let mut changes: Vec<ModeChange> = Vec::new();
+        for entry in &self.entries {
+            let inside = self.recursive && entry.is_dir();
+            let mode = if inside {
+                self.mode
+            } else {
+                self.mode_of(entry)
+            };
+            if self.locked.is_some() || (!inside && mode == entry.mode) {
+                continue;
+            }
+            match changes
+                .iter_mut()
+                .find(|change| change.mode == mode && change.inside == inside)
+            {
+                Some(change) => change.paths.push(entry.path.clone()),
+                None => changes.push(ModeChange {
+                    paths: vec![entry.path.clone()],
+                    mode,
+                    inside,
+                }),
+            }
+        }
+        changes
+    }
+
+    pub fn permit(&mut self, bits: u32, on: bool) {
+        self.touched |= bits;
+        self.mode = if on {
+            self.mode | bits
+        } else {
+            self.mode & !bits
+        };
+        self.show_octal();
+    }
+
+    pub fn show_octal(&mut self) {
+        let mut modes = self.entries.iter().map(|entry| self.mode_of(entry));
+        let first = modes.next().unwrap_or(self.mode);
+        self.octal = if self.recursive {
+            octal(self.mode)
+        } else if modes.all(|mode| mode == first) {
+            octal(first)
+        } else {
+            String::new()
+        };
+    }
+
+    pub fn type_octal(&mut self, text: &str) {
+        self.octal = text
+            .chars()
+            .filter(|digit| digit.is_digit(8))
+            .take(4)
+            .collect();
+        match u32::from_str_radix(&self.octal, 8) {
+            Ok(mode) if self.octal.len() > 2 => {
+                self.mode = mode;
+                self.touched = 0o7777;
+            }
+            _ => {
+                self.mode = self.entries.first().map_or(0, |entry| entry.mode);
+                self.touched = 0;
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -301,11 +514,15 @@ impl PreferencesPage {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Preferences {
     pub page: PreferencesPage,
-    pub themes: Vec<String>,
+    pub themes: Vec<(String, Option<Theme>)>,
     pub icon_themes: Vec<String>,
+    pub fonts: Vec<String>,
     pub filter: String,
     pub recording: Option<Command>,
+    pub another: bool,
     pub action: Option<(Option<usize>, Action)>,
+    pub server: Option<(Option<usize>, Server)>,
+    pub date_format: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -359,18 +576,24 @@ pub enum DialogMessage {
     CompressLevel(u32),
     CompressPassword(String),
     ConnectEdited(Box<Connect>),
+    ConnectProtocol(Protocol),
     ConnectShare(Host),
     OpenWithFilter(String),
     OpenWithSelect(String),
     OpenWithDefault(bool),
     OpenWithCommand(String),
+    Step(i32),
     Execute(RunChoice),
     ChooseFolder(PathBuf),
-    ChooseListed(PathBuf, Vec<(PathBuf, String)>),
+    ChooseListed(PathBuf, Result<Folders, Failure>),
+    ChooseNewFolder,
     PropertiesPage(PropertiesPage),
     Totals(Totals, bool),
-    Mode(u32),
+    Permission(u32, bool),
+    Octal(String),
     Recursive(bool),
+    Facts(PathBuf, Box<Facts>),
+    OpensWith(String),
     ComputeChecksums,
     ChecksumProgress(f32),
     Checksums(Result<Checksums, Failure>),
@@ -379,10 +602,14 @@ pub enum DialogMessage {
     PreferencesPage(PreferencesPage),
     PreferencesFilter(String),
     PreferencesLists {
-        themes: Vec<String>,
+        themes: Vec<(String, Option<Theme>)>,
         icon_themes: Vec<String>,
+        fonts: Vec<String>,
     },
+    ConfigFolder,
+    DateFormat(String),
     Record(Option<Command>),
+    RecordAnother(Command),
     ResetShortcut(Command),
     Unbind(Command),
     EditAction(Option<usize>),
@@ -390,6 +617,10 @@ pub enum DialogMessage {
     ActionSaved,
     ActionRemoved(usize),
     ActionClosed,
+    EditServer(Option<usize>),
+    ServerEdited(Box<Server>),
+    ServerSaved,
+    ServerClosed,
     ImportThunar,
     ImportedActions(Result<Vec<Action>, Failure>),
 }
