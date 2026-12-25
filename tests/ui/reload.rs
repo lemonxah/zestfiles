@@ -96,6 +96,32 @@ fn a_broken_config_keeps_the_old_settings() {
 }
 
 #[test]
+fn a_wrong_value_is_reported_and_the_rest_applies() {
+    let mut screen = ready();
+    write(
+        &screen.app.env.config_file,
+        "[view]\nzooms = 1\nmode = \"huge\"\nshow-hidden = true\n",
+    );
+    screen.wait("the setting", |app| app.config.view.show_hidden);
+    let told = screen.toasts();
+    for name in ["view.zooms", "view.mode"] {
+        assert!(told.iter().any(|text| text.contains(name)), "{told:?}");
+    }
+    assert_eq!(screen.app.config.view.mode, Config::default().view.mode);
+}
+
+#[test]
+fn a_setting_written_by_hand_can_be_taken_back_in_the_window() {
+    let mut screen = ready();
+    change(&screen, |config| config.view.show_hidden = true);
+    screen.wait("the setting", |app| app.config.view.show_hidden);
+    screen.key("ctrl+h");
+    assert!(!screen.app.config.view.show_hidden);
+    let (saved, _) = config::load(&screen.app.env.config_file).unwrap();
+    assert!(!saved.view.show_hidden);
+}
+
+#[test]
 fn files_made_by_other_programs_appear() {
     let mut screen = ready();
     write(screen.path("delta.txt"), "delta");

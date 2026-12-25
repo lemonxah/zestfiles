@@ -650,4 +650,10 @@ fn thumbnails_follow_the_config_file() {
     screen.wait("the old limit", |app| ready(app, "large.png"));
     change(&screen, |config| config.view.thumbnails = false);
     screen.wait("the setting", |app| !app.config.view.thumbnails);
+    let small = screen.path("small.png");
+    screen.app.thumbs.insert(small, Thumb::Waiting);
+    change(&screen, |config| config.view.thumbnails = true);
+    screen.wait("a thumbnail that was not made", |app| {
+        ready(app, "small.png")
+    });
 }

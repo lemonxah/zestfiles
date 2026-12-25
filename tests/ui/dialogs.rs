@@ -1405,6 +1405,23 @@ fn only_its_own_server_ends_a_connection() {
 }
 
 #[test]
+fn a_connection_that_was_refused_in_another_dialog_can_be_tried_again() {
+    let mut screen = busy_connect_dialog();
+    screen.send(Message::Loaded(Loaded::ConnectFailed {
+        uri: "smb://server/films".into(),
+        failure: Failure {
+            kind: FailureKind::Cancelled,
+            text: "cancelled".into(),
+        },
+    }));
+    assert!(!connect(&screen).busy);
+    assert_eq!(connect(&screen).problem, None);
+    assert!(screen.toasts().is_empty());
+    screen.click("Connect");
+    assert_eq!(connections(&screen).len(), 2);
+}
+
+#[test]
 fn a_server_never_asks_in_the_dialog_of_another_server() {
     let other = "sftp://other/".to_string();
     let failure = |kind| Failure {
