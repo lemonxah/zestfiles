@@ -651,9 +651,9 @@ fn thumbnails_follow_the_config_file() {
     change(&screen, |config| config.view.thumbnails = false);
     screen.wait("the setting", |app| !app.config.view.thumbnails);
     let small = screen.path("small.png");
-    screen.app.thumbs.insert(small, Thumb::Waiting);
+    screen.app.thumbs.insert(small, Thumb::Missing);
     change(&screen, |config| config.view.thumbnails = true);
-    screen.wait("a thumbnail that was not made", |app| {
+    screen.wait("a thumbnail that could not be made", |app| {
         ready(app, "small.png")
     });
 }
