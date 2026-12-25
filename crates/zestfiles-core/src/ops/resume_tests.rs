@@ -1,5 +1,6 @@
 use super::names::exists;
 use super::*;
+use crate::drives::Place;
 use std::cell::{Cell, RefCell};
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
@@ -314,6 +315,54 @@ fn merging_a_folder_again_asks_nothing_about_equal_files() {
     let merge = answers(OnFailure::Cancel, false);
     world.copy(&merge);
     assert_eq!(merge.conflicts.borrow()[1..], [one], "the contents differ");
+}
+
+#[test]
+fn times_are_compared_as_exactly_as_the_target_keeps_them() {
+    let world = world(1);
+    world.copy(&answers(OnFailure::Cancel, false));
+    let (one, copy) = (world.source.join("0000"), world.to.join("album/0000"));
+    let set = |path: &Path, nanos: u64| {
+        let time = std::time::UNIX_EPOCH + std::time::Duration::from_nanos(nanos);
+        fs::File::open(path).unwrap().set_modified(time).unwrap();
+    };
+    let second = 1_000_000_000;
+    let start = 1_700_000_000 * second;
+    for (kind, source, target, alike) in [
+        ("ext4", 5, 5, true),
+        ("ext4", 5, 3, false),
+        ("ext4", 3, 5, false),
+        ("ext4", 123_456_789, 123_456_700, true),
+        ("ext4", 123_456_789, 123_456_600, false),
+        ("ext4", 987_654_321, 980_000_000, true),
+        ("ext4", 987_654_321, 0, true),
+        ("ext4", second, 0, false),
+        ("vfat", 2 * second - 1, 0, true),
+        ("vfat", 2 * second, 0, false),
+        ("vfat", 0, second, false),
+    ] {
+        set(&one, start + source);
+        set(&copy, start + target);
+        let drives = Drives::with(move |_| {
+            Some(Place {
+                file_system: kind.into(),
+                ..Place::default()
+            })
+        });
+        let merge = answers(OnFailure::Cancel, false);
+        let sources = std::slice::from_ref(&world.source);
+        transfer_on(
+            &drives,
+            Transfer::Copy,
+            sources,
+            &world.to,
+            &Control::new(),
+            &merge,
+        )
+        .unwrap();
+        let asked = merge.conflicts.borrow().len() > 1;
+        assert_eq!(asked, !alike, "{kind} {source} {target}");
+    }
 }
 
 #[test]
