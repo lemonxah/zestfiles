@@ -3,7 +3,7 @@ use super::dialog::{Connect, Dialog, DialogMessage, Password, PasswordFor};
 use super::effect::{DISKS, Effect, JobSpec, MOUNTS};
 use super::folder_icon;
 use super::jobs::Job;
-use super::message::{Failure, FailureKind, JobDone, Loaded, Message, PaneId};
+use super::message::{Asked, Failure, FailureKind, JobDone, Loaded, Message, PaneId};
 use super::pane::Pane;
 use super::{App, Thumb, ToastKind, again, ids};
 use crate::ui::icons::Icons;
@@ -43,6 +43,27 @@ fn touched(changes: &[Change]) -> HashSet<PathBuf> {
         }
     }
     folders
+}
+
+fn plain(uri: &str) -> String {
+    zestfiles_core::network::normalise_uri(uri).unwrap_or_else(|_| uri.to_string())
+}
+
+fn waits_for(dialog: &Dialog, asked: &Asked) -> bool {
+    match (dialog, asked) {
+        (Dialog::Connect(connect), Asked::Server(uri)) => {
+            connect.busy && plain(&connect.uri) == plain(uri)
+        }
+        (
+            Dialog::Password(Password {
+                purpose: PasswordFor::Unlock(device),
+                busy: true,
+                ..
+            }),
+            Asked::Drive(node),
+        ) => device.node == *node,
+        _ => false,
+    }
 }
 
 impl App {
@@ -491,21 +512,15 @@ impl App {
             }
             Loaded::OldTrash(days, found) => self.old_trash(days, found),
             Loaded::TrashCounted(items) => self.sidebar.trash_items = Some(items),
-            Loaded::Arrived(open, result) => {
+            Loaded::Arrived(open, from, result) => {
                 self.effects.push(Effect::LoadDevices);
                 self.effects.push(Effect::LoadShares);
                 match result {
                     Ok(location) => {
-                        let waiting = self.dialogs.iter().rposition(|dialog| {
-                            matches!(
-                                dialog,
-                                Dialog::Connect(Connect { busy: true, .. })
-                                    | Dialog::Password(Password {
-                                        purpose: PasswordFor::Unlock(_),
-                                        busy: true,
-                                        ..
-                                    })
-                            )
+                        let waiting = from.as_ref().and_then(|from| {
+                            self.dialogs
+                                .iter()
+                                .rposition(|dialog| waits_for(dialog, from))
                         });
                         if let Some(waiting) = waiting
                             && let Dialog::Connect(connect) = self.dialogs.remove(waiting)
@@ -515,7 +530,9 @@ impl App {
                                 self.remember_server(&connect);
                             }
                         }
-                        self.forget_connecting();
+                        if let Some(Asked::Server(uri)) = from {
+                            self.forget_connecting(&uri);
+                        }
                         self.go(open, location);
                     }
                     Err(failure) => self.toast(ToastKind::Error, failure.text),
@@ -533,9 +550,13 @@ impl App {
                 self.connect_dialog(uri).question = Some(question);
             }
             Loaded::Support(support) => self.sidebar.support = support,
-            Loaded::UnlockFailed(failure) => {
+            Loaded::UnlockFailed(node, failure) => {
                 let mut told = false;
-                if let Some(Dialog::Password(password)) = self.dialogs.last_mut() {
+                let asked = Asked::Drive(node);
+                let mut dialogs = self.dialogs.iter_mut().rev();
+                if let Some(Dialog::Password(password)) =
+                    dialogs.find(|dialog| waits_for(dialog, &asked))
+                {
                     password.busy = false;
                     password.wrong = failure.kind == FailureKind::WrongPassword;
                     told = password.wrong;
@@ -624,15 +645,15 @@ impl App {
 
     fn connect_failed(&mut self, uri: String, failure: Failure) {
         if failure.kind == FailureKind::Cancelled {
-            self.forget_connecting();
+            self.forget_connecting(&uri);
             return;
         }
         let asks = matches!(
             failure.kind,
             FailureKind::PasswordNeeded | FailureKind::WrongPassword
         );
-        if !asks && !matches!(self.dialogs.last(), Some(Dialog::Connect(_))) {
-            self.forget_connecting();
+        if !asks && !self.shows_server(&uri) {
+            self.forget_connecting(&uri);
             self.toast(ToastKind::Error, failure.text);
             return;
         }
@@ -654,17 +675,20 @@ impl App {
         }
     }
 
-    fn forget_connecting(&mut self) {
-        self.toasts
-            .retain(|toast| !toast.text.starts_with("Connecting to "));
+    fn forget_connecting(&mut self, uri: &str) {
+        let shown = format!("Connecting to {}", plain(uri));
+        self.toasts.retain(|toast| toast.text != shown);
+    }
+
+    fn shows_server(&self, uri: &str) -> bool {
+        matches!(self.dialogs.last(), Some(Dialog::Connect(connect)) if plain(&connect.uri) == plain(uri))
     }
 
     pub(super) fn connect_dialog(&mut self, uri: String) -> &mut Connect {
-        self.forget_connecting();
-        let uri = zestfiles_core::network::normalise_uri(&uri).unwrap_or(uri);
-        if !matches!(self.dialogs.last(), Some(Dialog::Connect(_))) {
+        self.forget_connecting(&uri);
+        if !self.shows_server(&uri) {
             self.dialogs.push(Dialog::Connect(Connect {
-                uri,
+                uri: plain(&uri),
                 ..Connect::default()
             }));
         }

@@ -177,7 +177,7 @@ fn a_menu_closes_when_its_pane_goes_elsewhere() {
     let mut screen = Screen::new();
     holds(&screen, &["alpha.txt"], true);
     screen.menu_on_background();
-    let arrived = Loaded::Arrived(OpenIn::Here, Ok(Location::Path(screen.path("Music"))));
+    let arrived = Loaded::Arrived(OpenIn::Here, None, Ok(Location::Path(screen.path("Music"))));
     screen.send(Message::Loaded(arrived));
     if screen.app.menu.is_some() {
         screen.choose("Paste");
@@ -288,7 +288,7 @@ fn a_place_that_was_asked_for_opens_in_its_own_tab() {
     let [Effect::Mount(_, open)] = screen.held.as_slice() else {
         panic!("one drive is mounted: {:?}", screen.held);
     };
-    let arrived = Loaded::Arrived(*open, Ok(Location::Path(screen.path("Pictures"))));
+    let arrived = Loaded::Arrived(*open, None, Ok(Location::Path(screen.path("Pictures"))));
     screen.send(Message::Loaded(arrived));
     assert_eq!(here(&screen), screen.path("Documents"));
     let first = screen.app.tabs[0].pane();

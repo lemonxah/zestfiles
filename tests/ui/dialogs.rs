@@ -17,7 +17,7 @@ use zestfiles::app::dialog::{
 use zestfiles::app::effect::{Effect, JobSpec};
 use zestfiles::app::ids;
 use zestfiles::app::message::{
-    DropAction, Failure, FailureKind, Loaded, Message, OpenIn, SidebarItem, SidebarMessage,
+    Asked, DropAction, Failure, FailureKind, Loaded, Message, OpenIn, SidebarItem, SidebarMessage,
 };
 use zestfiles_core::apps::Apps;
 use zestfiles_core::archive::{Destination, Format};
@@ -995,10 +995,13 @@ fn a_locked_drive_asks_for_its_password() {
         .count();
     assert_eq!(tries, 1);
 
-    screen.send(Message::Loaded(Loaded::UnlockFailed(Failure {
-        kind: FailureKind::WrongPassword,
-        text: "wrong".into(),
-    })));
+    screen.send(Message::Loaded(Loaded::UnlockFailed(
+        "/dev/test1".into(),
+        Failure {
+            kind: FailureKind::WrongPassword,
+            text: "wrong".into(),
+        },
+    )));
     assert!(screen.shows("The password is wrong"));
     assert!(screen.toasts().is_empty());
     screen.write("right");
@@ -1008,6 +1011,7 @@ fn a_locked_drive_asks_for_its_password() {
     let folder = screen.path("Music");
     screen.send(Message::Loaded(Loaded::Arrived(
         OpenIn::Here,
+        Some(Asked::Drive("/dev/test1".into())),
         Ok(Location::Path(folder.clone())),
     )));
     assert!(closed(&screen));
@@ -1091,6 +1095,7 @@ fn a_server_is_connected_and_remembered_when_it_answers() {
     let folder = screen.path("Music");
     screen.send(Message::Loaded(Loaded::Arrived(
         OpenIn::Here,
+        Some(Asked::Server("smb://server/films".into())),
         Ok(Location::Path(folder)),
     )));
     assert!(closed(&screen));
@@ -1255,9 +1260,67 @@ fn a_drive_that_opens_leaves_an_idle_connect_dialog_open() {
     let folder = screen.path("Music");
     screen.send(Message::Loaded(Loaded::Arrived(
         OpenIn::Here,
+        None,
         Ok(Location::Path(folder)),
     )));
     assert!(matches!(top(&screen), Dialog::Connect(_)));
+}
+
+#[test]
+fn answers_of_a_connection_reach_only_the_dialog_of_that_server() {
+    let mut screen = Screen::new();
+    screen.command(Command::ConnectServer);
+    screen.write("sftp://10.0.0.2/");
+    let before = connect(&screen).clone();
+
+    screen.send(Message::Loaded(Loaded::ConnectFailed {
+        uri: "sftp://10.0.0.1/".into(),
+        failure: Failure {
+            kind: FailureKind::Other,
+            text: "No route to 10.0.0.1".into(),
+        },
+    }));
+    assert_eq!(*connect(&screen), before);
+    assert_eq!(screen.toasts(), ["No route to 10.0.0.1"]);
+
+    screen.send(Message::Loaded(Loaded::UnknownHost {
+        uri: "sftp://10.0.0.1/".into(),
+        question: "The key of 10.0.0.1 is not known".into(),
+    }));
+    assert_eq!(connect(&screen).uri, "sftp://10.0.0.1/");
+    screen.key("escape");
+    assert_eq!(*connect(&screen), before);
+    screen.key("enter");
+    assert!(matches!(
+        connections(&screen)[..],
+        [Effect::Connect { uri, accept_host: false, .. }] if uri == "sftp://10.0.0.2/"
+    ));
+}
+
+#[test]
+fn only_the_awaited_server_closes_the_connect_dialog() {
+    let mut screen = Screen::new();
+    screen.command(Command::ConnectServer);
+    fill(&mut screen, ids::dialog(), "sftp://10.0.0.2/");
+    screen.click("Remember this server");
+    screen.key("enter");
+    assert!(connect(&screen).busy);
+    let folder = Location::Path(screen.path("Music"));
+    for from in [
+        None,
+        Some(Asked::Drive("/dev/other".into())),
+        Some(Asked::Server("sftp://10.0.0.1/".into())),
+    ] {
+        let arrived = Loaded::Arrived(OpenIn::Here, from, Ok(folder.clone()));
+        screen.send(Message::Loaded(arrived));
+        assert!(connect(&screen).busy);
+        assert!(screen.app.config.servers.is_empty());
+    }
+    let from = Some(Asked::Server("sftp://10.0.0.2/".into()));
+    let arrived = Loaded::Arrived(OpenIn::Here, from, Ok(folder));
+    screen.send(Message::Loaded(arrived));
+    assert!(closed(&screen));
+    assert_eq!(screen.app.config.servers[0].uri, "sftp://10.0.0.2/");
 }
 
 fn install_apps(screen: &mut Screen) {

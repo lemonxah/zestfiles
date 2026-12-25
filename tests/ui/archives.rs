@@ -795,6 +795,7 @@ fn a_disk_image_is_mounted_from_its_menu() {
     let folder = screen.path("Music");
     screen.send(Message::Loaded(Loaded::Arrived(
         OpenIn::Here,
+        None,
         Ok(Location::Path(folder.clone())),
     )));
     assert_eq!(*screen.app.pane().location(), Location::Path(folder));

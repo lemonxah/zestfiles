@@ -1044,6 +1044,7 @@ fn an_unmounted_device_is_mounted_and_shows_that_it_is_busy() {
     screen.send(Message::Loaded(Loaded::Settled("/dev/other".into())));
     screen.send(Message::Loaded(Loaded::Arrived(
         OpenIn::Here,
+        None,
         Err(Failure {
             kind: FailureKind::Other,
             text: "It is broken".into(),
@@ -1180,6 +1181,7 @@ fn a_share_opens_or_is_mounted_first() {
     screen.send(Message::Loaded(Loaded::Settled(share)));
     screen.send(Message::Loaded(Loaded::Arrived(
         OpenIn::Here,
+        None,
         Ok(arrived.clone()),
     )));
     assert!(!screen.is_shown(&mark));

@@ -377,6 +377,12 @@ pub enum DragMessage {
     },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Asked {
+    Server(String),
+    Drive(PathBuf),
+}
+
 #[derive(Clone, Debug)]
 pub enum Loaded {
     Read(Vec<crate::app::effect::reads::Reading>),
@@ -416,7 +422,7 @@ pub enum Loaded {
     ClipboardChanged,
     Errand(Report),
     TrashCounted(usize),
-    Arrived(OpenIn, Result<Location, Failure>),
+    Arrived(OpenIn, Option<Asked>, Result<Location, Failure>),
     ConnectFailed {
         uri: String,
         failure: Failure,
@@ -430,7 +436,7 @@ pub enum Loaded {
         question: String,
     },
     Support(Vec<Support>),
-    UnlockFailed(Failure),
+    UnlockFailed(PathBuf, Failure),
     Created {
         pane: PaneId,
         asked: bool,

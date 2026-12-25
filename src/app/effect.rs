@@ -10,7 +10,7 @@ use crate::app::folder_icon;
 use crate::app::leftovers;
 use crate::app::lookups::{self, Lookup};
 use crate::app::message::{
-    DropAction, DropZone, Dropped, Failure, Generation, JobDone, JobId, JobMessage, Listing,
+    Asked, DropAction, DropZone, Dropped, Failure, Generation, JobDone, JobId, JobMessage, Listing,
     Loaded, Message, OpenIn, PaneId, PaneMessage,
 };
 use crate::app::outside::{Outside, System};
@@ -998,7 +998,11 @@ fn connect(
     } else {
         let attempt = outside.attempt(&uri, credentials, accept_host, control)?;
         attempt.map(|attempt| match attempt {
-            Attempt::Mounted(path) => Loaded::Arrived(open, Ok(Location::Path(path))),
+            Attempt::Mounted(path) => Loaded::Arrived(
+                open,
+                Some(Asked::Server(uri.clone())),
+                Ok(Location::Path(path)),
+            ),
             Attempt::UnknownHost(question) => Loaded::UnknownHost {
                 uri: uri.clone(),
                 question,
@@ -1794,6 +1798,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
                 loaded(Loaded::Settled(device.node));
                 loaded(Loaded::Arrived(
                     open,
+                    None,
                     result.map(Location::Path).map_err(Failure::from),
                 ));
             }
@@ -1822,9 +1827,13 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             if env.system {
                 match devices::unlock(&device, &passphrase, &Control::default()) {
                     Ok(path) => {
-                        loaded(Loaded::Arrived(open, Ok(Location::Path(path))));
+                        loaded(Loaded::Arrived(
+                            open,
+                            Some(Asked::Drive(device.node)),
+                            Ok(Location::Path(path)),
+                        ));
                     }
-                    Err(error) => loaded(Loaded::UnlockFailed(error.into())),
+                    Err(error) => loaded(Loaded::UnlockFailed(device.node, error.into())),
                 }
             }
         }
@@ -1862,6 +1871,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
                 loaded(Loaded::Settled(file));
                 loaded(Loaded::Arrived(
                     open,
+                    None,
                     result.map(Location::Path).map_err(Failure::from),
                 ));
             }
@@ -1889,6 +1899,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
                 loaded(Loaded::Settled(share.path));
                 loaded(Loaded::Arrived(
                     open,
+                    None,
                     result.map(Location::Path).map_err(Failure::from),
                 ));
             }
