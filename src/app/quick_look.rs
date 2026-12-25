@@ -267,7 +267,7 @@ pub fn header(app: &App) -> f32 {
 
 pub fn footer(app: &App) -> f32 {
     match &app.quick_look {
-        Some(look) if look.pictured => bar(app, 2.4),
+        Some(look) if look.pictured && !app.quick_look_facts().is_empty() => bar(app, 2.4),
         _ => 0.0,
     }
 }
@@ -573,6 +573,15 @@ impl App {
             Some(Ok(preview)) => preview.details.clone(),
             _ => Vec::new(),
         }
+    }
+
+    pub fn quick_look_facts(&self) -> Vec<String> {
+        let in_header = self.quick_look_pixels().is_some();
+        self.quick_look_details()
+            .into_iter()
+            .filter(|(label, _)| !in_header || label != "Dimensions")
+            .map(|(label, value)| format!("{label}: {value}"))
+            .collect()
     }
 
     pub fn quick_look_pixels(&self) -> Option<(u32, u32)> {

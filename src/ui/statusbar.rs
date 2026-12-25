@@ -1,6 +1,6 @@
 use crate::app::message::{Message, PaneMessage};
 use crate::app::pane::{Pane, Status, ZOOM_STEPS};
-use crate::app::{App, STATUS_HEIGHT, pane_message};
+use crate::app::{App, pane_message, status_height};
 use crate::ui::files::folder_size;
 use crate::ui::kit::{self, Element, SMALL, filled, nothing};
 use crate::ui::shorten;
@@ -58,7 +58,7 @@ pub fn view(app: &App) -> Element<'_> {
         .align_y(Alignment::Center),
     )
     .width(Length::Fill)
-    .height(STATUS_HEIGHT)
+    .height(status_height(style.size))
     .padding([0, 12])
     .align_y(Alignment::Center)
     .clip(true)
@@ -154,7 +154,7 @@ fn summary(app: &App, pane: &Pane) -> (String, String) {
 
 fn marks<'a>(app: &App, pane: &Pane) -> Element<'a> {
     let style = app.style;
-    let symbol = (style.size * 0.95).min(STATUS_HEIGHT - 13.0);
+    let symbol = (style.size * 0.95).min(status_height(style.size) - 13.0);
     let mark = |shown: bool, id: Id, name: &str, hint: &'static str, message: Option<Message>| {
         if !shown {
             return nothing();

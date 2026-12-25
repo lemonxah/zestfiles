@@ -1,4 +1,5 @@
 use crate::app::App;
+use crate::app::columns::USUAL_SIZE;
 use crate::app::pane::Pane;
 use crate::ui::files::names::{plain, short_path};
 use iced::alignment::Horizontal;
@@ -7,6 +8,8 @@ use std::time::SystemTime;
 use zestfiles_core::config::{Column, ColumnWidth, Config, FolderSizes};
 use zestfiles_core::preview::media::clock;
 use zestfiles_core::{Entry, Kind, format, mime, properties, vcs};
+
+const ROOMY: f32 = 14.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Slot {
@@ -37,6 +40,22 @@ pub fn slots(config: &Config, pane: &Pane, room: f32) -> Vec<Slot> {
             .rposition(|entry| entry.column != Column::Name)
     {
         chosen.remove(last);
+    }
+    let larger = (config.appearance.font_size / USUAL_SIZE).max(1.0);
+    let is_usual = |entry: &ColumnWidth| {
+        entry.column != Column::Name && entry.width == entry.column.default_width()
+    };
+    let usual: f32 = chosen
+        .iter()
+        .filter(|entry| is_usual(entry))
+        .map(|entry| entry.width)
+        .sum();
+    let spare = room - others(&chosen) - pane.zoom as f32 - config.appearance.font_size * ROOMY;
+    let grown = (1.0 + spare / usual.max(1.0)).clamp(1.0, larger);
+    for entry in &mut chosen {
+        if is_usual(entry) {
+            entry.width = (entry.width * grown).round();
+        }
     }
     let name = (room - others(&chosen)).max(1.0);
     chosen

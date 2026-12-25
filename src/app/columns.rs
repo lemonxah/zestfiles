@@ -4,6 +4,8 @@ use super::pane::Pane;
 use zestfiles_core::config::{COLUMN_WIDTH, Column, ColumnWidth, Config};
 use zestfiles_core::nav::Location;
 
+pub const USUAL_SIZE: f32 = 14.0;
+
 fn list(config: &mut Config, trash: bool) -> &mut Vec<ColumnWidth> {
     if trash {
         &mut config.view.trash_columns
@@ -38,11 +40,16 @@ impl App {
         let Some(trash) = self.find_pane(id).map(Pane::is_trash) else {
             return;
         };
+        let larger = self.config.appearance.font_size > USUAL_SIZE;
+        let mut width = width.clamp(*COLUMN_WIDTH.start(), *COLUMN_WIDTH.end());
+        if larger && width == column.default_width() {
+            width += 1.0;
+        }
         if let Some(entry) = list(&mut self.config, trash)
             .iter_mut()
             .find(|entry| entry.column == column)
         {
-            entry.width = width.clamp(*COLUMN_WIDTH.start(), *COLUMN_WIDTH.end());
+            entry.width = width;
         }
     }
 

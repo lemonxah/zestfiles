@@ -1178,7 +1178,7 @@ fn small_window_pictures() {
         screen.click("Keep running");
         screen.picture(file("jobs"));
         start_copy(&mut screen, "alpha.txt", "Music");
-        screen.settle();
+        screen.wait("the question", |app| !app.dialogs.is_empty());
         screen.picture(file("question"));
     }
 }

@@ -194,10 +194,11 @@ pub fn button_style(style: Style, look: Look, status: button::Status) -> button:
             Color::TRANSPARENT,
         ),
     };
-    let amount = if status == button::Status::Disabled {
-        0.4
-    } else {
-        1.0
+    let disabled = status == button::Status::Disabled;
+    let amount = if disabled { 0.4 } else { 1.0 };
+    let (background, text) = match look {
+        Look::Primary | Look::Danger if disabled => (fade(background, 0.6), style.text),
+        _ => (background, text),
     };
     button::Style {
         background: Some(Background::Color(fade(background, amount))),

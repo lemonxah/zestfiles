@@ -151,15 +151,8 @@ fn header<'a>(app: &'a App, look: &'a QuickLook) -> Element<'a> {
 
 fn details(app: &App, height: f32) -> Element<'_> {
     let style = app.style;
-    let in_header = app.quick_look_pixels().is_some();
-    let text: Vec<String> = app
-        .quick_look_details()
-        .into_iter()
-        .filter(|(label, _)| !in_header || label != "Dimensions")
-        .map(|(label, value)| format!("{label}: {value}"))
-        .collect();
     container(
-        shorten::line(style, text.join("  ·  "))
+        shorten::line(style, app.quick_look_facts().join("  ·  "))
             .size(style.size * SMALL)
             .colour(style.muted),
     )

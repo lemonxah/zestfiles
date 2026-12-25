@@ -1,5 +1,5 @@
 use crate::app::message::Message;
-use crate::app::{App, STATUS_HEIGHT, Toast, ToastKind};
+use crate::app::{App, Toast, ToastKind, status_height};
 use crate::ui::kit::{self, Element, Look, nothing, panel};
 use crate::ui::{jobs, shorten, small};
 use iced::widget::{Id, column, container, keyed_column, opaque, row};
@@ -20,7 +20,7 @@ pub fn view(app: &App) -> Element<'_> {
         return nothing();
     }
     let status = if app.config.interface.status_bar {
-        STATUS_HEIGHT
+        status_height(app.style.size)
     } else {
         0.0
     };

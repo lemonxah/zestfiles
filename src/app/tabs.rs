@@ -22,7 +22,8 @@ impl App {
             self.window.width - panels.beside(panels.sidebar) - panels.beside(panels.preview);
         Size::new(
             width.max(200.0),
-            (self.window.height - super::TOOLBAR_HEIGHT - super::STATUS_HEIGHT).max(100.0),
+            (self.window.height - super::TOOLBAR_HEIGHT - super::status_height(self.style.size))
+                .max(100.0),
         )
     }
 

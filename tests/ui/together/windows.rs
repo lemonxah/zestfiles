@@ -1,6 +1,7 @@
 use super::{check_menus, checked, offers, open_all, tag};
 use crate::archives::{self, at, browsing, bundle, inside, opened, pack};
 use crate::chooser::{chosen, problem};
+use crate::dialogs::dialogs_fit;
 use crate::drives::server::Network;
 use crate::jobs::{
     Gate, asks, drive, mounted, on, opened as small_or_not, pump, small, start_copy, text, usb,
@@ -8,6 +9,7 @@ use crate::jobs::{
 };
 use crate::keys::{focused_in, reach, renamed, round, shown_folder, stop, stop_text};
 use crate::paste::{enabled, go, lock, unlock};
+use crate::pictures::NEW;
 use crate::search::{machine, save_as, searched};
 use crate::support::{Screen, plain, sample, write};
 use crate::tree::{details, listed, nested, rows, toggle};
@@ -917,4 +919,9 @@ fn folders_or_archives(screen: &Screen) -> Vec<String> {
         path.file_name().unwrap().to_string_lossy().into_owned()
     });
     places.collect()
+}
+
+#[test]
+fn the_new_dialogs_fit_into_every_window() {
+    dialogs_fit(&NEW);
 }

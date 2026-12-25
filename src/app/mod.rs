@@ -6,7 +6,7 @@ pub mod bookmarks;
 pub mod chooser;
 pub mod cleaning;
 pub mod closing;
-mod columns;
+pub mod columns;
 pub mod commands;
 pub mod defaults;
 pub mod dialog;
@@ -255,6 +255,14 @@ pub struct Start {
 pub const TOOLBAR_HEIGHT: f32 = 48.0;
 pub const TABS_HEIGHT: f32 = 36.0;
 pub const STATUS_HEIGHT: f32 = 28.0;
+
+pub fn tabs_height(size: f32) -> f32 {
+    TABS_HEIGHT.max((size * 1.8).round())
+}
+
+pub fn status_height(size: f32) -> f32 {
+    STATUS_HEIGHT.max((size * 1.4).round())
+}
 pub const DETAILS_HEADER: f32 = 30.0;
 
 impl App {

@@ -13,7 +13,7 @@ use zestfiles::app::message::{
     DragMessage, DropAction, DropZone, JobMessage, Message, PaneMessage,
 };
 use zestfiles::app::pane::ZOOM_STEPS;
-use zestfiles::app::{Drag, DropTarget, STATUS_HEIGHT, ToastKind};
+use zestfiles::app::{Drag, DropTarget, STATUS_HEIGHT, ToastKind, status_height, tabs_height};
 use zestfiles::ui::{drag, jobs, preview, statusbar, toasts};
 use zestfiles_core::Progress;
 use zestfiles_core::archive::Item;
@@ -1468,5 +1468,26 @@ fn the_bottom_takes_its_colours_from_the_theme() {
         let found = (list.y as u32..(list.y + list.height) as u32)
             .any(|y| picture.get_pixel((x + width) as u32, y).0 == accent[..3]);
         assert!(found, "{theme}: no progress in the accent colour");
+    }
+}
+
+#[test]
+fn the_bars_leave_room_for_large_text() {
+    for size in [11.0, 14.0, 24.0, 32.0] {
+        let mut config = plain();
+        config.appearance.font_size = size;
+        config.interface.always_show_tabs = true;
+        let mut screen = Screen::with(config, sample);
+        let window = Rectangle::with_size(Size::new(1200.0, 800.0));
+        let status = status_height(size);
+        let text = screen.text_at("3 folders, 3 files, 1 hidden");
+        assert!(text.y >= window.height - status + 2.0, "{size}: {text:?}");
+        assert!(text.y + text.height <= window.height - 2.0, "{size}");
+        let tab = screen.zone(&DropZone::Tab(0));
+        assert_eq!(tab.height, tabs_height(size));
+        let pane = screen.app.pane().id;
+        let files = screen.zone(&DropZone::Pane(pane));
+        assert_eq!(files.y, tab.y + tab.height, "{size}");
+        assert_eq!(files.y + files.height, window.height - status, "{size}");
     }
 }
