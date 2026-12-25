@@ -320,9 +320,17 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let program = folder.path().join("zestfiles");
         std::fs::copy(find_program("sleep").unwrap(), &program).unwrap();
-        let mut running = Command::new(&program).arg("30").spawn().unwrap();
-        let link = PathBuf::from(format!("/proc/{}/exe", running.id()));
         let since = Instant::now();
+        let mut running = loop {
+            match Command::new(&program).arg("30").spawn() {
+                Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                    assert!(since.elapsed() < Duration::from_secs(10));
+                    thread::sleep(Duration::from_millis(5));
+                }
+                started => break started.unwrap(),
+            }
+        };
+        let link = PathBuf::from(format!("/proc/{}/exe", running.id()));
         while std::fs::read_link(&link).unwrap() != program {
             assert!(since.elapsed() < Duration::from_secs(10));
             thread::sleep(Duration::from_millis(5));
