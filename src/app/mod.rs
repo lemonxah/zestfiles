@@ -748,7 +748,7 @@ impl App {
     }
 
     fn refocus(&mut self, dialogs: usize) {
-        if self.dialogs.len() > dialogs {
+        if self.dialogs.len() != dialogs && !self.dialogs.is_empty() {
             self.asked_since = Some(self.now);
         }
         let focused = self

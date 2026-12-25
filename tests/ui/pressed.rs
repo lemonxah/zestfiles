@@ -12,7 +12,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use zestfiles::app::dialog::{Confirm, Dialog, DialogMessage, PreferencesPage};
-use zestfiles::app::effect::Effect;
+use zestfiles::app::effect::{Effect, JobSpec};
 use zestfiles::app::message::{DragMessage, DropAction, DropZone, Message};
 use zestfiles::app::questions::READ_AFTER;
 use zestfiles::app::{Drag, ToastKind, ids};
@@ -698,6 +698,40 @@ fn a_double_click_removes_only_one_entry_of_the_preferences() {
         screen.click_at(point, Button::Left);
         assert_eq!(left(&screen), 1, "{button}");
     }
+}
+
+#[test]
+fn a_second_click_does_not_answer_the_question_of_another_task() {
+    let folders = ["Music", "Documents"];
+    let mut screen = Screen::with(plain(), |home| {
+        write(home.join("one.txt"), "new");
+        for folder in ["Music", "Documents"] {
+            write(home.join(folder).join("one.txt"), "old");
+        }
+    });
+    for folder in folders {
+        screen.app.start_job(JobSpec::Transfer {
+            action: DropAction::Copy,
+            sources: vec![screen.path("one.txt")],
+            folder: screen.path(folder),
+        });
+        screen.send(Message::Nothing);
+    }
+    assert_eq!(screen.app.dialogs.len(), 2);
+    let button = screen.text_at("Replace").center();
+    screen.hasty = true;
+    screen.app.asked_since = None;
+    screen.click_at(button, Button::Left);
+    screen.click_at(button, Button::Left);
+    assert_eq!(screen.app.dialogs.len(), 1);
+    hold_the_clock(&mut screen);
+    screen.click_at(button, Button::Left);
+    screen.settle();
+    assert_eq!(screen.app.dialogs.len(), 1);
+    let old = folders
+        .iter()
+        .filter(|folder| fs::read(screen.path(folder).join("one.txt")).unwrap() == b"old");
+    assert_eq!(old.count(), 1);
 }
 
 #[test]
