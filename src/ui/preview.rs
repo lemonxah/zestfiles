@@ -134,6 +134,11 @@ fn folder<'a>(app: &App, pane: &Pane) -> Subject<'a> {
                 )
             }
         }
+        Location::Largest(folder) => (
+            app.folder_names(folder),
+            "folder",
+            folder.to_string_lossy().into_owned(),
+        ),
         Location::Tag(_) => (
             vec!["tag".into(), "folder-tag".into()],
             "tag",

@@ -246,6 +246,8 @@ impl App {
             Command::IconView => self.set_mode(id, ViewMode::Icons),
             Command::CompactView => self.set_mode(id, ViewMode::Compact),
             Command::DetailsView => self.set_mode(id, ViewMode::Details),
+            Command::DiskUsage => self.toggle_map(),
+            Command::LargestFiles => self.show_largest(),
             Command::ZoomIn => self.zoom(id, 1),
             Command::ZoomOut => self.zoom(id, -1),
             Command::ZoomReset => self.reset_zoom(id),

@@ -34,6 +34,7 @@ pub mod rename;
 pub mod search;
 pub mod selection;
 pub mod session;
+pub mod space;
 pub mod tags;
 pub mod theme;
 pub mod thumbs;

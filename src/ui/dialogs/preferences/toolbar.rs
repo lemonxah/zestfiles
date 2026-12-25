@@ -3,7 +3,7 @@ use crate::ui::kit::{Element, nothing};
 use iced::widget::column;
 use zestfiles_core::config::ToolbarItem;
 
-const ITEMS: [(ToolbarItem, &str, &str); 15] = [
+const ITEMS: [(ToolbarItem, &str, &str); 16] = [
     (ToolbarItem::Back, "Back", "go-previous"),
     (ToolbarItem::Forward, "Forward", "go-next"),
     (ToolbarItem::Up, "Parent folder", "go-up"),
@@ -13,6 +13,7 @@ const ITEMS: [(ToolbarItem, &str, &str); 15] = [
     (ToolbarItem::Search, "Search", "edit-find"),
     (ToolbarItem::NewFolder, "New folder", "folder-new"),
     (ToolbarItem::ViewMode, "View", "view-grid"),
+    (ToolbarItem::DiskUsage, "Disk usage", "chart-pie"),
     (
         ToolbarItem::SplitView,
         "Split view",

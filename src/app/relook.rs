@@ -111,7 +111,11 @@ impl App {
 
     pub(super) fn follow_list(&mut self, id: PaneId) {
         let follows = self.find_pane(id).is_some_and(|pane| {
-            !pane.is_asking() && matches!(pane.location(), Location::Recent | Location::Tag(_))
+            !pane.is_asking()
+                && matches!(
+                    pane.location(),
+                    Location::Recent | Location::Tag(_) | Location::Largest(_)
+                )
         });
         if follows {
             self.effects.push(Effect::Watch(self.watched()));

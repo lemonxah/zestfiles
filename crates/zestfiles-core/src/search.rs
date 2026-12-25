@@ -1,4 +1,4 @@
-mod disks;
+pub(crate) mod disks;
 mod documents;
 mod form;
 mod index;

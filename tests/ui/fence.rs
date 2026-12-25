@@ -225,6 +225,7 @@ fn rule(effect: &Effect) -> Rule {
         | Effect::Search { .. }
         | Effect::Recheck(_)
         | Effect::Relook(_)
+        | Effect::Space(_)
         | Effect::LoadSearches
         | Effect::ChangeSearches(_)
         | Effect::Complete { .. }

@@ -22,7 +22,7 @@ const EDGE: f32 = 8.0;
 const SPACE: f32 = 2.0;
 const HINT_WIDTH: f32 = 360.0;
 
-const FIRST_TO_GO: [ToolbarItem; 13] = [
+const FIRST_TO_GO: [ToolbarItem; 14] = [
     ToolbarItem::Terminal,
     ToolbarItem::Hidden,
     ToolbarItem::Reload,
@@ -30,6 +30,7 @@ const FIRST_TO_GO: [ToolbarItem; 13] = [
     ToolbarItem::NewFolder,
     ToolbarItem::Undo,
     ToolbarItem::Preview,
+    ToolbarItem::DiskUsage,
     ToolbarItem::SplitView,
     ToolbarItem::ViewMode,
     ToolbarItem::Search,

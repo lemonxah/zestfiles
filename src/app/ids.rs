@@ -178,6 +178,10 @@ pub fn close_tab(index: usize) -> Id {
     Id::from(format!("close-tab:{index}"))
 }
 
+pub fn map(pane: PaneId) -> Id {
+    Id::from(format!("map:{pane}"))
+}
+
 pub fn close_search(pane: PaneId) -> Id {
     Id::from(format!("close-search:{pane}"))
 }

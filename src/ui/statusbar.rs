@@ -2,8 +2,10 @@ use crate::app::message::{Message, PaneMessage};
 use crate::app::pane::{Pane, Status, ZOOM_STEPS};
 use crate::app::{App, pane_message, status_height};
 use crate::ui::files::folder_size;
-use crate::ui::kit::{self, Element, SMALL, filled, nothing};
+use crate::ui::keyed::press;
+use crate::ui::kit::{self, Element, Look, SMALL, filled, nothing};
 use crate::ui::shorten;
+use crate::ui::space::taken;
 use iced::widget::{Id, container, row, tooltip};
 use iced::{Alignment, Length, Padding};
 use zestfiles_core::entry::Kind;
@@ -57,7 +59,7 @@ pub fn view(app: &App) -> Element<'_> {
                 .width(Length::Fill),
             marks(app, pane),
             zoom(app, pane, room),
-            space(app, pane, room),
+            free(app, pane, room),
         ]
         .align_y(Alignment::Center),
     )
@@ -109,6 +111,7 @@ fn summary(app: &App, pane: &Pane) -> (String, String) {
         [entry] => {
             let tail = match entry.kind {
                 Kind::Directory => folder_size(app, pane, entry).map(|text| format!(", {text}")),
+                Kind::File if pane.shows_map() => Some(format!(", {}", taken(app, pane, entry))),
                 Kind::File => Some(format!(", {}", size(entry.size, units))),
                 _ => None,
             };
@@ -117,6 +120,15 @@ fn summary(app: &App, pane: &Pane) -> (String, String) {
         many => {
             let folders = many.iter().filter(|entry| entry.is_dir()).count();
             let files = many.len() - folders;
+            if pane.shows_map() {
+                let bytes = many.iter().filter_map(|entry| pane.taken(entry)).sum();
+                let text = format!(
+                    "{} selected, {}",
+                    numbers(folders, files),
+                    size(bytes, units)
+                );
+                return (String::new(), text);
+            }
             let bytes = many.iter().map(|entry| entry.size).sum();
             let files = match files {
                 0 => String::new(),
@@ -191,6 +203,8 @@ fn marks<'a>(app: &App, pane: &Pane) -> Element<'a> {
             "eye",
             if everywhere {
                 "Hidden files are shown. Click to hide them"
+            } else if pane.shows_map() {
+                "Disk usage includes hidden files"
             } else {
                 "The search includes hidden files"
             },
@@ -257,7 +271,7 @@ fn zoom<'a>(app: &App, pane: &Pane, room: f32) -> Element<'a> {
     .into()
 }
 
-fn space<'a>(app: &App, pane: &Pane, room: f32) -> Element<'a> {
+fn free<'a>(app: &App, pane: &Pane, room: f32) -> Element<'a> {
     let Some(usage) = pane.usage.filter(|usage| usage.total > 0 && room >= 20.0) else {
         return nothing();
     };
@@ -268,28 +282,39 @@ fn space<'a>(app: &App, pane: &Pane, room: f32) -> Element<'a> {
     } else {
         style.muted
     };
-    container(kit::hint(
-        style,
-        row![
-            kit::small(style, format!("{} free", size(usage.available, units))),
-            if room >= 34.0 {
-                container(kit::bar(style, usage.fraction(), colour, 4.0))
-                    .width(64)
-                    .padding(Padding::ZERO.left(8))
-                    .into()
-            } else {
-                nothing()
-            },
-        ]
-        .align_y(Alignment::Center),
-        format!(
-            "{} of {} used",
-            size(usage.used(), units),
-            size(usage.total, units)
-        ),
-        tooltip::Position::Top,
-    ))
-    .id(space_id())
-    .padding(Padding::ZERO.left(16))
-    .into()
+    let used = format!(
+        "{} of {} used",
+        size(usage.used(), units),
+        size(usage.total, units)
+    );
+    let content = row![
+        kit::small(style, format!("{} free", size(usage.available, units))),
+        if room >= 34.0 {
+            container(kit::bar(style, usage.fraction(), colour, 4.0))
+                .width(64)
+                .padding(Padding::ZERO.left(8))
+                .into()
+        } else {
+            nothing()
+        },
+    ]
+    .align_y(Alignment::Center);
+    let (content, hint): (Element<'a>, String) = if app.offers_map() {
+        let what = if pane.map.is_some() {
+            "Click to close disk usage"
+        } else {
+            "Click to see what takes up the space"
+        };
+        let button = press(style, content, Some(Message::Command(Command::DiskUsage)))
+            .look(Look::Flat)
+            .padding([2, 8])
+            .ring_inside();
+        (button.into(), format!("{used}. {what}"))
+    } else {
+        (container(content).padding([2, 8]).into(), used)
+    };
+    container(kit::hint(style, content, hint, tooltip::Position::Top))
+        .id(space_id())
+        .padding(Padding::ZERO.left(8))
+        .into()
 }

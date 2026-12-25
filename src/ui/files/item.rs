@@ -12,6 +12,7 @@ use crate::ui::files::names;
 use crate::ui::files::place::{arrow_size, indent, lead};
 use crate::ui::files::watch::Spinner;
 use crate::ui::kit::{self, Element, SMALL, fade, mix, nothing};
+use crate::ui::space;
 use iced::alignment::Horizontal;
 use iced::border::{Border, Radius};
 use iced::widget::{Column as Rows, Space, container, row, stack};
@@ -319,7 +320,12 @@ impl<'a> List<'a, '_> {
                         })
                         .align(columns::align(column))
                         .width(Length::Fill);
-                    full(self.app, self.pane, cell).into()
+                    let cell = full(self.app, self.pane, cell).into();
+                    if column == Column::Size && self.pane.shows_map() {
+                        space::size_cell(self.app, self.pane, entry, cell)
+                    } else {
+                        cell
+                    }
                 }
             };
             container(content)

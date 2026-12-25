@@ -275,6 +275,7 @@ impl App {
         if folders.is_empty() {
             return;
         }
+        self.touch_maps(&folders);
         self.results_touched(paths);
         self.lists_touched(paths);
         if self

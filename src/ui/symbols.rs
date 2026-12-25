@@ -38,6 +38,10 @@ const SYMBOLS: &[(&str, &[u8])] = &[
         "chevron-up",
         include_bytes!("../../assets/symbols/chevron-up.svg"),
     ),
+    (
+        "chart-pie",
+        include_bytes!("../../assets/symbols/chart-pie.svg"),
+    ),
     ("clock", include_bytes!("../../assets/symbols/clock.svg")),
     ("code", include_bytes!("../../assets/symbols/file-code.svg")),
     (

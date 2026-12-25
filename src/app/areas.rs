@@ -61,6 +61,8 @@ fn leaves_the_files_alone(command: Command) -> bool {
             | Command::IconView
             | Command::CompactView
             | Command::DetailsView
+            | Command::DiskUsage
+            | Command::LargestFiles
             | Command::ZoomIn
             | Command::ZoomOut
             | Command::ZoomReset

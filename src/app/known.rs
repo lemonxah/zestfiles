@@ -238,6 +238,9 @@ impl App {
 }
 
 fn sizes(pane: &mut Pane, config: &Config) -> Option<Wanted> {
+    if pane.shows_map() {
+        return None;
+    }
     if std::mem::replace(&mut pane.known.checked, true) {
         return None;
     }

@@ -29,6 +29,7 @@ mod search;
 mod settings;
 mod shown;
 mod sidebar;
+mod space;
 mod start;
 mod support;
 mod tags;

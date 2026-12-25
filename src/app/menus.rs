@@ -304,6 +304,12 @@ impl App {
         if one {
             entries.push(self.entry_for(Command::QuickLook));
         }
+        if one
+            && folders
+            && let Some(entry) = selected.first()
+        {
+            entries.extend(self.map_entry_of(&entry.path));
+        }
         if one && (folders || pane.folder().is_some()) {
             entries.push(self.entry_as(Command::OpenTerminal, "Open terminal here"));
         }
@@ -568,7 +574,7 @@ impl App {
         let mode = |mode, label: &str| {
             check(
                 label,
-                pane.mode == mode,
+                pane.mode == mode && pane.map.is_none(),
                 Message::Pane(pane.id, PaneMessage::SetMode(mode)),
             )
         };
@@ -582,6 +588,7 @@ impl App {
                 mode(ViewMode::Icons, "Icons"),
                 mode(ViewMode::Compact, "Compact"),
                 mode(ViewMode::Details, "Details"),
+                self.map_entry(),
                 MenuEntry::Separator,
                 self.entry_for(Command::SplitView),
                 MenuEntry::Separator,
@@ -596,12 +603,13 @@ impl App {
                 toggle(Command::TogglePreview, config.interface.preview),
                 toggle(Command::ToggleStatusBar, config.interface.status_bar),
                 MenuEntry::Separator,
-                item("Use as default view", "", Message::SetViewDefault),
+                item("Use as default view", "", Message::SetViewDefault).when(pane.map.is_none()),
                 item(
                     "Use this view for all folders",
                     "",
                     Message::Views(ViewsMessage::UseForAll),
-                ),
+                )
+                .when(pane.map.is_none()),
                 item(
                     "Forget the views of all folders",
                     "",
@@ -770,8 +778,9 @@ impl App {
             open(OpenIn::Here, "Open", "document-open"),
             open(OpenIn::NewTab, "Open in new tab", "tab-new"),
             open(OpenIn::NewWindow, "Open in new window", "window-new"),
-            MenuEntry::Separator,
         ];
+        entries.extend(super::folders::place_of(target).and_then(|path| self.map_entry_of(&path)));
+        entries.push(MenuEntry::Separator);
         let sidebar = |label: &str, icon, message| item(label, icon, Message::Sidebar(message));
         entries.extend(self.sidebar_file_entries(target));
         entries.push(MenuEntry::Separator);

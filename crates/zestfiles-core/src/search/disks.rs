@@ -36,12 +36,12 @@ const FOREIGN: &[&str] = &[
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Mount {
+pub(crate) struct Mount {
     device: Vec<u8>,
-    root: PathBuf,
-    path: PathBuf,
-    kind: String,
-    source: Vec<u8>,
+    pub(crate) root: PathBuf,
+    pub(crate) path: PathBuf,
+    pub(crate) kind: String,
+    pub(crate) source: Vec<u8>,
 }
 
 impl Mount {
@@ -62,7 +62,7 @@ pub(super) struct Disks {
     pub(super) mounts: HashSet<PathBuf>,
 }
 
-fn table(mountinfo: &[u8]) -> Vec<Mount> {
+pub(crate) fn table(mountinfo: &[u8]) -> Vec<Mount> {
     let path = |field: &[u8]| PathBuf::from(OsString::from_vec(octal_unescape(field)));
     mountinfo
         .split(|byte| *byte == b'\n')
@@ -80,7 +80,7 @@ fn table(mountinfo: &[u8]) -> Vec<Mount> {
         .collect()
 }
 
-fn holder<'a>(visible: &'a HashMap<PathBuf, Mount>, path: &Path) -> Option<&'a Mount> {
+pub(crate) fn holder<'a>(visible: &'a HashMap<PathBuf, Mount>, path: &Path) -> Option<&'a Mount> {
     path.ancestors().find_map(|folder| visible.get(folder))
 }
 

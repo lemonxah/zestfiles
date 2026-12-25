@@ -2,6 +2,7 @@ use crate::app::hold::Hold;
 use crate::app::known::Known;
 use crate::app::layout::{Geometry, cell_size, with_details};
 use crate::app::message::{Generation, PaneId};
+use crate::app::space::Map;
 use crate::app::tree::{Tree, outermost};
 use iced::keyboard::Modifiers;
 use iced::{Point, Rectangle, Size};
@@ -17,7 +18,7 @@ use zestfiles_core::selection::{Layout, Selection};
 use zestfiles_core::session::Session;
 use zestfiles_core::trash::TrashItem;
 use zestfiles_core::vcs::Repository;
-use zestfiles_core::view::{Arrangement, Filter, GroupKey, Sort, SortKey, arrange};
+use zestfiles_core::view::{Arrangement, Filter, GroupKey, Sort, SortKey, Value, arrange};
 use zestfiles_core::{Control, Entry};
 
 pub use zestfiles_core::search::{Form as SearchForm, Period};
@@ -137,6 +138,7 @@ pub struct Pane {
     pub hold: Option<Hold>,
     pub trashed: HashMap<PathBuf, TrashItem>,
     pub usage: Option<Usage>,
+    pub map: Option<Box<Map>>,
     pub writable: bool,
     pub administrator: bool,
     pub read_only: HashSet<PathBuf>,
@@ -187,6 +189,7 @@ impl Pane {
             hold: None,
             trashed: HashMap::new(),
             usage: None,
+            map: None,
             writable: false,
             administrator: false,
             read_only: HashSet::new(),
@@ -249,7 +252,10 @@ impl Pane {
         self.has_results()
             || matches!(
                 self.location(),
-                Location::Recent | Location::Tag(_) | Location::Search { .. }
+                Location::Recent
+                    | Location::Tag(_)
+                    | Location::Search { .. }
+                    | Location::Largest(_)
             )
     }
 
@@ -293,11 +299,12 @@ impl Pane {
             self.sort.descending = true;
             self.sort.folders_first = false;
         }
+        self.view_for_map(config);
     }
 
     pub fn shows_hidden(&self, config: &Config) -> bool {
         let asked = |search: &SearchState| search.query.hidden;
-        config.view.show_hidden || self.search.as_ref().is_some_and(asked)
+        config.view.show_hidden || self.shows_map() || self.search.as_ref().is_some_and(asked)
     }
 
     pub fn arrange(&mut self, config: &Config) {
@@ -306,7 +313,14 @@ impl Pane {
             pattern: self.filter.clone().unwrap_or_default(),
         };
         let now = SystemTime::now();
+        self.tree.take_added(&mut self.entries);
+        self.fill_map();
+        let mapped = self.shows_map();
+        let map = self.map.as_ref().filter(|_| mapped);
         let known = |entry: &Entry| match self.sort.key {
+            SortKey::Size if let Some(map) = map => map
+                .taken(&entry.path)
+                .map(|bytes| Value::Number(bytes.into())),
             SortKey::Deleted => self.trashed.get(&entry.path)?.deleted.map(Into::into),
             key => self.known.value(key, entry),
         };
@@ -317,7 +331,6 @@ impl Pane {
             }
             arrangement
         };
-        self.tree.take_added(&mut self.entries);
         self.arrangement = if self.open_folders().next().is_some() {
             let every = Filter {
                 pattern: String::new(),

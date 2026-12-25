@@ -19,7 +19,7 @@ use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
 use zestfiles_core::search::TypeFilter;
 
-const ALL_TOOLS: [ToolbarItem; 15] = [
+const ALL_TOOLS: [ToolbarItem; 16] = [
     ToolbarItem::Back,
     ToolbarItem::Forward,
     ToolbarItem::Up,
@@ -29,6 +29,7 @@ const ALL_TOOLS: [ToolbarItem; 15] = [
     ToolbarItem::Search,
     ToolbarItem::NewFolder,
     ToolbarItem::ViewMode,
+    ToolbarItem::DiskUsage,
     ToolbarItem::SplitView,
     ToolbarItem::Preview,
     ToolbarItem::Hidden,

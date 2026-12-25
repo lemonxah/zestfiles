@@ -6,6 +6,17 @@ use zestfiles_core::nav::Location;
 
 pub const USUAL_SIZE: f32 = 14.0;
 
+pub const MAP_COLUMNS: [ColumnWidth; 2] = [
+    ColumnWidth {
+        column: Column::Name,
+        width: 0.0,
+    },
+    ColumnWidth {
+        column: Column::Size,
+        width: 210.0,
+    },
+];
+
 fn list(config: &mut Config, trash: bool) -> &mut Vec<ColumnWidth> {
     if trash {
         &mut config.view.trash_columns
@@ -20,7 +31,9 @@ impl Pane {
     }
 
     pub fn columns<'c>(&self, config: &'c Config) -> &'c [ColumnWidth] {
-        if self.is_trash() {
+        if self.shows_map() {
+            &MAP_COLUMNS
+        } else if self.is_trash() {
             &config.view.trash_columns
         } else {
             &config.view.columns
@@ -31,13 +44,15 @@ impl Pane {
 impl App {
     fn change_columns(&mut self, id: PaneId, change: impl FnOnce(&mut Vec<ColumnWidth>)) {
         self.menu = None;
-        if let Some(trash) = self.find_pane(id).map(Pane::is_trash) {
+        let pane = self.find_pane(id).filter(|pane| !pane.shows_map());
+        if let Some(trash) = pane.map(Pane::is_trash) {
             self.change_config(|config| change(list(config, trash)));
         }
     }
 
     pub(super) fn resize_column(&mut self, id: PaneId, column: Column, width: f32) {
-        let Some(trash) = self.find_pane(id).map(Pane::is_trash) else {
+        let pane = self.find_pane(id).filter(|pane| !pane.shows_map());
+        let Some(trash) = pane.map(Pane::is_trash) else {
             return;
         };
         let larger = self.config.appearance.font_size > USUAL_SIZE;

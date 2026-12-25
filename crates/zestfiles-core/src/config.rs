@@ -250,6 +250,7 @@ pub enum ToolbarItem {
     Search,
     NewFolder,
     ViewMode,
+    DiskUsage,
     SplitView,
     Preview,
     Hidden,

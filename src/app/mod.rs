@@ -50,6 +50,7 @@ mod results;
 mod seeker;
 mod sidebar;
 pub mod signin;
+pub mod space;
 mod tabs;
 pub mod tags;
 mod targets;
@@ -246,6 +247,7 @@ pub struct App {
     pub cursor: Point,
     pub now: Instant,
     used: Instant,
+    surveys: u64,
     thumbs_stale: bool,
     scroll_stale: bool,
     session_stale: bool,
@@ -331,6 +333,7 @@ impl App {
             cursor: Point::ORIGIN,
             now: Instant::now(),
             used: Instant::now(),
+            surveys: 0,
             cleaning: Default::default(),
             inside: Default::default(),
             thumbs_stale: true,
@@ -709,6 +712,11 @@ impl App {
             Message::FolderIcon(message) => self.folder_icon_message(message),
             Message::WebDrop(message) => self.web_drop_message(message),
             Message::Views(message) => self.views_message(message),
+            Message::Space(pane, message) => self.space_message(pane, message),
+            Message::MapFolder(folder) => {
+                self.menu = None;
+                self.map_folder(folder);
+            }
             Message::Sidebar(message) => self.sidebar_message(message),
             Message::Dialog(message) => self.dialog_message(message),
             Message::Menu(message) => self.menu_message(message),

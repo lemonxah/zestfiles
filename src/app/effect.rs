@@ -21,6 +21,7 @@ use crate::app::relook::{self, Relook};
 use crate::app::results::Recheck;
 use crate::app::seeker::{self, Seek};
 use crate::app::signin::{self, SecretTask};
+use crate::app::space;
 use crate::app::turns::{self, Turn, Turns};
 use crate::app::windows::WindowMessage;
 use crate::app::{defaults, media};
@@ -225,6 +226,7 @@ pub enum Effect {
     },
     Recheck(Box<Recheck>),
     Relook(Box<Relook>),
+    Space(Box<space::Work>),
     LoadSearches,
     ChangeSearches(SearchChange),
     Complete {
@@ -1439,7 +1441,7 @@ fn list(location: &Location, control: &Control, env: &Env) -> Result<Listing, Er
             tag,
             control,
         )?)),
-        Location::Network => Ok(plain(Vec::new())),
+        Location::Network | Location::Largest(_) => Ok(plain(Vec::new())),
         Location::Search { root, .. } => {
             env.outside.visit(root);
             Ok(plain(entry::list(root, control)?))
@@ -1678,6 +1680,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
         }
         Effect::Recheck(recheck) => seeker::recheck(&recheck, env, emit),
         Effect::Relook(wanted) => relook::run(*wanted, emit),
+        Effect::Space(work) => space::run(*work, env, emit),
         Effect::LoadSearches => seeker::load_searches(env, emit),
         Effect::ChangeSearches(change) => seeker::change_searches(&change, env, emit),
         Effect::Complete { pane, text, folder } => {

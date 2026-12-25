@@ -110,6 +110,7 @@ fn moved(app: &App, pane: &Pane) -> MovedPane {
         sort: pane.sort,
         group: pane.group,
         zoom: pane.zoom,
+        disk_usage: pane.map.is_some(),
         offset: pane.offset,
         filter: pane.filter.clone(),
         search: moved_search(pane),
@@ -234,11 +235,15 @@ impl App {
                     .positions
                     .insert(location, (pane.offset.max(0.0), None));
                 shown.search = pane.search.as_ref().map(taken_search);
+                if pane.disk_usage {
+                    shown.map.get_or_insert_default();
+                }
                 if shown.is_asking() {
                     self.load(id);
                 } else {
                     self.show_branches(id);
                 }
+                self.survey(id);
             }
         }
         if ids.is_empty() {

@@ -2,6 +2,7 @@ use crate::app::App;
 use crate::app::columns::USUAL_SIZE;
 use crate::app::pane::Pane;
 use crate::ui::files::names::{plain, short_path};
+use crate::ui::space;
 use iced::alignment::Horizontal;
 use std::path::Path;
 use std::time::SystemTime;
@@ -10,6 +11,7 @@ use zestfiles_core::preview::media::clock;
 use zestfiles_core::{Entry, Kind, format, mime, properties, vcs};
 
 const ROOMY: f32 = 14.0;
+const SIZES: f32 = 14.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Slot {
@@ -23,6 +25,21 @@ pub fn least_name(config: &Config, icon: f32) -> f32 {
 
 pub fn slots(config: &Config, pane: &Pane, room: f32) -> Vec<Slot> {
     let mut chosen: Vec<ColumnWidth> = pane.columns(config).to_vec();
+    if pane.shows_map() {
+        let width = (config.appearance.font_size * SIZES)
+            .min(room * 0.5)
+            .round();
+        return vec![
+            Slot {
+                column: Column::Name,
+                width: (room - width).max(1.0),
+            },
+            Slot {
+                column: Column::Size,
+                width,
+            },
+        ];
+    }
     if chosen.iter().all(|entry| entry.column != Column::Name) {
         chosen.insert(0, Column::Name.into());
     }
@@ -113,6 +130,7 @@ pub fn value(app: &App, pane: &Pane, entry: &Entry, column: Column, now: SystemT
     match column {
         Column::Name => entry.name.clone(),
         Column::Size => match entry.kind {
+            _ if pane.shows_map() => space::taken(app, pane, entry),
             Kind::Directory => folder_size(app, pane, entry).unwrap_or_default(),
             Kind::File => format::size(entry.size, view.units),
             _ => String::new(),
@@ -157,6 +175,9 @@ pub fn value(app: &App, pane: &Pane, entry: &Entry, column: Column, now: SystemT
 }
 
 pub fn folder_size(app: &App, pane: &Pane, folder: &Entry) -> Option<String> {
+    if pane.shows_map() {
+        return Some(space::taken(app, pane, folder)).filter(|text| !text.is_empty());
+    }
     let view = &app.config.view;
     match view.folder_sizes {
         FolderSizes::Off => None,

@@ -39,6 +39,7 @@ pub fn commands(item: ToolbarItem) -> &'static [Command] {
             Command::CompactView,
             Command::DetailsView,
         ],
+        ToolbarItem::DiskUsage => &[Command::DiskUsage],
         ToolbarItem::SplitView => &[Command::SplitView],
         ToolbarItem::Preview => &[Command::TogglePreview],
         ToolbarItem::Hidden => &[Command::ToggleHidden],
@@ -60,6 +61,7 @@ fn appearance(command: Command) -> (&'static str, &'static str) {
         Command::IconView => ("view-grid", "Icons"),
         Command::CompactView => ("view-compact", "Compact"),
         Command::DetailsView => ("view-list", "Details"),
+        Command::DiskUsage => ("chart-pie", "Disk usage"),
         Command::SplitView => ("view-split-left-right", "Split"),
         Command::TogglePreview => ("view-preview", "Preview"),
         Command::ToggleHidden => ("eye", "Hidden"),
@@ -98,16 +100,18 @@ impl App {
             Command::Up => pane.location().parent().is_some(),
             Command::NewFolder => pane.accepts_files(),
             Command::Undo => self.journal.undo_label().is_some(),
+            Command::DiskUsage => self.offers_map(),
             _ => true,
         };
         let on = match command {
             Command::Search => pane.search.is_some(),
+            Command::DiskUsage => pane.map.is_some(),
             Command::SplitView => self.tab().panes.len() > 1,
             Command::TogglePreview => interface.preview,
             Command::ToggleHidden => self.config.view.show_hidden,
             _ => MODES
                 .iter()
-                .any(|(mode, shown)| *shown == command && *mode == pane.mode),
+                .any(|(mode, shown)| *shown == command && *mode == pane.mode && pane.map.is_none()),
         };
         let name = match (command, self.journal.undo_label()) {
             (Command::Undo, Some(label)) => format!("Undo {label}"),
@@ -153,6 +157,7 @@ impl App {
                 let toggles = matches!(
                     command,
                     Command::SplitView
+                        | Command::DiskUsage
                         | Command::TogglePreview
                         | Command::ToggleHidden
                         | Command::IconView

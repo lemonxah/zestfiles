@@ -715,6 +715,9 @@ fn the_status_bar_is_used_by_key() {
     screen.key("left");
     assert_eq!(screen.app.pane().zoom, zoom);
     screen.key("tab");
+    let space = screen.bounds(statusbar::space_id());
+    assert!(space.contains(at(&mut screen)));
+    screen.key("tab");
     let hidden = screen.bounds(statusbar::hidden_id());
     assert!(hidden.contains(at(&mut screen)));
     screen.key("enter");

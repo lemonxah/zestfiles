@@ -26,6 +26,7 @@ pub mod searchnotes;
 pub mod shorten;
 pub mod sidebar;
 mod small;
+pub mod space;
 pub mod spinner;
 pub mod splitter;
 pub mod statusbar;
@@ -44,7 +45,7 @@ use crate::app::message::{DropZone, Message, SidebarMessage, TabMessage};
 use crate::app::pane::Pane;
 use focus::Part;
 use iced::widget::{column, container, mouse_area, opaque, row, stack};
-use iced::{Color, Length};
+use iced::{Color, Length, Size};
 use kit::{Element, filled, nothing};
 use splitter::splitter;
 
@@ -158,11 +159,13 @@ fn panes(app: &App) -> Element<'_> {
     let ratio = if split { tab.ratio } else { 1.0 };
     let portion = |share: f32| Length::FillPortion((share * 1000.0).round().max(1.0) as u16);
 
+    let room = |share: f32| Size::new(width * share, app.window.height);
     let first = pane(
         app,
         &tab.panes[0],
         split && tab.focused == 0,
         portion(ratio),
+        room(ratio),
     );
     let (edge, second) = match tab.panes.get(1) {
         Some(other) => (
@@ -171,7 +174,13 @@ fn panes(app: &App) -> Element<'_> {
                 move |x| Message::Tab(TabMessage::SplitResized((x - sidebar) / width)),
                 None,
             ),
-            pane(app, other, tab.focused == 1, portion(1.0 - ratio)),
+            pane(
+                app,
+                other,
+                tab.focused == 1,
+                portion(1.0 - ratio),
+                room(1.0 - ratio),
+            ),
         ),
         None => (nothing(), nothing()),
     };
@@ -181,7 +190,7 @@ fn panes(app: &App) -> Element<'_> {
         .into()
 }
 
-fn pane<'a>(app: &'a App, pane: &'a Pane, marked: bool, width: Length) -> Element<'a> {
+fn pane<'a>(app: &'a App, pane: &'a Pane, marked: bool, width: Length, room: Size) -> Element<'a> {
     let style = app.style;
     let accent = if marked {
         style.accent
@@ -194,7 +203,7 @@ fn pane<'a>(app: &'a App, pane: &'a Pane, marked: bool, width: Length) -> Elemen
             .height(if app.tab().panes.len() > 1 { 2.0 } else { 0.0 })
             .style(move |_| filled(accent)),
         area::search(app, pane, searchbar::view(app, pane)),
-        container(files::view(app, pane))
+        container(space::view(app, pane, files::view(app, pane), room))
             .id(ids::zone(&DropZone::Pane(pane.id)))
             .width(Length::Fill)
             .height(Length::Fill)

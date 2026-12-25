@@ -120,6 +120,8 @@ commands! {
     IconView "icon-view" "Icon view" ["Ctrl+1"],
     CompactView "compact-view" "Compact view" ["Ctrl+2"],
     DetailsView "details-view" "Details view" ["Ctrl+3"],
+    DiskUsage "disk-usage" "Disk usage" ["Ctrl+4"],
+    LargestFiles "largest-files" "Largest files" [],
     ZoomIn "zoom-in" "Zoom in" ["Ctrl+=", "Ctrl++"],
     ZoomOut "zoom-out" "Zoom out" ["Ctrl+-"],
     ZoomReset "zoom-reset" "Reset zoom" ["Ctrl+0"],

@@ -15,6 +15,7 @@ use crate::app::pane::SearchForm;
 use crate::app::quick_look::QuickLookMessage;
 use crate::app::relook::Relooked;
 use crate::app::signin::SecretMessage;
+use crate::app::space::SpaceMessage;
 use crate::app::views::ViewsMessage;
 use crate::app::web_drop::WebDropMessage;
 use crate::app::windows::WindowMessage;
@@ -134,6 +135,8 @@ pub enum Message {
     FolderIcon(FolderIconMessage),
     WebDrop(WebDropMessage),
     Views(ViewsMessage),
+    Space(PaneId, SpaceMessage),
+    MapFolder(PathBuf),
     Sidebar(SidebarMessage),
     Dialog(DialogMessage),
     Menu(MenuMessage),

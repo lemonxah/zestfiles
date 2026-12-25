@@ -20,6 +20,7 @@ impl App {
             return;
         }
         self.follow_in_tree();
+        self.survey(id);
         let watch = self.watched();
         let area = self.find_pane(id).and_then(|pane| self.search_area(pane));
         let Some(pane) = self.find_pane_mut(id) else {
@@ -30,6 +31,11 @@ impl App {
         pane.generation += 1;
         if pane.entries.is_empty() {
             pane.status = Status::Loading;
+        }
+        if pane.is_largest() {
+            pane.tree.listing(false);
+            self.load_largest(id);
+            return;
         }
         let effect = match &mut pane.search {
             Some(search) if search.is_asking() => {
@@ -124,6 +130,9 @@ impl App {
             pane.offset = 0.0;
             pane.slow = false;
             pane.status = Status::Loading;
+            if let Some(map) = &mut pane.map {
+                map.hovered = None;
+            }
             pane.apply_view(&session, &config);
             pane.select_later(select.into_iter().collect());
         }
@@ -202,6 +211,7 @@ impl App {
 
     pub fn reload_showing(&mut self, folders: &[PathBuf], select: &[PathBuf]) {
         self.touch_sizes(folders);
+        self.touch_maps(folders);
         self.inside.touch(folders);
         let current = self.pane().id;
         let affected: Vec<PaneId> = self
@@ -240,7 +250,7 @@ impl App {
         if !self.config.behaviour.remember_folders {
             return;
         }
-        let Some(pane) = self.find_pane(id) else {
+        let Some(pane) = self.find_pane(id).filter(|pane| pane.map.is_none()) else {
             return;
         };
         let Some(path) = pane.folder() else {
@@ -294,6 +304,9 @@ impl App {
     }
 
     pub fn set_mode(&mut self, id: PaneId, mode: ViewMode) {
+        if self.find_pane(id).is_some_and(|pane| pane.map.is_some()) {
+            self.close_map(id);
+        }
         let changes = self.find_pane(id).is_some_and(|pane| pane.mode != mode);
         let zoom = default_zoom(mode, &self.config);
         self.change_view(id, |pane| {
@@ -529,7 +542,9 @@ impl App {
                 self.relooked(id, generation, *relooked);
             }
             PaneMessage::ColumnMenu(point) => {
-                self.menu = Some(Menu::new(point, self.column_menu()));
+                if !self.pane().shows_map() {
+                    self.menu = Some(Menu::new(point, self.column_menu()));
+                }
             }
             PaneMessage::FilterChanged(text) => {
                 if let Some(pane) = self.find_pane_mut(id) {
@@ -835,6 +850,7 @@ impl App {
 
     pub fn reload_all(&mut self) {
         self.renew_sizes();
+        self.survey_again();
         self.inside.renew();
         let panes: Vec<PaneId> = self.tab().panes.iter().map(|pane| pane.id).collect();
         for id in panes {

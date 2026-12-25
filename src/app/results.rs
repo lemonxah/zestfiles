@@ -80,7 +80,12 @@ pub(super) fn is_under(path: &Path, folders: &HashSet<PathBuf>) -> bool {
 impl Pane {
     pub fn result_folders(&self) -> HashSet<&Path> {
         let mut folders = HashSet::new();
-        if self.is_asking() || matches!(self.location(), Location::Recent | Location::Tag(_)) {
+        if self.is_asking()
+            || matches!(
+                self.location(),
+                Location::Recent | Location::Tag(_) | Location::Largest(_)
+            )
+        {
             for entry in &self.entries {
                 folders.extend(entry.path.parent());
                 if folders.len() >= WATCHED {

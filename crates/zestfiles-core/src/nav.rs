@@ -34,6 +34,7 @@ pub enum Location {
     Search { root: PathBuf, query: String },
     Tag(String),
     Archive { file: PathBuf, inside: PathBuf },
+    Largest(PathBuf),
 }
 
 impl Location {
@@ -60,6 +61,7 @@ impl Location {
                 .filter(|parent| !parent.as_os_str().is_empty())
                 .map(|parent| Self::Path(parent.to_path_buf())),
             Self::Search { root, .. } => Some(Self::Path(root.clone())),
+            Self::Largest(folder) => Some(Self::Path(folder.clone())),
             Self::Archive { file, inside } => Some(match inside.parent() {
                 Some(above) => Self::Archive {
                     file: file.clone(),
@@ -81,6 +83,10 @@ impl Location {
             Self::Network => "Network".into(),
             Self::Search { query, .. } => format!("Search: {query}"),
             Self::Tag(name) => name.clone(),
+            Self::Largest(folder) => {
+                let folder = Self::Path(folder.clone()).title(home);
+                format!("Largest files in {folder}")
+            }
             Self::Archive { file, inside } => {
                 let shown = inside.file_name().map_or(file.as_path(), Path::new);
                 crate::entry::display_name(shown)
@@ -96,6 +102,14 @@ impl Location {
             Self::Network => "network:///".into(),
             Self::Search { root, query } => format!("search:{query} in {}", path_text(root)),
             Self::Tag(name) => format!("tag:{name}"),
+            Self::Largest(folder) => {
+                let text = path_text(folder);
+                if text.trim_end() == text {
+                    format!("largest:{text}")
+                } else {
+                    format!("largest:{}", path_uri(folder))
+                }
+            }
             Self::Archive { file, inside } => {
                 path_text(&file.join(inside))
                     .trim_end_matches('/')
@@ -109,11 +123,15 @@ impl Location {
 fn path_text(path: &Path) -> String {
     match path.to_str() {
         Some(text) if !text.contains(char::is_control) => text.to_string(),
-        _ => format!(
-            "file://{}",
-            percent_encode(path.as_os_str().as_bytes(), URI)
-        ),
+        _ => path_uri(path),
     }
+}
+
+fn path_uri(path: &Path) -> String {
+    format!(
+        "file://{}",
+        percent_encode(path.as_os_str().as_bytes(), URI)
+    )
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -177,6 +195,7 @@ fn special(text: &str, examine: &dyn Fn(PathBuf) -> Input) -> Option<Input> {
     let scheme = scheme.to_ascii_lowercase();
     let location = match scheme.as_str() {
         "tag" if !rest.trim().is_empty() => Location::Tag(rest.trim().to_string()),
+        "largest" => Location::Largest(written_folder(rest)?),
         "trash" if is_root(rest) => Location::Trash,
         "recent" if is_root(rest) => Location::Recent,
         "network" if is_root(rest) => Location::Network,
@@ -187,6 +206,16 @@ fn special(text: &str, examine: &dyn Fn(PathBuf) -> Input) -> Option<Input> {
         _ => return None,
     };
     Some(Input::Location(location))
+}
+
+fn written_folder(text: &str) -> Option<PathBuf> {
+    if text.starts_with('/') {
+        return Some(normalise(Path::new(text)));
+    }
+    match special(text, &|path| Input::Location(Location::Path(path)))? {
+        Input::Location(Location::Path(folder)) => Some(folder),
+        _ => None,
+    }
 }
 
 fn is_root(rest: &str) -> bool {
@@ -587,6 +616,7 @@ mod tests {
             (Location::Recent, "recent:///"),
             (Location::Network, "network:///"),
             (Location::Tag("to do".into()), "tag:to do"),
+            (Location::Largest("/a b".into()), "largest:/a b"),
             (
                 Location::Search {
                     root: "/usr".into(),
@@ -631,6 +661,7 @@ mod tests {
         ] {
             let path = fixture.root.join(OsStr::from_bytes(name));
             fs::create_dir(&path).unwrap();
+            locations.push(Location::Largest(path.clone()));
             locations.push(Location::Path(path));
         }
         for location in locations {
@@ -656,7 +687,14 @@ mod tests {
         ] {
             assert_eq!(fixture.parse(text), Input::Location(location), "{text}");
         }
-        for text in ["trashcan", "tag:", "search:x in /", "trash:x"] {
+        for text in [
+            "trashcan",
+            "tag:",
+            "largest:",
+            "largest:trash:",
+            "search:x in /",
+            "trash:x",
+        ] {
             assert_eq!(
                 fixture.parse(text),
                 Input::Missing(normalise(&fixture.home.join(text)))
@@ -1022,6 +1060,14 @@ mod tests {
         assert_eq!(title(Location::Recent), "Recent");
         assert_eq!(title(Location::Network), "Network");
         assert_eq!(title(Location::Tag("red".into())), "red");
+        assert_eq!(
+            title(Location::Largest("/data/films".into())),
+            "Largest files in films"
+        );
+        assert_eq!(
+            Location::Largest("/data".into()).parent(),
+            Some(Location::Path("/data".into()))
+        );
         assert_eq!(
             title(Location::Search {
                 root: "/".into(),

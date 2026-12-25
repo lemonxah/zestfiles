@@ -28,6 +28,7 @@ pub enum Place {
     Search { root: String, query: String },
     Tag(String),
     Archive { file: String, inside: String },
+    Largest(String),
 }
 
 impl From<&Location> for Place {
@@ -42,6 +43,7 @@ impl From<&Location> for Place {
                 query: query.clone(),
             },
             Location::Tag(name) => Self::Tag(name.clone()),
+            Location::Largest(folder) => Self::Largest(path_to_uri(folder)),
             Location::Archive { file, inside } => Self::Archive {
                 file: path_to_uri(file),
                 inside: path_to_uri(&Path::new("/").join(inside)),
@@ -62,6 +64,7 @@ impl Place {
                 query,
             },
             Self::Tag(name) => Location::Tag(name),
+            Self::Largest(uri) => Location::Largest(uri_to_path(&uri)?),
             Self::Archive { file, inside } => Location::Archive {
                 file: uri_to_path(&file)?,
                 inside: uri_to_path(&inside)?.strip_prefix("/").ok()?.into(),
@@ -88,6 +91,8 @@ pub struct MovedPane {
     pub sort: Sort,
     pub group: GroupKey,
     pub zoom: u32,
+    #[serde(default)]
+    pub disk_usage: bool,
     pub offset: f32,
     pub filter: Option<String>,
     pub search: Option<MovedSearch>,
@@ -205,6 +210,7 @@ mod tests {
                 current: Place::from(&Location::Path(odd())),
                 future: vec![
                     Place::from(&Location::Tag("red one".into())),
+                    Place::from(&Location::Largest(odd())),
                     Place::from(&inside),
                     Place::from(&top),
                 ],
@@ -216,6 +222,7 @@ mod tests {
                 },
                 group: GroupKey::Type,
                 zoom: 48,
+                disk_usage: true,
                 offset: 12.5,
                 filter: Some("*.txt".into()),
                 search: Some(MovedSearch {
@@ -274,7 +281,8 @@ mod tests {
             }
         );
         assert_eq!(history.future()[0], Location::Tag("red one".into()));
-        for (at, inside) in [(1, "b/c d"), (2, "")] {
+        assert_eq!(history.future()[1], Location::Largest(odd()));
+        for (at, inside) in [(2, "b/c d"), (3, "")] {
             assert_eq!(
                 history.future()[at],
                 Location::Archive {

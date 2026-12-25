@@ -814,7 +814,7 @@ fn every_toolbar_item_and_section_and_column_is_offered() {
             .len()
     };
     let before = screen.app.config.interface.toolbar.len();
-    assert_eq!(rows(&mut screen, "interface.toolbar"), 15);
+    assert_eq!(rows(&mut screen, "interface.toolbar"), 16);
     for name in [
         "Home",
         "Reload",
@@ -822,12 +822,13 @@ fn every_toolbar_item_and_section_and_column_is_offered() {
         "Hidden files",
         "Undo",
         "Terminal",
+        "Disk usage",
     ] {
         click(&mut screen, &format!("interface.toolbar:{name}:on"));
     }
     let mut toolbar = screen.app.config.interface.toolbar.clone();
     toolbar.dedup();
-    assert_eq!(toolbar.len(), before + 6);
+    assert_eq!(toolbar.len(), before + 7);
     assert_eq!(toolbar.len(), rows(&mut screen, "interface.toolbar"));
     open_page(&mut screen, PreferencesPage::View);
     assert_eq!(rows(&mut screen, "view.columns"), Column::ALL.len() - 1);

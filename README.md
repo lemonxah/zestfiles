@@ -10,6 +10,7 @@ A file browser for Wayland, written in Rust with iced. The interface is small, s
 
 - Icon, compact and details views, with sorting, grouping, zoom and thumbnails. Every folder can keep its own view
 - Details view with folders that open in the list, sizes of folders, and columns for the details of pictures, audio and video
+- [Disk usage](#disk-usage): the sizes of folders and files as a ring chart next to the list, and a list of the largest files
 - Tabs, split view, folder tree and a preview panel for text, pictures, PDF files, archives and media details
 - Large preview at the size of the window with zoom
 - Tabs that can move to a window of their own, and folders from other programs as tabs of the open window
@@ -117,7 +118,8 @@ Usage: zestfiles [OPTIONS] [LOCATION]...
 
 Opens a window with one tab for each location. A location is a folder, a file
 to show in its folder, a file:// address, a network address such as
-smb://server/share, or one of trash:, recent:, network: and tag:NAME.
+smb://server/share, or one of trash:, recent:, network:, tag:NAME and
+largest:/FOLDER.
 
 Options:
   -n, --new-window       Always open a window, without the last tabs
@@ -244,6 +246,34 @@ With `folder-sizes = "size"`, the size column shows the size of everything insid
 - Folders on the network and below an automount have no size
 - In an archive, the sizes and the numbers of items come from its list of contents
 - A change deep inside a folder is seen after a reload (`F5`), after a file operation in the same window, or when the folder is opened again after a minute
+
+### Disk usage
+
+`Ctrl+4` shows what takes up space in the open folder: a ring chart, and next to it the list of the folder with the largest items first. The same command closes it. It is also in the "View" menu, in the menus of folders, drives and bookmarks, and behind the free space in the status bar. `disk-usage` puts a button into the [toolbar](#interface).
+
+The inner ring of the chart is the open folder, and each ring outside shows the contents of the folder below it. The eight largest items have a colour of their own, which the bars in the list share. Parts that are too small for the chart are put together in a grey part.
+
+| Action | Result |
+| --- | --- |
+| Rest on a part of the chart | Its name, size, percentage and number of files appear below the chart |
+| Click on a folder in the chart | Open it. The files are not counted again |
+| Click on a file in the chart | Select it, in its own folder |
+| Click on the centre | Go to the folder above |
+| Middle click on a folder in the chart | Open it in a new tab |
+| Right click | Context menu |
+| "Largest files" | List the 500 largest files of the folder and all folders inside it |
+| `F5` | Count the open folder again |
+
+Selecting, deleting, moving, dragging and all other commands work in both lists. After a file operation in the same window, and after changes of other programs in the open folder, only the changed folders are read again. `largest:/FOLDER` as an address opens the list of the largest files.
+
+- Sizes are the space on the disk, which can differ from the length of a file: less for files with holes, more for small files. The space of the folders themselves is not added
+- Data that btrfs or XFS shares between copies and snapshots counts for every file, and compression by the file system is not subtracted
+- A file with several hard links counts once, at the place where it is found first. Links are not followed
+- Other drives, network folders and btrfs subvolumes that are not mounted are not counted. The number of them is shown below the chart, and the list shows "Not counted" for them and for folders with nothing else inside. Opening such a folder counts it
+- Folders that cannot be read show "No access", and their number is shown below the chart
+- Hidden files are counted and listed, whatever `show-hidden` says
+- In a folder with more than 400,000 files, files below 1 MiB are counted but not listed one by one in the chart
+- Not available in archives, the trash, Recent, tag lists, search results and file dialogs
 
 ### Media columns
 
@@ -463,6 +493,8 @@ The names in the first column are used in `[keys]`.
 | `icon-view` | Icon view | `Ctrl+1` |
 | `compact-view` | Compact view | `Ctrl+2` |
 | `details-view` | Details view | `Ctrl+3` |
+| `disk-usage` | Disk usage | `Ctrl+4` |
+| `largest-files` | Largest files | |
 | `zoom-in` | Zoom in | `Ctrl+=`, `Ctrl++` |
 | `zoom-out` | Zoom out | `Ctrl+-` |
 | `zoom-reset` | Reset zoom | `Ctrl+0` |
@@ -515,14 +547,14 @@ The current item has a thin outline when it is not selected or when several item
 
 ### Keyboard use without a mouse
 
-- `F8` and `Shift+F8` go to the next and previous area: sidebar, toolbar, path bar, tabs, search and filter bar, headers of the columns, running tasks, status bar, messages, files. Areas that are not shown are left out. In the small window for running tasks, `Tab` also goes to the buttons
+- `F8` and `Shift+F8` go to the next and previous area: sidebar, toolbar, path bar, tabs, search and filter bar, buttons of the disk usage, headers of the columns, running tasks, status bar, messages, files. Areas that are not shown are left out. In the small window for running tasks, `Tab` also goes to the buttons
 - A ring in the accent colour marks the control that takes the keys. It appears after a key and goes with a click
 - In the sidebar, `Enter` opens a row, and `Ctrl+Enter`, `Shift+Enter`, `Menu` and `Ctrl+M` open it in a tab or window, show its menu, and mount or unmount it. `F2` renames a bookmark, a saved search, a folder of the tree or a tag. A saved search opens in a tab in place of a window
 - In the toolbar, `Menu` on Back or Forward shows the list of visited places
 - In the path bar, `Enter` opens the folder, `Menu` shows its menu, and `F2` renames it
 - In the tabs, `Enter` goes to the tab, `Ctrl+W` closes the tab with the ring, and `Menu` shows its menu
 - In the headers of the details view, `Enter` sorts by the column, `Shift` with `Left` or `Right` moves it, `Ctrl` with `Left` or `Right` changes its width, and `Menu` shows the columns to choose from
-- In the status bar, `Left` and `Right` change the icon size, and `Tab` goes to the marks for the filter and hidden files. `Enter` on a mark turns it off
+- In the status bar, `Left` and `Right` change the icon size, and `Tab` goes to the free space and to the marks for the filter and hidden files. `Enter` on the free space shows the [disk usage](#disk-usage), and on a mark turns it off
 - Outside the files, keys that act on selected files do nothing, so that a file is not deleted by mistake
 - The button with the eye beside a password shows and hides what was typed, for the passwords of servers, archives and drives. `Tab` goes to it from the field, and `Space` presses it. The next dialog hides the password again
 - In a dialog, a button that deletes or replaces files is never the first one that `Tab` or `Shift+Tab` reaches. `Enter` in a text field confirms the dialog
@@ -638,7 +670,7 @@ This can also be written as `sort = { key = "size" }` in `[view]`.
 | `sections` | `["places", "bookmarks", "devices", "network", "tags"]` | Sections of the sidebar in order: `places`, `bookmarks`, `devices`, `network`, `tags` |
 | `hidden-places` | `[]` | Places hidden from the sidebar. "Hide" in the menu of a place fills this list |
 | `hidden-devices` | `[]` | Drives, servers and shares hidden from the sidebar. "Hide" in their menu fills this list. An entry is the UUID of a drive (its device node when it has none) or the address of a server or share, and can be followed by a space and a name |
-| `toolbar` | `["back", "forward", "up", "location", "search", "view-mode", "split-view", "preview", "menu"]` | Buttons in order: `back`, `forward`, `up`, `home`, `reload`, `location`, `search`, `new-folder`, `view-mode`, `split-view`, `preview`, `hidden`, `undo`, `terminal`, `menu` |
+| `toolbar` | `["back", "forward", "up", "location", "search", "view-mode", "split-view", "preview", "menu"]` | Buttons in order: `back`, `forward`, `up`, `home`, `reload`, `location`, `search`, `new-folder`, `view-mode`, `disk-usage`, `split-view`, `preview`, `hidden`, `undo`, `terminal`, `menu` |
 | `toolbar-labels` | `false` | Show text next to the icons of the toolbar |
 | `tree` | `false` | Show the folder tree |
 | `preview` | `false` | Show the preview panel |
