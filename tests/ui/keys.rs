@@ -1289,3 +1289,19 @@ fn a_tab_is_moved_by_key() {
     screen.key("ctrl+shift+pagedown");
     assert_eq!(titles(&screen), [&*before[0], &*before[2], &*before[1]]);
 }
+
+#[test]
+fn f1_lists_the_keys_that_cannot_be_changed() {
+    let mut screen = Screen::new();
+    screen.key("f1");
+    screen.click_id(ids::setting("filter"));
+    screen.write("current item");
+    assert!(screen.shows("Select or unselect the current item"));
+    assert!(screen.shows("Ctrl+Space"));
+    assert!(!screen.shows("New tab"));
+    assert!(!screen.shows("No command matches"));
+    screen.key("ctrl+a");
+    screen.write("area of the window");
+    assert!(screen.shows("Next area of the window"));
+    assert!(screen.shows("F8"));
+}

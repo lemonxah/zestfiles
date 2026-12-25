@@ -1,3 +1,4 @@
+use super::fixed;
 use super::page::Page;
 use crate::app::dialog::DialogMessage;
 use crate::app::ids;
@@ -95,7 +96,8 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a> {
             found.then(|| entry(page, &all, *command, wanted))
         })
         .collect();
-    let empty = rows.is_empty();
+    let fixed = fixed::view(page, &filter);
+    let empty = rows.is_empty() && fixed.is_none();
     container(column![
         column(rows),
         if empty {
@@ -105,6 +107,7 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a> {
         } else {
             nothing()
         },
+        fixed.unwrap_or_else(nothing),
     ])
     .id(ids::setting("keys"))
     .into()

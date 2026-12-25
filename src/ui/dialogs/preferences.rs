@@ -1,6 +1,7 @@
 mod actions;
 mod appearance;
 mod behaviour;
+pub mod fixed;
 mod page;
 mod shortcuts;
 mod sidebar;
