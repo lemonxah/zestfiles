@@ -44,6 +44,7 @@ pub struct Screen {
     pub exited: bool,
     pub network: Arc<Network>,
     pub impatient: bool,
+    pub hasty: bool,
     pub runtime: Runtime,
     pub receiver: Receiver<Message>,
     renderer: iced::Renderer,
@@ -203,6 +204,7 @@ impl Screen {
             exited: false,
             network,
             impatient: false,
+            hasty: false,
             runtime,
             receiver,
             renderer,
@@ -238,6 +240,9 @@ impl Screen {
 
     fn dispatch(&mut self, message: Message) {
         self.app.now = Instant::now();
+        if !self.hasty {
+            self.app.asked_since = None;
+        }
         self.app.handle(message);
         self.perform();
     }

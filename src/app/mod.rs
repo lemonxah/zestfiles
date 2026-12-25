@@ -211,6 +211,7 @@ pub struct App {
     pub dialogs: Vec<Dialog>,
     list_closed: bool,
     key_held: bool,
+    pub asked_since: Option<Instant>,
     stopped_drag: Option<Stopped>,
     pub menu: Option<Menu>,
     pub toasts: Vec<Toast>,
@@ -295,6 +296,7 @@ impl App {
             dialogs: Vec::new(),
             list_closed: false,
             key_held: false,
+            asked_since: None,
             stopped_drag: None,
             menu: None,
             toasts: Vec::new(),
@@ -723,6 +725,9 @@ impl App {
     }
 
     fn refocus(&mut self, dialogs: usize) {
+        if self.dialogs.len() > dialogs {
+            self.asked_since = Some(self.now);
+        }
         let focused = self
             .effects
             .iter()

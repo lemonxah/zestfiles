@@ -83,6 +83,15 @@ impl App {
                 self.dismiss();
                 return;
             }
+            DialogMessage::Submit
+            | DialogMessage::Resolve(_)
+            | DialogMessage::Reply(_)
+            | DialogMessage::Recover(_)
+            | DialogMessage::Execute(_)
+                if self.is_unread() =>
+            {
+                return;
+            }
             DialogMessage::Submit => {
                 self.submit();
                 return;

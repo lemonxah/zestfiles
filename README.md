@@ -139,6 +139,8 @@ Before anything is written, the target is checked:
 - Files of 4 GiB and more are listed when the target is FAT32, and can be left out. An archive with such a file is not extracted there
 - Names that FAT, exFAT or NTFS do not allow can be changed one by one, or all at once with "Do this for all"
 
+A question about a conflict, a failure or a program that is to be started takes no answer in the first 0.4 seconds, so that a key or a click meant for something else does not answer it.
+
 Items on a drive without a trash can be deleted permanently instead. The question appears before the task starts and only its button confirms it, not `Enter` or a held `Delete` key. When the drive has a usable trash by then, the items go there.
 
 Tasks that write to the same hard disk or removable drive run one after another, see `one-at-a-time`. "Start now" in the task list starts a waiting task at once. A task that is paused or waits for an answer does not hold up the others.

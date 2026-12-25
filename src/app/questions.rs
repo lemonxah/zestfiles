@@ -1,9 +1,12 @@
 use super::App;
-use super::dialog::Dialog;
+use super::dialog::{Confirm, Dialog};
 use super::effect::Answer;
 use super::jobs::Job;
 use super::message::{JobId, JobMessage};
+use std::time::Duration;
 use zestfiles_core::ops::{self, Answered, Question, Reply};
+
+pub const READ_AFTER: Duration = Duration::from_millis(400);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Asking {
@@ -101,6 +104,24 @@ impl App {
         if let Some(job) = self.jobs.iter_mut().find(|known| known.id == job) {
             job.reply(reply, for_all);
         }
+    }
+
+    pub(super) fn is_unread(&self) -> bool {
+        let late = matches!(
+            self.dialogs.last(),
+            Some(
+                Dialog::Conflict { .. }
+                    | Dialog::Failure { .. }
+                    | Dialog::Question(_)
+                    | Dialog::Executable(_)
+                    | Dialog::Launcher(_)
+                    | Dialog::BrokenLink { .. }
+                    | Dialog::Confirm(Confirm::Leftovers(_))
+            )
+        );
+        late && self
+            .asked_since
+            .is_some_and(|since| self.now.duration_since(since) < READ_AFTER)
     }
 
     pub(super) fn reply_by_enter(&mut self) {

@@ -4,10 +4,14 @@ use iced::keyboard::key::{Code, NativeCode, Physical};
 use iced::keyboard::{self, Key, Location as KeyLocation, Modifiers, key::Named};
 use iced::mouse::{self, Button};
 use iced::{Event, Point, Vector};
-use std::path::PathBuf;
-use std::time::Duration;
+use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+use zestfiles::app::dialog::Dialog;
 use zestfiles::app::effect::Effect;
 use zestfiles::app::message::{DragMessage, DropAction, DropZone, Message};
+use zestfiles::app::questions::READ_AFTER;
 use zestfiles::app::{Drag, ids};
 use zestfiles_core::config::{Column, Config, ViewMode};
 use zestfiles_core::keymap::Command;
@@ -371,4 +375,79 @@ fn a_drag_that_was_stopped_stays_stopped() {
     let file = screen.path("alpha.txt");
     let_go(&mut screen, vec![file], DropAction::Move, to);
     assert!(screen.path("alpha.txt").is_file());
+}
+
+fn hold_the_clock(screen: &mut Screen) {
+    let asked = screen.app.asked_since.as_mut().expect("a new question");
+    *asked += Duration::from_secs(3600);
+}
+
+fn program(home: &Path) {
+    sample(home);
+    let script = home.join("run.sh");
+    write(&script, "#!/bin/sh\n");
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    write(
+        home.join("start.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Start\nExec=start\n",
+    );
+    symlink("/nowhere/at/all", home.join("lost")).unwrap();
+}
+
+#[test]
+fn a_question_is_not_answered_by_a_key_that_was_pressed_before_it_was_seen() {
+    for name in ["run.sh", "start.desktop", "lost"] {
+        let mut screen = Screen::with(plain(), program);
+        screen.hasty = true;
+        screen.select(&[name]);
+        screen.key("enter");
+        assert_eq!(screen.app.dialogs.len(), 1, "{name}");
+        hold_the_clock(&mut screen);
+        screen.key("enter");
+        assert_eq!(screen.app.dialogs.len(), 1, "{name}");
+        assert!(!screen.did(|effect| matches!(effect, Effect::Execute(..) | Effect::Job { .. })));
+        screen.app.asked_since = Instant::now().checked_sub(READ_AFTER);
+        screen.key("enter");
+        assert!(screen.app.dialogs.is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn a_second_click_does_not_answer_the_next_conflict() {
+    let mut screen = Screen::with(plain(), |home| {
+        for name in ["one.txt", "two.txt"] {
+            write(home.join(name), "new");
+            write(home.join("Music").join(name), "old");
+        }
+    });
+    screen.select(&["one.txt", "two.txt"]);
+    screen.key("ctrl+c");
+    screen.go(screen.path("Music"));
+    screen.key("ctrl+v");
+    let name = |screen: &Screen| match screen.app.dialogs.last() {
+        Some(Dialog::Conflict { conflict, .. }) => conflict.target.name.clone(),
+        other => panic!("{other:?}"),
+    };
+    let first = name(&screen);
+    let button = screen.text_at("Replace").center();
+    screen.hasty = true;
+    screen.app.asked_since = None;
+    screen.click_at(button, Button::Left);
+    let second = name(&screen);
+    assert_ne!(first, second);
+    hold_the_clock(&mut screen);
+    screen.click_at(button, Button::Left);
+    assert_eq!(name(&screen), second);
+    assert_eq!(
+        fs::read_to_string(screen.path("Music").join(&second)).unwrap(),
+        "old"
+    );
+    screen.app.asked_since = Instant::now().checked_sub(READ_AFTER);
+    screen.click_at(button, Button::Left);
+    screen.settle();
+    assert!(screen.app.dialogs.is_empty());
+    assert_eq!(
+        fs::read_to_string(screen.path("Music").join(&second)).unwrap(),
+        "new"
+    );
 }
