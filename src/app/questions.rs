@@ -116,7 +116,9 @@ impl App {
                     | Dialog::Executable(_)
                     | Dialog::Launcher(_)
                     | Dialog::BrokenLink { .. }
-                    | Dialog::Confirm(Confirm::Leftovers(_))
+                    | Dialog::Confirm(
+                        Confirm::Leftovers(_) | Confirm::Overwrite(_) | Confirm::OldTrash { .. }
+                    )
             )
         );
         late && self.has_just_changed()

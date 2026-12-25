@@ -1,4 +1,5 @@
-use crate::details::with_columns;
+use crate::chooser::{choosing, chosen, saving};
+use crate::details::{asks, cleaned, in_trash, with_columns};
 use crate::jobs::{Gate, pump, queued_pair, running, start_copy, usb, waits};
 use crate::settings::reveal;
 use crate::support::{Screen, plain, sample, write};
@@ -415,6 +416,38 @@ fn a_question_is_not_answered_by_a_key_that_was_pressed_before_it_was_seen() {
         screen.key("enter");
         assert!(screen.app.dialogs.is_empty(), "{name}");
     }
+}
+
+#[test]
+fn a_second_enter_does_not_replace_a_file() {
+    let mut screen = choosing(saving("alpha.txt"));
+    screen.hasty = true;
+    screen.key("enter");
+    assert!(screen.shows("Replace “alpha.txt”?"));
+    hold_the_clock(&mut screen);
+    screen.key("enter");
+    assert!(!screen.exited);
+    assert!(screen.shows("Replace “alpha.txt”?"));
+    screen.app.asked_since = Instant::now().checked_sub(READ_AFTER);
+    screen.key("enter");
+    assert_eq!(chosen(&screen), [screen.path("alpha.txt")]);
+}
+
+#[test]
+fn a_click_meant_for_something_else_removes_nothing_from_the_trash() {
+    let mut screen = cleaned(30, 0);
+    let button = screen.text_at("Remove").center();
+    screen.hasty = true;
+    screen.app.asked_since = Some(Instant::now());
+    hold_the_clock(&mut screen);
+    screen.click_at(button, Button::Left);
+    assert_eq!(asks(&screen), Some((2, 30)));
+    assert_eq!(in_trash(&screen).len(), 4);
+    screen.app.asked_since = Instant::now().checked_sub(READ_AFTER);
+    screen.click_at(button, Button::Left);
+    screen.settle();
+    assert_eq!(asks(&screen), None);
+    assert_eq!(in_trash(&screen).len(), 2);
 }
 
 #[test]
