@@ -1269,9 +1269,6 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
                 .flatten()
                 .filter_map(Bookmark::path)
                 .collect();
-            if env.outside.is_remote(&env.templates) {
-                loaded(Loaded::Templates(places::templates(&env.templates)));
-            }
             loaded(Loaded::Places {
                 bookmarks,
                 trash_empty: env.trash.is_empty(),
@@ -1282,6 +1279,10 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
                     .filter(|folder| !env.outside.is_remote(folder) && !folder.is_dir())
                     .collect(),
             ));
+            if env.outside.is_remote(&env.templates) {
+                env.outside.visit(&env.templates);
+                loaded(Loaded::Templates(places::templates(&env.templates)));
+            }
         }
         Effect::LoadDevices => {
             if env.system {

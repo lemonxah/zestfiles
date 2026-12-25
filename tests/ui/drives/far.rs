@@ -12,6 +12,7 @@ use zestfiles::app::message::Message;
 use zestfiles_core::config::{Config, StartIn};
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
+use zestfiles_core::places::{Bookmark, write_bookmarks};
 use zestfiles_core::session::{SavedTab, Session};
 use zestfiles_core::tags;
 
@@ -263,6 +264,54 @@ fn a_new_folder_in_another_silent_folder_is_named_when_it_answers() {
         panic!("no name dialog");
     };
     assert_eq!(new.name, "New folder (2)");
+}
+
+#[test]
+fn bookmarks_are_shown_while_the_templates_are_on_a_silent_server() {
+    let network = Arc::new(Network::default());
+    network.remote("nas");
+    network.silence("nas");
+    let files = |home: &Path| {
+        files(home);
+        write(home.join("nas/templates/Letter.txt"), "Dear");
+        let bookmark = Bookmark::for_path(&home.join("Music"));
+        write_bookmarks(&home.join("nas/bookmarks"), &[bookmark]).unwrap();
+    };
+    let mut screen = Screen::start_on(
+        network.clone(),
+        plain(),
+        |_| Session::default(),
+        files,
+        |env| {
+            env.templates = env.home.join("nas/templates");
+            env.bookmarks_file = env.home.join("nas/bookmarks");
+        },
+        |_| Start::default(),
+    );
+    assert_eq!(screen.app.sidebar.bookmarks.len(), 1);
+    screen.click_at(iced::Point::new(700.0, 600.0), iced::mouse::Button::Right);
+    assert!(
+        screen
+            .app
+            .menu
+            .as_ref()
+            .unwrap()
+            .find("Letter.txt")
+            .is_none()
+    );
+    screen.key("escape");
+    network.answer();
+    screen.wait("the server", |_| network.held() == 0);
+    screen.click_at(iced::Point::new(700.0, 600.0), iced::mouse::Button::Right);
+    assert!(
+        screen
+            .app
+            .menu
+            .as_ref()
+            .unwrap()
+            .find("Letter.txt")
+            .is_some()
+    );
 }
 
 fn pick(screen: &mut Screen, name: &str) {
