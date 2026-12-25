@@ -1,4 +1,4 @@
-use crate::{Control, IoContext, Result, mime};
+use crate::{Control, IoContext, Result, far, mime};
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs::{self, DirEntry, FileType, Metadata};
@@ -91,7 +91,7 @@ fn kind_of(kind: FileType) -> Kind {
     }
 }
 
-fn describe(path: PathBuf, own: &Metadata) -> Entry {
+pub(crate) fn describe(path: PathBuf, own: &Metadata) -> Entry {
     let (link_target, followed) = if own.is_symlink() {
         (
             Some(fs::read_link(&path).unwrap_or_default()),
@@ -131,7 +131,7 @@ fn describe(path: PathBuf, own: &Metadata) -> Entry {
     }
 }
 
-fn without_metadata(item: &DirEntry) -> Entry {
+pub(crate) fn without_metadata(item: &DirEntry) -> Entry {
     let kind = match item.file_type() {
         Ok(kind) if kind.is_symlink() => Kind::BrokenLink,
         Ok(kind) => kind_of(kind),
@@ -186,13 +186,17 @@ fn read_item(item: &DirEntry, hidden: &HashSet<OsString>) -> Option<Entry> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
         Err(_) => without_metadata(item),
     };
+    mark_hidden(&mut entry, hidden);
+    Some(entry)
+}
+
+fn mark_hidden(entry: &mut Entry, hidden: &HashSet<OsString>) {
     entry.hidden = entry.hidden
         || (!hidden.is_empty()
             && entry
                 .path
                 .file_name()
                 .is_some_and(|name| hidden.contains(name)));
-    Some(entry)
 }
 
 fn read_items(
@@ -216,8 +220,13 @@ pub fn list(folder: impl AsRef<Path>, control: &Control) -> Result<Vec<Entry>> {
         items.push(item.at(folder)?);
     }
     let hidden = hidden_names(folder);
+    let (items, mut far) = far::set_aside(folder, items);
+    for entry in &mut far {
+        mark_hidden(entry, &hidden);
+    }
     if items.len() < PARALLEL_FROM {
-        return read_items(&items, &hidden, control);
+        far.append(&mut read_items(&items, &hidden, control)?);
+        return Ok(far);
     }
     let workers = thread::available_parallelism().map_or(1, |count| count.get().min(WORKERS));
     let parts: Vec<Result<Vec<Entry>>> = thread::scope(|scope| {
@@ -235,7 +244,7 @@ pub fn list(folder: impl AsRef<Path>, control: &Control) -> Result<Vec<Entry>> {
             })
             .collect()
     });
-    let mut entries = Vec::with_capacity(items.len());
+    let mut entries = far;
     for part in parts {
         entries.append(&mut part?);
     }

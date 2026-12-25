@@ -1,10 +1,15 @@
+use crate::app::bookmarks::Place;
 use crate::app::chooser::ChooserMessage;
 use crate::app::dialog::DialogMessage;
+use crate::app::drives::DriveMessage;
 use crate::app::errands::Report;
 use crate::app::finder::FinderMessage;
 use crate::app::folders::FolderMessage;
+use crate::app::hidden::HiddenMessage;
+use crate::app::lookups::LookupMessage;
 use crate::app::menu::MenuMessage;
 use crate::app::pane::SearchForm;
+use crate::app::signin::SecretMessage;
 use crate::ui::pointer::Pointer;
 use iced::keyboard::{Key, Modifiers};
 use iced::{Point, Rectangle, Size};
@@ -116,6 +121,10 @@ pub enum Message {
     Drag(DragMessage),
     CloseToast(u64),
     ToastAction(u64),
+    ToastOther(u64),
+    Drives(DriveMessage),
+    Secrets(SecretMessage),
+    Lookup(LookupMessage),
     Configure(Box<Config>),
     Loaded(Loaded),
     Chooser(ChooserMessage),
@@ -228,14 +237,15 @@ pub enum SidebarMessage {
     OpenBehind(SidebarItem),
     Menu(SidebarItem, Point),
     ToggleSection(Section),
-    HidePlace(String),
-    ShowHiddenPlaces,
+    Hidden(HiddenMessage),
+    Preferences,
     AddBookmark(PathBuf),
     RemoveBookmark(String),
     RenameBookmark(String),
     MoveBookmark { uri: String, by: i32 },
     RenameSearch(String),
     RemoveSearch(String),
+    PlaceBookmark(String, Place),
     Mount(Box<Device>),
     Unmount(Box<Device>),
     Eject(Box<Device>),
@@ -289,6 +299,8 @@ pub enum DropZone {
     Trash,
     Tab(usize),
     Bookmarks,
+    BookmarkRow(usize),
+    BookmarkGap(usize),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -347,6 +359,7 @@ pub enum Loaded {
     MissingPlaces(HashSet<PathBuf>),
     Searches(Result<Vec<SavedSearch>, Failure>),
     Devices(Vec<(Device, Option<Usage>)>),
+    Templates(Vec<PathBuf>),
     Shares(Vec<Share>),
     Settled(PathBuf),
     Hosts(Vec<Host>),

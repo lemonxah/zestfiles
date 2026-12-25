@@ -510,6 +510,7 @@ fn behaviour(behaviour: &mut Behaviour) -> impl FnOnce(&mut Fields) {
             whole(0..=i64::MAX as u64),
         );
         fields.read("trash-days", &mut behaviour.trash_days, whole(TRASH_DAYS));
+        fields.read("on-connect", &mut behaviour.on_connect, choice);
     }
 }
 
@@ -568,6 +569,7 @@ fn interface(interface: &mut Interface) -> impl FnOnce(&mut Fields) {
         );
         fields.read("sections", &mut interface.sections, choices);
         fields.read("hidden-places", &mut interface.hidden_places, texts);
+        fields.read("hidden-devices", &mut interface.hidden_devices, texts);
         fields.read("toolbar", &mut interface.toolbar, choices);
         fields.read("toolbar-labels", &mut interface.toolbar_labels, flag);
         fields.read("tree", &mut interface.tree, flag);

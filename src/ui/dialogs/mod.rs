@@ -7,6 +7,7 @@ mod frame;
 mod name;
 mod open_with;
 mod opening;
+mod ownership;
 mod password;
 mod pieces;
 pub mod preferences;

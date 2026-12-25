@@ -19,7 +19,7 @@ A file browser for Wayland, written in Rust with iced. The interface is small, s
 - Drag and drop, and a clipboard shared with other programs
 - Drives: mount, unmount, eject and unlock encrypted disks. Disk images can be mounted too
 - Network: SMB, SFTP, NFS, FTP, FTPS and WebDAV servers, and phones with MTP
-- Properties with permissions, owner and checksums (MD5, SHA-1, SHA-256, BLAKE3)
+- Properties with permissions, owner, group and checksums (MD5, SHA-1, SHA-256, BLAKE3)
 - Own commands in the context menu, with import from Thunar
 - Tags with own names and colours, new files from templates, and git status in lists
 - Launchers (`.desktop`) with their name and icon, and web links (`.url`)
@@ -110,6 +110,8 @@ The location bar takes the same locations. `Ctrl+L` starts editing it, and it co
 | Middle click on a folder | Open in a new tab, or in a new window with `middle-click-opens-tab = false` |
 | Middle click on Back, Forward, Up or Home in the toolbar | Open the target in a new tab behind the present one, or in a new window with `middle-click-opens-tab = false` |
 | Right click | Context menu |
+| Drag a bookmark in the sidebar | Put the bookmarks in another order. `Escape` cancels |
+| Drop a folder between two bookmarks | Add a bookmark at that place, or move the bookmark of the folder there |
 | Drag on empty space | Select items inside the frame. In the details view, the part of a row beside the icon and the name counts as empty space when the row is not selected |
 | Click on the arrow before a folder | Show or hide its contents below it in the details view |
 | Drag a column header | Move the column. `Esc` cancels. A click sorts, and dragging the line between two headers changes the width |
@@ -433,6 +435,7 @@ uri = "smb://media/films"
 | `ask-on-drop` | `false` | Ask whether to move, copy or link on every drop without a key |
 | `trash-days` | `0` | Remove items from the trash this many days after they were deleted, from 0 to 3650. 0 turns it off. See [Trash](#trash) |
 | `notify-after-seconds` | `10` | Send a notification for jobs that took at least this long when the window has no focus. 0 turns it off |
+| `on-connect` | `"show"` | What happens with a drive that is connected while a window is open: `nothing`, `show` for a message with buttons to open and mount it, `mount`, or `open` to mount it and open it in a new tab. See [Drives](#drives) |
 
 ### `[view]`
 
@@ -449,7 +452,7 @@ These are the defaults for folders without a remembered view.
 | `columns` | `["name", "size", "type", "modified"]` | Columns of the details view. Each is a name, or `{ column = "size", width = 90 }` with a width from 40 to 1200. Names: `name`, `size`, `modified`, `created`, `accessed`, `type`, `extension`, `owner`, `group`, `permissions`, `link-target`, `location`, `git-status`, `dimensions`, `duration`, `taken`, `artist`, `title`, `album`, `deleted`. `name` is always shown. See [Media columns](#media-columns) |
 | `trash-columns` | `["name", "location", "deleted", "size"]` | Columns of the details view in the trash, written like `columns`: a name, or a name with a width from 40 to 1200. Names: `name`, `size`, `modified`, `created`, `accessed`, `type`, `extension`, `owner`, `group`, `permissions`, `link-target`, `location`, `git-status`, `dimensions`, `duration`, `taken`, `artist`, `title`, `album`, `deleted`. There, `location` is the original folder |
 | `thumbnails` | `true` | Show thumbnails |
-| `remote-thumbnails` | `false` | Also make thumbnails in network folders |
+| `remote-thumbnails` | `false` | Also read thumbnails, item counts, tags, media columns and the contents of a selected folder in network folders and automounts |
 | `thumbnail-limit-mb` | `200` | No thumbnails for files larger than this, in MiB |
 | `folder-previews` | `true` | Show up to four pictures of a folder on its icon in the icon view. Only on local disks, and not in folders below an automount |
 | `git-status` | `true` | Show changes in git repositories |
@@ -478,7 +481,8 @@ This can also be written as `sort = { key = "size" }` in `[view]`.
 | `sidebar-width` | `210` | Width of the sidebar, from 120 to 480 |
 | `sidebar-icon-size` | `20` | Icon size in the sidebar, from 16 to 256 |
 | `sections` | `["places", "bookmarks", "devices", "network", "tags"]` | Sections of the sidebar in order: `places`, `bookmarks`, `devices`, `network`, `tags` |
-| `hidden-places` | `[]` | Entries hidden from the sidebar. The menu of the sidebar fills this list |
+| `hidden-places` | `[]` | Places hidden from the sidebar. "Hide" in the menu of a place fills this list |
+| `hidden-devices` | `[]` | Drives, servers and shares hidden from the sidebar. "Hide" in their menu fills this list. An entry is the UUID of a drive (its device node when it has none) or the address of a server or share, and can be followed by a space and a name |
 | `toolbar` | `["back", "forward", "up", "location", "search", "view-mode", "split-view", "preview", "menu"]` | Buttons in order: `back`, `forward`, `up`, `home`, `reload`, `location`, `search`, `new-folder`, `view-mode`, `split-view`, `preview`, `hidden`, `undo`, `terminal`, `menu` |
 | `toolbar-labels` | `false` | Show text next to the icons of the toolbar |
 | `tree` | `false` | Show the folder tree |
@@ -656,6 +660,27 @@ Open windows follow changes of these without a restart:
 - bookmarks, saved searches, drives and mounted network folders
 - the folders that are open
 
+## Drives
+
+A drive that is connected while a window is open is announced with a message that has buttons to open and to mount it. The setting `on-connect` changes this. With several windows, one of them does it, the one with the focus if there is one. Every volume of the drive is mounted. These are only announced, also when `on-connect` is `mount` or `open`:
+
+- encrypted volumes
+- drives with the udev property `UDISKS_AUTO=0`
+
+Volumes with the udev property `UDISKS_IGNORE=1`, internal disks, disk images and drives that were connected before the window opened are not announced. Phones are noticed when the window gets the focus.
+
+"Eject" unmounts every volume of the drive, writes what is not written yet and switches the drive off. Remove it when the message "Finished. It is safe to remove" is shown. A desktop notification is sent too when the window does not have the focus, unless `notify-after-seconds` is 0. When a program uses the drive, the message names the program and has a button to try again. Only programs of the same user can be named.
+
+## Permissions and group
+
+The page "Permissions" of the properties changes the permissions and the group of one or several files that belong to you. The groups in the list are the groups that you are in. For a folder, "Apply to everything inside" sets the permissions of its contents, and "Change the group of everything inside" sets the group of its contents without changing their permissions. Links are left alone. "Undo" puts everything back, but a group that you are not in cannot be set again. The owner is shown and cannot be changed.
+
+## Sidebar
+
+"Hide" in the menu of a place, a drive, a server or a share takes it out of the sidebar. "Show hidden" in the same menu, and in the menu of the title of a section or of an empty part of the sidebar, lists what is hidden and brings it back. A hidden drive stays hidden when it is connected again, and nothing happens when it is connected, whatever `on-connect` says. It is also left out of Copy to and Move to.
+
+A folder that is dropped on the title of the bookmarks is added at the end. Dropped between two bookmarks, where a line is shown, it is added there. Dropped on the middle of a bookmark, it is moved or copied into that folder.
+
 ## Network
 
 Type an address into the location bar, or use "Connect to server" (`Ctrl+K`). Addresses are opened by gvfs, which shows them as folders in `$XDG_RUNTIME_DIR/gvfs`, so other programs can open the files too. The packages are those of Arch.
@@ -672,7 +697,16 @@ Type an address into the location bar, or use "Connect to server" (`Ctrl+K`). Ad
 
 On Ubuntu they are all in gvfs-backends and gvfs-fuse, and SFTP needs openssh-client.
 
+A server that does not answer does not stop the window. A folder on it shows "Loading" and can be left, and other commands show "Waiting for" with a button to cancel them. When a folder contains a link to such a server or the place where it is mounted, the folder is listed after a second with an entry without size and date. A drive or server that does not answer shows no free space. Limits:
+
+- A search in a folder on such a server keeps running until it is stopped. A search that comes to one from a local folder leaves it out and says so.
+- A job that copies from or to it ends when the server answers again or the system gives up.
+- Files with a tag are not searched on servers.
+- Folders on servers are not watched. Press `F5` to see changes that other programs made.
+
 The network section also lists network entries of `/etc/fstab`, mounted network folders, hosts in `~/.ssh/config`, servers that Avahi finds, and saved servers. Passwords are not written to the settings file.
+
+Tick "Save the password" when a server asks for it to keep it in the password store of the desktop, such as KeePassXC, GNOME Keyring or KWallet. Any program that answers to the D-Bus name `org.freedesktop.secrets` works, and without one the tick is not shown. A password is saved only after the server accepted it. It is used the next time without asking, and asked for again when the server refuses it. One password is kept for each server, or for each user name in an address such as `smb://user@server`. "Forget the password" in the menu of a server in the sidebar removes it. Pass phrases of encrypted drives are not saved.
 
 ## Default file browser
 
@@ -810,6 +844,7 @@ It is the normal window without tabs, split view and trash, with a bar for the n
 - Only files on this computer and in mounted network folders can be chosen. The contents of an archive can be looked at but not chosen
 - `F8` reaches the bar after the running jobs
 - A saved search opens in the window. Tags can be set on files, but not made, changed or removed
+- A drive that is connected is shown in the sidebar but not announced or mounted. Entries of the sidebar cannot be hidden
 - Size, last folder, views and targets of Copy to and Move to are kept in their own file. The last session and `config.toml` are not changed, and `trash-days` does nothing
 
 ## Files

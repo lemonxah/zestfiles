@@ -1,10 +1,11 @@
 use super::dialog::{ChooseFor, Dialog, Password, PasswordFor};
 use super::effect::{Effect, Env, JobSpec, empty_done, failed};
 use super::jobs::Job;
+use super::lookups::{Lookup, Next, Opened, Origin};
 use super::menu::MenuEntry;
 use super::message::{DropAction, FailureKind, JobDone, JobId, Loaded, OpenIn, PaneId};
 use super::pane::{Pane, Status};
-use super::{App, ToastKind, ids};
+use super::{App, ToastKind, ids, lookups};
 use std::path::{Path, PathBuf};
 use zestfiles_core::archive::{self, Choice, Destination};
 use zestfiles_core::clipboard::Files;
@@ -387,7 +388,7 @@ impl App {
         }
     }
 
-    pub(super) fn open_inside(&mut self, entries: &[Entry]) -> bool {
+    pub(super) fn open_inside(&mut self, entries: &[Entry], from: &Origin) -> bool {
         let paths = |folders: bool| -> Vec<PathBuf> {
             entries
                 .iter()
@@ -399,17 +400,20 @@ impl App {
         if !self.in_archive(&files) && !self.in_archive(&folders) {
             return false;
         }
-        let id = self.pane().id;
-        self.take(&files, &Purpose::Open(id));
-        self.open_places(folders.into_iter().map(Location::Path));
+        self.take(&files, &Purpose::Open(from.pane));
+        self.open_places(folders.into_iter().map(Location::Path), from);
         true
     }
 
-    pub(super) fn open_places(&mut self, places: impl Iterator<Item = Location>) {
+    pub(super) fn stays(&self, from: &Origin) -> bool {
+        self.find_pane(from.pane)
+            .is_some_and(|pane| *pane.location() == from.location)
+    }
+
+    pub(super) fn open_places(&mut self, places: impl Iterator<Item = Location>, from: &Origin) {
         for (index, place) in places.enumerate() {
-            if index == 0 {
-                let id = self.pane().id;
-                self.navigate(id, place);
+            if index == 0 && self.stays(from) {
+                self.navigate(from.pane, place);
             } else {
                 self.open_behind(OpenIn::NewTab, place);
             }
@@ -424,30 +428,56 @@ impl App {
         self.take(paths, &Purpose::Choose)
     }
 
-    pub(super) fn archives_among(&mut self, files: Vec<Entry>) -> (Vec<Location>, Vec<Entry>) {
-        let way = match self.config.behaviour.archives {
-            Archives::Open => return (Vec::new(), files),
-            Archives::Extract if files.iter().any(|file| self.env.trash.contains(&file.path)) => {
-                Archives::Browse
-            }
-            way => way,
-        };
-        let (archives, files): (Vec<Entry>, Vec<Entry>) = files
-            .into_iter()
-            .partition(|entry| archive::opens_as_folder(&entry.path));
-        let archives: Vec<PathBuf> = archives.into_iter().map(|entry| entry.path).collect();
-        if way == Archives::Extract {
-            self.extract(archives, &Destination::OwnFolder);
-            return (Vec::new(), files);
+    pub(super) fn sort_archives(&mut self, files: Vec<Entry>, next: Next) {
+        if files.is_empty() || self.config.behaviour.archives == Archives::Open {
+            let files = files.into_iter().map(|file| (file, None)).collect();
+            self.archives_found(files, next);
+        } else {
+            self.look_up(Lookup::Archives { files, next });
         }
-        let mut places: Vec<Location> = Vec::new();
-        for file in archives {
-            let place = browse(&file);
-            if !places.contains(&place) {
-                places.push(place);
+    }
+
+    pub(super) fn archives_found(&mut self, found: Vec<Opened>, next: Next) {
+        let mut files = Vec::new();
+        let mut archives: Vec<PathBuf> = Vec::new();
+        for (file, archive) in found {
+            match archive {
+                Some(archive) if archives.contains(&archive) => {}
+                Some(archive) => archives.push(archive),
+                None => files.push(file),
             }
         }
-        (places, files)
+        self.open_files(files);
+        match next {
+            Next::Open { from, folders } => {
+                let trashed = archives.iter().any(|file| self.env.trash.contains(file));
+                let folders = folders.into_iter().map(Location::Path);
+                if self.config.behaviour.archives == Archives::Extract && !trashed {
+                    self.extract(archives, &Destination::OwnFolder);
+                    self.open_places(folders, &from);
+                } else {
+                    self.open_places(folders.chain(archives.into_iter().map(browse)), &from);
+                }
+            }
+            Next::Unpacked(id) => self.browse_unpacked(id, archives),
+        }
+    }
+
+    fn browse_unpacked(&mut self, id: PaneId, archives: Vec<PathBuf>) {
+        let outer = archives
+            .first()
+            .and_then(|file| self.env.archives.origin(file))
+            .map(|(outer, _)| outer);
+        let mut places = archives.into_iter().map(browse);
+        let stays = self.find_pane(id).is_some_and(|pane| {
+            matches!(pane.location(), Location::Archive { file, .. } if Some(file) == outer.as_ref())
+        });
+        if stays && let Some(place) = places.next() {
+            self.navigate(id, place);
+        }
+        for place in places {
+            self.open_behind(OpenIn::NewTab, place);
+        }
     }
 
     pub(super) fn drag_out(&mut self, paths: &[PathBuf]) {
@@ -519,30 +549,10 @@ impl App {
         let terminal = self.config.behaviour.terminal.clone();
         match purpose {
             Purpose::Folder(_) => {}
-            Purpose::Open(id) => {
-                let browses = self.config.behaviour.archives != Archives::Open;
-                let (archives, files): (Vec<PathBuf>, Vec<PathBuf>) = targets
-                    .into_iter()
-                    .partition(|path| browses && archive::opens_as_folder(path));
-                let files = self.entries_for(&files);
-                if let Some(files) = self.before_opening(files, true) {
-                    self.open_files(files);
-                }
-                let mut places = archives.iter().map(|file| browse(file));
-                let from = archives
-                    .first()
-                    .and_then(|file| self.env.archives.origin(file))
-                    .map(|(outer, _)| outer);
-                let stays = self.find_pane(id).is_some_and(|pane| {
-                    matches!(pane.location(), Location::Archive { file, .. } if Some(file) == from.as_ref())
-                });
-                if stays && let Some(place) = places.next() {
-                    self.navigate(id, place);
-                }
-                for place in places {
-                    self.open_behind(OpenIn::NewTab, place);
-                }
-            }
+            Purpose::Open(id) => self.look_up(Lookup::Read {
+                paths: targets,
+                purpose: lookups::Purpose::Unpacked(id),
+            }),
             Purpose::With(app) => {
                 if let Some(app) = self.apps.get(&app).cloned() {
                     self.effects
@@ -682,10 +692,11 @@ impl App {
             }
             Command::Search => self.open_filter(),
             Command::Properties if selected.is_empty() => {
-                if !self.is_nested(&file)
-                    && let Ok(entry) = zestfiles_core::entry::read(&file)
-                {
-                    self.open_properties(vec![entry]);
+                if !self.is_nested(&file) {
+                    self.look_up(Lookup::Read {
+                        paths: vec![file],
+                        purpose: lookups::Purpose::Properties,
+                    });
                 }
             }
             Command::OpenTerminal => {
@@ -698,8 +709,7 @@ impl App {
             }
             Command::OpenWith if !selected.is_empty() => {
                 let paths = self.paths_to_open_with();
-                let files = self.entries_for(&paths);
-                if files.iter().any(Entry::is_dir) {
+                if self.pane().selected().into_iter().all(Entry::is_dir) {
                     self.toast(
                         ToastKind::Info,
                         "Extract the folder to open it with another program",
@@ -756,14 +766,9 @@ impl App {
         }
     }
 
-    fn extracts_beside(&self) -> bool {
-        self.beside(self.pane())
-            .is_some_and(|folder| zestfiles_core::common::is_writable(&folder))
-    }
-
     pub(super) fn extract_all_entries(&self, file: &Path) -> Vec<MenuEntry> {
         let own = format!("Extract all to “{}/”", archive::stem(file));
-        let beside = self.extracts_beside() && !self.is_nested(file);
+        let beside = self.beside(self.pane()).is_some() && !self.is_nested(file);
         vec![
             self.entry_as(Command::ExtractHere, "Extract all here")
                 .when(beside),
@@ -808,7 +813,7 @@ impl App {
         entries.extend([
             MenuEntry::Separator,
             self.entry_as(Command::ExtractHere, "Extract here")
-                .when(self.extracts_beside()),
+                .when(self.beside(self.pane()).is_some()),
             self.entry_as(Command::ExtractTo, "Extract to…"),
             MenuEntry::Separator,
             self.entry_for(Command::Copy),
@@ -828,14 +833,9 @@ impl App {
     }
 }
 
-pub(super) fn browse(file: &Path) -> Location {
-    let first = archive::first_volume(file);
+pub(super) fn browse(file: PathBuf) -> Location {
     Location::Archive {
-        file: if first.is_file() {
-            first
-        } else {
-            file.to_path_buf()
-        },
+        file,
         inside: PathBuf::new(),
     }
 }

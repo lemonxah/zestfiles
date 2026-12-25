@@ -29,6 +29,18 @@ pub enum Reply {
     Problem(String),
 }
 
+impl Ask {
+    pub fn places(&self) -> impl Iterator<Item = &Path> {
+        let (paths, folder) = match self {
+            Self::Open(paths) => (paths.as_slice(), None),
+            Self::Save { folder, .. } | Self::SaveFiles { folder, .. } => {
+                (Default::default(), Some(folder))
+            }
+        };
+        paths.iter().chain(folder).map(PathBuf::as_path)
+    }
+}
+
 fn missing(path: &Path) -> Reply {
     Reply::Problem(format!("{} does not exist", path.display()))
 }

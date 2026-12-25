@@ -1,3 +1,4 @@
+use crate::network::Reach;
 use crate::properties::is_virtual;
 use crate::theme::Rgba;
 use crate::{Control, Entry, Error, IoContext, Progress, Result, entry};
@@ -346,7 +347,7 @@ pub fn change(path: &Path, change: &Change) -> Result<bool> {
 
 fn walk(
     root: &Path,
-    skip: &[PathBuf],
+    left_out: &dyn Fn(&Path, bool) -> bool,
     control: &Control,
     visit: &mut dyn FnMut(&Path),
 ) -> Result<()> {
@@ -362,7 +363,10 @@ fn walk(
                 continue;
             };
             let path = item.path();
-            if !(kind.is_dir() || kind.is_file()) || is_virtual(&path) || skip.contains(&path) {
+            if !(kind.is_dir() || kind.is_file())
+                || is_virtual(&path)
+                || left_out(&path, kind.is_dir())
+            {
                 continue;
             }
             visit(&path);
@@ -376,8 +380,12 @@ fn walk(
 
 pub fn find(root: &Path, skip: &[PathBuf], tag: &str, control: &Control) -> Result<Vec<Entry>> {
     let tag = tag.trim();
+    let reach = Reach::now();
+    let left_out = |path: &Path, is_folder: bool| {
+        skip.iter().any(|skipped| skipped == path) || is_folder && reach.place(path).is_some()
+    };
     let mut found = Vec::new();
-    walk(root, skip, control, &mut |path| {
+    walk(root, &left_out, control, &mut |path| {
         if read(path).iter().any(|known| known == tag)
             && let Ok(entry) = entry::read(path)
         {
@@ -435,7 +443,7 @@ pub fn change_everywhere(
         visit(path);
         Ok(())
     });
-    let result = known.and_then(|()| walk(root, &[], control, &mut visit));
+    let result = known.and_then(|()| walk(root, &|_, _| false, control, &mut visit));
     changed.cancelled = match result {
         Ok(()) => false,
         Err(Error::Cancelled) => true,

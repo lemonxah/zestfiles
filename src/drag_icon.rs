@@ -58,10 +58,17 @@ pub fn picture(app: &App, paths: &[PathBuf]) -> Option<Picture> {
     {
         return Some(picture);
     }
-    let names = if first.is_dir() {
-        icons::for_folder(first)
-    } else {
-        mime::icon_names(&mime::for_path(first))
+    let known = app.pane().find(first);
+    let remote = || app.env.outside.is_remote(first);
+    let is_folder = match known {
+        Some(entry) => entry.is_dir(),
+        None => !remote() && first.is_dir(),
+    };
+    let names = match known {
+        _ if is_folder => icons::for_folder(first),
+        Some(entry) => mime::icon_names(&entry.mime),
+        None if remote() => mime::icon_names("application/octet-stream"),
+        None => mime::icon_names(&mime::for_path(first)),
     };
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     app.icons.path(&names, SIDE).and_then(|file| load(&file))

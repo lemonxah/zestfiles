@@ -293,6 +293,14 @@ impl App {
         self.thumbs_stale = true;
     }
 
+    pub(super) fn close_folders_in(&mut self, place: &Path) {
+        for pane in self.tabs.iter_mut().flat_map(|tab| &mut tab.panes) {
+            if pane.tree.open.iter().any(|open| open.starts_with(place)) {
+                pane.close_folder(place, &self.config);
+            }
+        }
+    }
+
     pub(super) fn load_branches(&mut self, id: PaneId) {
         let Some(pane) = self.find_pane(id) else {
             return;

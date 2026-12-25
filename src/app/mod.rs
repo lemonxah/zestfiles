@@ -1,6 +1,7 @@
 mod access;
 pub mod archives;
 pub mod areas;
+pub mod bookmarks;
 pub mod chooser;
 pub mod cleaning;
 mod columns;
@@ -8,12 +9,14 @@ pub mod commands;
 pub mod defaults;
 pub mod dialog;
 mod dialogs;
+pub mod drives;
 pub mod effect;
 pub mod errands;
 pub mod files;
 pub mod finder;
 mod folder_menu;
 pub mod folders;
+pub mod hidden;
 pub mod hold;
 pub mod ids;
 pub mod inside;
@@ -22,11 +25,14 @@ pub mod keys;
 pub mod known;
 pub mod layout;
 mod loaded;
+pub mod lookups;
 mod media;
 pub mod menu;
 pub mod menus;
 pub mod message;
 pub mod opening;
+pub mod outside;
+pub mod ownership;
 pub mod pane;
 pub mod panels;
 pub mod panes;
@@ -35,6 +41,7 @@ mod recent;
 mod results;
 mod seeker;
 mod sidebar;
+pub mod signin;
 mod tabs;
 pub mod tags;
 mod targets;
@@ -49,6 +56,7 @@ use effect::{Effect, Env, JobSpec, next_id};
 use iced::keyboard::Modifiers;
 use iced::{Point, Size};
 use jobs::Job;
+use lookups::{Lookup, Purpose, Reason, Waiting};
 use menu::{Menu, MenuMessage};
 use message::{DropAction, DropZone, Failure, Message, PaneId, PaneMessage, SidebarItem};
 use pane::Pane;
@@ -108,6 +116,7 @@ pub struct Toast {
     pub kind: ToastKind,
     pub text: String,
     pub action: Option<(String, Message)>,
+    pub other: Option<(String, Message)>,
     pub expires: Instant,
 }
 
@@ -149,6 +158,9 @@ pub struct Sidebar {
     pub trash_empty: bool,
     pub trash_items: Option<usize>,
     pub devices: Vec<(Device, Option<Usage>)>,
+    pub drives: drives::Drives,
+    pub vault: Option<bool>,
+    pub templates: Vec<PathBuf>,
     pub shares: Vec<Share>,
     pub hosts: Vec<Host>,
     pub support: Vec<Support>,
@@ -194,6 +206,7 @@ pub struct App {
     preview_control: Control,
     dialog_control: Control,
     saving: Option<Config>,
+    pub lookups: Vec<Waiting>,
     pub window: Size,
     cleaning: cleaning::Cleaning,
     pub inside: inside::Inside,
@@ -260,6 +273,7 @@ impl App {
             preview_control: Control::default(),
             dialog_control: Control::default(),
             saving: None,
+            lookups: Vec::new(),
             focused: true,
             modifiers: Modifiers::empty(),
             cursor: Point::ORIGIN,
@@ -304,12 +318,11 @@ impl App {
             && self.config.behaviour.start_in == StartIn::LastSession;
         if restore {
             let saved = self.session.tabs.clone();
+            let home = self.env.home.clone();
             for tab in saved {
-                let location = self.parse(&tab.location);
-                self.add_tab(location);
+                self.open_text(&tab.location, &home, Reason::Restore, false);
                 if let Some(split) = tab.split {
-                    let location = self.parse(&split);
-                    self.add_pane(location);
+                    self.open_text(&split, &home, Reason::Restore, true);
                     if let Some(tab) = self.tabs.last_mut() {
                         tab.focused = 0;
                     }
@@ -320,10 +333,8 @@ impl App {
         let mut remote = Vec::new();
         for text in &start.locations {
             let current = std::env::current_dir().unwrap_or_else(|_| self.env.home.clone());
-            match nav::parse_input(text, &current, &self.env.home) {
-                Input::Location(location) => {
-                    self.add_tab(location);
-                }
+            match nav::guess(text, &current, &self.env.home) {
+                Input::Location(_) => self.open_text(text, &current, Reason::Start, false),
                 Input::File(path) => self.add_tab_showing(vec![path]),
                 Input::Remote(uri) => remote.push(uri),
                 Input::Missing(path) => {
@@ -355,25 +366,10 @@ impl App {
         }
         self.clean_trash();
         if start.properties {
-            let entries: Vec<_> = start
-                .select
-                .iter()
-                .filter_map(|path| zestfiles_core::entry::read(path).ok())
-                .collect();
-            if !entries.is_empty() {
-                self.open_properties(entries);
-            }
-        }
-    }
-
-    fn parse(&self, text: &str) -> Location {
-        match nav::parse_input(text, &self.env.home, &self.env.home) {
-            Input::Location(location) => location,
-            Input::File(path) => Location::Path(
-                path.parent()
-                    .map_or_else(|| self.env.home.clone(), Path::to_path_buf),
-            ),
-            _ => Location::Path(self.env.home.clone()),
+            self.look_up(Lookup::Read {
+                paths: start.select,
+                purpose: Purpose::Properties,
+            });
         }
     }
 
@@ -443,6 +439,7 @@ impl App {
             kind,
             text,
             action,
+            other: None,
             expires: self.now + Duration::from_secs(seconds),
         });
     }
@@ -633,6 +630,16 @@ impl App {
                     self.handle(message);
                 }
             }
+            Message::ToastOther(id) => {
+                if let Some(position) = self.toasts.iter().position(|toast| toast.id == id)
+                    && let Some((_, message)) = self.toasts.remove(position).other
+                {
+                    self.handle(message);
+                }
+            }
+            Message::Drives(message) => self.drive_message(message),
+            Message::Secrets(message) => self.secret_message(message),
+            Message::Lookup(message) => self.lookup_message(message),
             Message::Configure(config) => self.configure(*config, true),
             Message::Loaded(loaded) => self.loaded(loaded),
             Message::Chooser(message) => self.chooser_message(message),
@@ -850,12 +857,14 @@ impl App {
             self.thumbs
                 .retain(|_, thumb| matches!(thumb, Thumb::Ready(..)));
         }
-        if old.view.thumbnail_limit_mb != config.view.thumbnail_limit_mb
-            || old.view.remote_thumbnails != config.view.remote_thumbnails
-        {
+        let remote = old.view.remote_thumbnails != config.view.remote_thumbnails;
+        if remote || old.view.thumbnail_limit_mb != config.view.thumbnail_limit_mb {
             self.thumbs.clear();
         }
-        if !old.view.git_status && config.view.git_status {
+        if remote {
+            self.preview_of = None;
+        }
+        if remote || !old.view.git_status && config.view.git_status {
             self.reload_listed();
         }
         self.thumbs_stale = true;

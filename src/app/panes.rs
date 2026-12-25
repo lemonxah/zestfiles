@@ -1,4 +1,5 @@
 use super::effect::Effect;
+use super::lookups::{Lookup, Reason};
 use super::menu::Menu;
 use super::message::{Message, OpenIn, PaneId, PaneMessage};
 use super::pane::{LocationEdit, SearchForm, Status, default_zoom, zoom_step};
@@ -7,12 +8,15 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use zestfiles_core::Control;
 use zestfiles_core::config::ViewMode;
-use zestfiles_core::nav::{Input, Location, parse_input};
+use zestfiles_core::nav::{Input, Location, guess};
 use zestfiles_core::search::Query;
 use zestfiles_core::session::FolderView;
 
 impl App {
     pub fn load(&mut self, id: PaneId) {
+        if self.is_held(id) {
+            return;
+        }
         self.follow_in_tree();
         let watch = self.watched();
         let area = self.find_pane(id).and_then(|pane| self.search_area(pane));
@@ -81,6 +85,7 @@ impl App {
     }
 
     pub(super) fn leave(&mut self, id: PaneId) {
+        self.drop_lookups(id);
         if let Some(pane) = self.find_pane_mut(id) {
             let at = (pane.offset, pane.selection.cursor().map(Path::to_path_buf));
             let location = pane.location().clone();
@@ -154,7 +159,18 @@ impl App {
             .find_pane(id)
             .and_then(|pane| self.place_of(pane.location()))
             .unwrap_or_else(|| self.env.home.clone());
-        match parse_input(text, &current, &self.env.home) {
+        match guess(text, &current, &self.env.home) {
+            Input::Location(Location::Path(_)) => self.look_up(Lookup::Find {
+                text: text.to_string(),
+                folder: current,
+                reason: Reason::Go(id),
+            }),
+            known => self.go_found(id, known),
+        }
+    }
+
+    pub(super) fn go_found(&mut self, id: PaneId, found: Input) {
+        match found {
             Input::Location(location) => self.navigate(id, location),
             Input::File(path) => {
                 self.chooser_typed(&path);
@@ -510,6 +526,7 @@ impl App {
                 self.edit_location();
             }
             PaneMessage::LocationEdited(text) => {
+                self.stop_going(id);
                 let folder = self
                     .find_pane(id)
                     .and_then(|pane| self.place_of(pane.location()))
@@ -539,6 +556,7 @@ impl App {
                 }
             }
             PaneMessage::LocationClosed => {
+                self.stop_going(id);
                 if let Some(pane) = self.find_pane_mut(id) {
                     pane.location_edit = None;
                 }

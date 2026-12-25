@@ -6,6 +6,7 @@ mod chooser;
 mod defaults;
 mod details;
 mod dialogs;
+mod drives;
 mod files;
 mod keys;
 mod menus;

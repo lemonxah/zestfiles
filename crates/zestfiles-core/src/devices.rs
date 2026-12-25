@@ -33,6 +33,7 @@ pub struct Device {
     pub ejectable: bool,
     pub locked: bool,
     pub system: bool,
+    pub uuid: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -395,6 +396,9 @@ impl Walk {
             self.visit(child, disk, passed);
         }
         let partitioned = self.volumes.len() > before;
+        if node.encrypted() && self.volumes.len() == before + 1 {
+            self.volumes[before].device.uuid.clone_from(&node.uuid);
+        }
         let locked = node.encrypted() && node.children.is_empty();
         if !locked && !node.holds_files() {
             return;
@@ -442,6 +446,7 @@ impl Walk {
                     ejectable: disk.ejectable,
                     locked,
                     system,
+                    uuid: node.uuid.clone(),
                 },
             },
         );
@@ -542,6 +547,7 @@ fn parse_phones(listing: &str) -> Vec<Device> {
             ejectable: true,
             locked: false,
             system: false,
+            uuid: String::new(),
         });
     }
     devices
@@ -1055,6 +1061,7 @@ mod tests {
                 ejectable: false,
                 locked: false,
                 system: false,
+                uuid: String::new(),
             }
         );
         let system: Vec<bool> = devices.iter().map(|device| device.system).collect();
@@ -1781,6 +1788,7 @@ mod tests {
             ejectable: false,
             locked,
             system: false,
+            uuid: String::new(),
         }
     }
 

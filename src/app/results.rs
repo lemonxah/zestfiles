@@ -49,6 +49,7 @@ fn mentioned(changes: &[Change]) -> (HashSet<PathBuf>, Vec<(PathBuf, PathBuf)>) 
         match change {
             Change::Created(path)
             | Change::Mode { path, .. }
+            | Change::Group { path, .. }
             | Change::Made { path, .. }
             | Change::Removed { path, .. } => {
                 paths.insert(path.clone());

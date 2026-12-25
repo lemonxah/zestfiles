@@ -19,7 +19,7 @@ use zestfiles_core::config::{
 };
 use zestfiles_core::format::{DateStyle, Units};
 use zestfiles_core::keymap::Command;
-use zestfiles_core::network::Server;
+use zestfiles_core::network::{Host, Protocol, Server};
 use zestfiles_core::tags::{Colour, Tag};
 use zestfiles_core::theme::Theme;
 use zestfiles_core::view::Sort;
@@ -214,7 +214,8 @@ fn fields(config: &Config) -> Vec<(String, String)> {
             open_extracted,
             ask_on_drop,
             notify_after_seconds,
-            trash_days
+            trash_days,
+            on_connect
         }
     );
     fields!(list, "view.", &config.view, View {
@@ -244,6 +245,7 @@ fn fields(config: &Config) -> Vec<(String, String)> {
             sidebar_icon_size,
             sections,
             hidden_places,
+            hidden_devices,
             toolbar,
             toolbar_labels,
             tree,
@@ -268,7 +270,7 @@ fn second(screen: &mut Screen, name: &str) {
         "view.group" => GROUPS.len(),
         "view.thumbnail-limit-mb" => 8,
         "behaviour.notify-after-seconds" | "behaviour.trash-days" => 7,
-        "view.date-style" => 4,
+        "view.date-style" | "behaviour.on-connect" => 4,
         "behaviour.start-in" => 2,
         _ => 3,
     };
@@ -374,6 +376,7 @@ const CONTROLS: &[(PreferencesPage, &str, Use)] = &[
         "behaviour.open-extracted",
         toggle,
     ),
+    (PreferencesPage::Behaviour, "behaviour.on-connect", second),
     (
         PreferencesPage::Behaviour,
         "behaviour.notify-after-seconds",
@@ -399,6 +402,20 @@ const CONTROLS: &[(PreferencesPage, &str, Use)] = &[
         "interface.hidden-places",
         |screen, _| {
             let row = reveal(screen, "interface.hidden-places:Trash");
+            screen.click_at(Point::new(row.x + 16.0, row.center_y()), Button::Left);
+        },
+    ),
+    (
+        PreferencesPage::Sidebar,
+        "interface.hidden-devices",
+        |screen, _| {
+            let nas = Host {
+                name: "nas".into(),
+                uri: "smb://nas".into(),
+                protocol: Protocol::Smb,
+            };
+            screen.send(Message::Loaded(Loaded::Hosts(vec![nas])));
+            let row = reveal(screen, "interface.hidden-devices:nas");
             screen.click_at(Point::new(row.x + 16.0, row.center_y()), Button::Left);
         },
     ),
@@ -1681,6 +1698,7 @@ fn crowded(theme: &str, font: f32) -> Config {
     config.appearance.radius = Some(12.0);
     config.view.date_style = DateStyle::Custom("%d.%m.%Y".into());
     config.interface.hidden_places = vec!["/gone/".repeat(60)];
+    config.interface.hidden_devices = vec![format!("ab-CD {}", "Long name ".repeat(30))];
     config.servers.push(Server {
         name: String::new(),
         uri: format!("sftp://server/{}", "deep/".repeat(60)),

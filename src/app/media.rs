@@ -1,6 +1,6 @@
 use super::App;
 use super::dialog::{BulkRename, Dialog, DialogMessage};
-use super::effect::{Effect, Emit};
+use super::effect::{Effect, Emit, Env};
 use super::files::refresh_rename;
 use super::message::Message;
 use std::path::PathBuf;
@@ -49,7 +49,8 @@ pub(super) fn request(rename: &mut BulkRename, control: &Control) -> Option<Effe
     })
 }
 
-pub(super) fn work(paths: &[PathBuf], wanted: Wanted, control: &Control, emit: &Emit) {
+pub(super) fn work(paths: &[PathBuf], wanted: Wanted, control: &Control, env: &Env, emit: &Emit) {
+    paths.iter().for_each(|path| env.outside.visit(path));
     media::read(paths, wanted, control, &|found| {
         emit(Message::Dialog(DialogMessage::Media(Box::new(found))));
     });

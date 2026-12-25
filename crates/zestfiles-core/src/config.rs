@@ -187,6 +187,16 @@ pub enum FolderSizes {
     Off,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OnConnect {
+    Nothing,
+    #[default]
+    Show,
+    Mount,
+    Open,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Section {
@@ -261,6 +271,7 @@ pub struct Behaviour {
     pub ask_on_drop: bool,
     pub notify_after_seconds: u64,
     pub trash_days: u64,
+    pub on_connect: OnConnect,
 }
 
 impl Default for Behaviour {
@@ -279,6 +290,7 @@ impl Default for Behaviour {
             ask_on_drop: false,
             notify_after_seconds: 10,
             trash_days: 0,
+            on_connect: OnConnect::Show,
         }
     }
 }
@@ -348,6 +360,7 @@ pub struct Interface {
     pub sidebar_icon_size: u32,
     pub sections: Vec<Section>,
     pub hidden_places: Vec<String>,
+    pub hidden_devices: Vec<String>,
     pub toolbar: Vec<ToolbarItem>,
     pub toolbar_labels: bool,
     pub tree: bool,
@@ -371,6 +384,7 @@ impl Default for Interface {
                 Section::Tags,
             ],
             hidden_places: Vec::new(),
+            hidden_devices: Vec::new(),
             toolbar: vec![
                 ToolbarItem::Back,
                 ToolbarItem::Forward,
@@ -643,6 +657,7 @@ uri = "sftp://web"
                 ask_on_drop: true,
                 notify_after_seconds: 3,
                 trash_days: 30,
+                on_connect: OnConnect::Mount,
             },
             view: View {
                 mode: ViewMode::Details,
@@ -685,6 +700,7 @@ uri = "sftp://web"
                 sidebar_icon_size: 24,
                 sections: vec![Section::Tags, Section::Places],
                 hidden_places: vec!["Music".into(), "a, \"b\"\n#c".into()],
+                hidden_devices: vec!["12AB-34CD Backup".into(), "smb://nas/films".into()],
                 toolbar: vec![ToolbarItem::Terminal, ToolbarItem::Back],
                 toolbar_labels: true,
                 tree: true,

@@ -91,7 +91,9 @@ fn outcome(app: &App, drag: &Drag) -> Option<(&'static str, String)> {
     let target = drag.over.as_ref()?;
     match target.zone {
         DropZone::Trash => return Some(("user-trash", "Move to trash".into())),
-        DropZone::Bookmarks => return Some(("bookmark-new", "Add to bookmarks".into())),
+        DropZone::Bookmarks | DropZone::BookmarkGap(_) => {
+            return Some(("bookmark-new", "Add to bookmarks".into()));
+        }
         _ => {}
     }
     let folder = Location::Path(target.folder.clone()?).title(&app.env.home);

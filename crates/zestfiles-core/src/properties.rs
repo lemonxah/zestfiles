@@ -19,7 +19,7 @@ const REPORT_EVERY: Duration = Duration::from_millis(100);
 const LOOKUP_LIMIT: Duration = Duration::from_secs(2);
 const CHUNK: usize = 4 * 1024 * 1024;
 const PARALLEL_FROM: usize = 256 * 1024;
-const MODE_BITS: u32 = 0o7777;
+pub(crate) const MODE_BITS: u32 = 0o7777;
 const OWNER_CAN_LIST: u32 = 0o500;
 
 struct Ticker(Instant);
@@ -233,14 +233,14 @@ fn fill(file: &mut File, chunk: &mut [u8]) -> io::Result<usize> {
     Ok(filled)
 }
 
-struct Handle<'a> {
-    path: &'a Path,
-    file: File,
-    metadata: Metadata,
+pub(crate) struct Handle<'a> {
+    pub(crate) path: &'a Path,
+    pub(crate) file: File,
+    pub(crate) metadata: Metadata,
 }
 
 impl<'a> Handle<'a> {
-    fn open(path: &'a Path) -> io::Result<Self> {
+    pub(crate) fn open(path: &'a Path) -> io::Result<Self> {
         let file = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_PATH | libc::O_NOFOLLOW)
@@ -252,7 +252,7 @@ impl<'a> Handle<'a> {
         })
     }
 
-    fn direct(&self) -> PathBuf {
+    pub(crate) fn direct(&self) -> PathBuf {
         PathBuf::from(format!("/proc/self/fd/{}", self.file.as_raw_fd()))
     }
 

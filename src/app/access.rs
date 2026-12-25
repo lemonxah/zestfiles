@@ -150,19 +150,26 @@ impl App {
         entries
     }
 
-    fn written_folder<'a>(&'a self, message: &'a Message) -> Option<&'a Path> {
-        match message {
+    fn written_folder(&self, message: &Message) -> Option<PathBuf> {
+        let folder = match message {
             Message::Folder(
                 FolderMessage::Paste(folder)
                 | FolderMessage::New(folder)
                 | FolderMessage::Send { folder, .. },
-            ) => Some(folder),
+            ) => Some(folder.as_path()),
             Message::Folder(FolderMessage::Rename(path) | FolderMessage::Trash(path)) => {
                 path.parent()
             }
             Message::Command(Command::PasteInto) => self.selected_folder(),
+            Message::Command(Command::ExtractHere | Command::ExtractToFolder)
+            | Message::Here(Command::ExtractHere | Command::ExtractToFolder)
+                if matches!(self.pane().location(), Location::Archive { .. }) =>
+            {
+                return self.beside(self.pane());
+            }
             _ => None,
-        }
+        };
+        folder.map(Path::to_path_buf)
     }
 
     pub(super) fn selected_folder(&self) -> Option<&Path> {
@@ -185,7 +192,7 @@ impl App {
         let mut clipboard = false;
         each_item(&mut entries, &mut |message, enabled| {
             if *enabled {
-                folders.extend(self.written_folder(message).map(Path::to_path_buf));
+                folders.extend(self.written_folder(message));
                 clipboard |= pastes(message);
             }
         });
@@ -210,7 +217,7 @@ impl App {
         each_item(&mut menu.entries, &mut |message, enabled| {
             let locked = self
                 .written_folder(message)
-                .is_some_and(|folder| read_only.contains(folder));
+                .is_some_and(|folder| read_only.contains(&folder));
             let empty = offer.is_some_and(|offer| match message {
                 Message::Command(Command::PasteLink) => !offer.files,
                 message => pastes(message) && !offer.anything,

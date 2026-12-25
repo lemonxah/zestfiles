@@ -213,6 +213,10 @@ impl Pane {
         self.location().path()
     }
 
+    pub fn lists_everything(&self) -> bool {
+        self.status == Status::Ready && self.folder().is_some() && !self.is_asking()
+    }
+
     pub fn accepts_files(&self) -> bool {
         self.folder().is_some() && self.writable && self.search.is_none()
     }

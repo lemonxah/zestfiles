@@ -25,6 +25,7 @@ fn touched(changes: &[Change]) -> HashSet<PathBuf> {
         match change {
             Change::Created(path)
             | Change::Mode { path, .. }
+            | Change::Group { path, .. }
             | Change::Made { path, .. }
             | Change::Removed { path, .. } => add(path),
             Change::Copied { to, .. } => add(to),
@@ -349,7 +350,8 @@ impl App {
             }
             Loaded::MissingPlaces(missing) => self.sidebar.missing = missing,
             Loaded::Searches(searches) => self.searches_loaded(searches),
-            Loaded::Devices(devices) => self.sidebar.devices = devices,
+            Loaded::Devices(devices) => self.devices_loaded(devices),
+            Loaded::Templates(templates) => self.sidebar.templates = templates,
             Loaded::Shares(shares) => self.sidebar.shares = shares,
             Loaded::Hosts(hosts) => {
                 self.sidebar.hosts = hosts;
@@ -418,9 +420,11 @@ impl App {
                         });
                         if let Some(waiting) = waiting
                             && let Dialog::Connect(connect) = self.dialogs.remove(waiting)
-                            && connect.remember
                         {
-                            self.remember_server(&connect);
+                            self.keep_password(&connect);
+                            if connect.remember {
+                                self.remember_server(&connect);
+                            }
                         }
                         self.forget_connecting();
                         self.go(open, location);
@@ -585,6 +589,9 @@ impl App {
             self.toast(ToastKind::Error, failure.text);
             return;
         }
+        if asks {
+            self.look_for_vault();
+        }
         let connect = self.connect_dialog(uri);
         if asks {
             connect.ask_credentials = true;
@@ -605,8 +612,9 @@ impl App {
             .retain(|toast| !toast.text.starts_with("Connecting to "));
     }
 
-    fn connect_dialog(&mut self, uri: String) -> &mut Connect {
+    pub(super) fn connect_dialog(&mut self, uri: String) -> &mut Connect {
         self.forget_connecting();
+        let uri = zestfiles_core::network::normalise_uri(&uri).unwrap_or(uri);
         if !matches!(self.dialogs.last(), Some(Dialog::Connect(_))) {
             self.dialogs.push(Dialog::Connect(Connect {
                 uri,

@@ -43,17 +43,23 @@ impl App {
             })
             .filter(|target| !self.sidebar.missing.contains(&target.folder))
             .take(BOOKMARKS_SHOWN);
-        let drives = self.sidebar.devices.iter().filter_map(|(device, _)| {
-            let removable = device.ejectable || device.kind != DeviceKind::Internal;
-            Some(Target {
-                label: device.label.clone(),
-                icon: "drive-removable",
-                folder: device
-                    .mount
-                    .clone()
-                    .filter(|_| removable && !device.system)?,
-            })
-        });
+        let shown = |(device, _): &&_| self.shows_device(device);
+        let drives = self
+            .sidebar
+            .devices
+            .iter()
+            .filter(shown)
+            .filter_map(|(device, _)| {
+                let removable = device.ejectable || device.kind != DeviceKind::Internal;
+                Some(Target {
+                    label: device.label.clone(),
+                    icon: "drive-removable",
+                    folder: device
+                        .mount
+                        .clone()
+                        .filter(|_| removable && !device.system)?,
+                })
+            });
         let mut seen: Vec<PathBuf> = Vec::new();
         let mut fitting = |target: &Target| {
             let folder = &target.folder;

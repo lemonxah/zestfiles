@@ -1,6 +1,7 @@
 use super::dialog::{Confirm, Dialog, FolderName, NewKind};
 use super::effect::{Effect, JobSpec};
 use super::errands::Errand;
+use super::lookups::{Lookup, Purpose};
 use super::menu::MenuEntry;
 use super::menus::item;
 use super::message::{DropAction, Failure, Message, PaneId, SidebarItem};
@@ -171,7 +172,10 @@ impl App {
                 }
             }
             FolderMessage::Properties(path) => {
-                self.effects.push(Effect::Errand(Errand::Describe(path)));
+                self.look_up(Lookup::Read {
+                    paths: vec![path],
+                    purpose: Purpose::Properties,
+                });
             }
             FolderMessage::Send {
                 action,

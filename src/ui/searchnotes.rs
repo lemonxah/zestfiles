@@ -78,6 +78,20 @@ fn notes(app: &App, search: &SearchState) -> Vec<Note> {
             .into(),
         );
     }
+    if outcome.silent > 0 {
+        let (does, was) = if outcome.silent == 1 {
+            ("does", "was")
+        } else {
+            ("do", "were")
+        };
+        notes.push(
+            format!(
+                "{} {does} not answer and {was} left out.",
+                count(outcome.silent, "network folder", "network folders")
+            )
+            .into(),
+        );
+    }
     if outcome.unread > 0 {
         notes.push(
             format!(

@@ -1,3 +1,5 @@
+mod drives;
+
 use crate::archives::{at, browsing, bundle, files, inside, opened, pack};
 use crate::chooser::{self, answer, choosing, chosen, mode, problem, saving, typed, types};
 use crate::defaults::{ORIGINAL, dated, desktop, new_names, photo, pick};

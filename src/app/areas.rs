@@ -145,7 +145,7 @@ impl App {
         }
     }
 
-    pub fn drive_message(&self, item: &SidebarItem) -> Option<SidebarMessage> {
+    pub fn mount_message(&self, item: &SidebarItem) -> Option<SidebarMessage> {
         match item {
             SidebarItem::Device(device) if self.sidebar.busy.contains(&device.node) => None,
             SidebarItem::Device(device) if device.mount.is_none() => {
@@ -176,7 +176,7 @@ impl App {
         let message = self
             .real_folder(self.pane())
             .and_then(|folder| self.drive_of(&folder))
-            .and_then(|item| self.drive_message(&item));
+            .and_then(|item| self.mount_message(&item));
         match message {
             Some(message) => self.sidebar_message(message),
             None => self.toast(

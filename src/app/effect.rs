@@ -4,17 +4,22 @@ use crate::app::archives::{self, Purpose};
 use crate::app::chooser::ChooserMessage;
 use crate::app::cleaning::OldTrash;
 use crate::app::dialog::{DialogMessage, Facts, Folders, ModeChange};
+use crate::app::drives::{self, DriveMessage, DriveTask};
 use crate::app::errands::{self, Errand};
+use crate::app::lookups::{self, Lookup};
 use crate::app::message::{
     DropAction, DropZone, Dropped, Failure, Generation, JobDone, JobId, JobMessage, Listing,
     Loaded, Message, OpenIn, PaneId, PaneMessage,
 };
+use crate::app::outside::{Outside, System};
+use crate::app::ownership::{self, GroupChange};
 use crate::app::results::Recheck;
 use crate::app::seeker::{self, Seek};
+use crate::app::signin::{self, SecretTask};
 use crate::app::{defaults, media};
 use iced::Point;
 use iced::widget::Id;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Command as Process;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -26,6 +31,7 @@ use zestfiles_core::actions::Action;
 use zestfiles_core::apps::Apps;
 use zestfiles_core::apps::browser::Sources;
 use zestfiles_core::archive::{self, Choice, Compression, Destination, Visits};
+use zestfiles_core::arrivals::Arrivals;
 use zestfiles_core::clipboard::{self, Contents, Files};
 use zestfiles_core::config::{self, Config};
 use zestfiles_core::devices::{self, Device};
@@ -80,6 +86,7 @@ pub enum JobSpec {
         sources: Vec<PathBuf>,
     },
     Mode(Vec<ModeChange>),
+    Group(GroupChange, Vec<ModeChange>),
     Retag {
         change: tags::Change,
         known: Vec<PathBuf>,
@@ -152,12 +159,14 @@ pub enum Effect {
         pane: PaneId,
         generation: Generation,
         folders: Vec<PathBuf>,
+        remote: bool,
         control: Control,
     },
     Tags {
         pane: PaneId,
         generation: Generation,
         paths: Vec<PathBuf>,
+        remote: bool,
         control: Control,
     },
     Search {
@@ -282,6 +291,9 @@ pub enum Effect {
         title: String,
         text: String,
     },
+    Drives(DriveTask),
+    Secrets(SecretTask),
+    Lookup(u64, Lookup),
 }
 
 #[derive(Clone, Debug)]
@@ -300,6 +312,8 @@ pub struct Env {
     pub thumbnailer: Arc<Thumbnailer>,
     pub archives: Arc<Visits>,
     pub search: Tools,
+    pub arrivals: Arrivals,
+    pub outside: Arc<dyn Outside>,
     pub system: bool,
     pub clipboard: Arc<Mutex<Option<Contents>>>,
 }
@@ -325,6 +339,8 @@ impl Env {
             thumbnailer: Arc::new(Thumbnailer::system()),
             archives: Arc::new(Visits::new(places::cache_dir().join("zestfiles/archives"))),
             search: Tools::system(),
+            arrivals: Arrivals::system(),
+            outside: Arc::new(System::default()),
             system: true,
             clipboard: Arc::default(),
             home,
@@ -391,26 +407,39 @@ struct ThumbQueue {
 
 #[derive(Default)]
 struct Watches {
-    waiting: Mutex<Option<Vec<PathBuf>>>,
+    wanted: Mutex<(Vec<PathBuf>, bool)>,
     watcher: Mutex<Option<Watcher>>,
 }
 
 impl Watches {
     fn want(&self, paths: Vec<PathBuf>) {
-        *lock(&self.waiting) = Some(paths);
+        *lock(&self.wanted) = (paths, true);
     }
 
-    fn apply(&self) {
+    fn stir(&self) {
+        lock(&self.wanted).1 = true;
+    }
+
+    fn newest(&self) -> Option<Vec<PathBuf>> {
+        let mut wanted = lock(&self.wanted);
+        std::mem::take(&mut wanted.1).then(|| wanted.0.clone())
+    }
+
+    fn apply(&self, outside: &dyn Outside) {
         let mut watcher = lock(&self.watcher);
-        let newest = lock(&self.waiting).take();
-        if let (Some(paths), Some(watcher)) = (newest, watcher.as_mut()) {
-            let local: Vec<PathBuf> = paths
-                .into_iter()
-                .filter(|path| !network::is_remote(path))
-                .collect();
-            watcher.set(&local);
+        if let (Some(paths), Some(watcher)) = (self.newest(), watcher.as_mut()) {
+            watcher.set(&outside.near(paths));
         }
     }
+}
+
+fn far_folder(effect: &Effect, outside: &dyn Outside) -> Option<PathBuf> {
+    let folder = match effect {
+        Effect::List { location, .. } => location.path()?,
+        Effect::Branch { folder, .. } => folder,
+        _ => return None,
+    };
+    outside.is_remote(folder).then(|| folder.to_path_buf())
 }
 
 #[derive(Default)]
@@ -446,6 +475,7 @@ pub struct Runtime {
     pub emit: Emit,
     pending: Arc<(Mutex<usize>, Condvar)>,
     thumbs: Arc<ThumbQueue>,
+    far_thumbs: Arc<ThumbQueue>,
     reads: Arc<reads::Reads>,
     saver: Arc<Saver>,
     saves: Arc<Queue>,
@@ -464,6 +494,7 @@ impl Drop for Pending {
 }
 
 const THUMB_WORKERS: usize = 6;
+const FAR_THUMB_WORKERS: usize = 3;
 const SAVE_DELAY: Duration = Duration::from_millis(400);
 pub const MOUNTS: &str = "/proc/self/mountinfo";
 pub const DISKS: &str = "/dev/disk/by-uuid";
@@ -493,12 +524,13 @@ impl Runtime {
             emit,
             pending: Arc::default(),
             thumbs: Arc::default(),
+            far_thumbs: Arc::default(),
             reads: Arc::default(),
             saver: Arc::default(),
             saves: Arc::default(),
             renames: Arc::default(),
             watches: Arc::new(Watches {
-                waiting: Mutex::default(),
+                wanted: Mutex::default(),
                 watcher: Mutex::new(watcher),
             }),
         }
@@ -556,7 +588,8 @@ impl Runtime {
             Effect::Watch(paths) => {
                 let watches = self.watches.clone();
                 watches.want(paths);
-                self.background(move || watches.apply());
+                let env = self.env.clone();
+                self.background(move || watches.apply(env.outside.as_ref()));
             }
             mut effect @ (Effect::List { .. } | Effect::Branch { .. }) => {
                 let watches = self.watches.clone();
@@ -570,8 +603,14 @@ impl Runtime {
                 let env = self.env.clone();
                 let emit = self.emit.clone();
                 self.background(move || {
-                    watches.apply();
+                    let outside = env.outside.as_ref();
+                    watches.apply(outside);
+                    let asleep = far_folder(&effect, outside);
                     work(effect, &env, &emit);
+                    if asleep.is_some_and(|folder| !outside.is_remote(&folder)) {
+                        watches.stir();
+                        watches.apply(outside);
+                    }
                 });
             }
             save @ (Effect::SaveBookmarks(_)
@@ -628,11 +667,22 @@ impl Runtime {
     }
 
     fn thumbnails(&self, wanted: Vec<(Entry, thumbs::Size)>) {
-        let mut waiting = self
-            .thumbs
-            .waiting
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let paths = wanted.iter().map(|(entry, _)| entry.path.clone()).collect();
+        let near: HashSet<PathBuf> = self.env.outside.near(paths).into_iter().collect();
+        let (near, far) = wanted
+            .into_iter()
+            .partition(|(entry, _)| near.contains(&entry.path));
+        self.thumbnails_from(&self.thumbs, near, THUMB_WORKERS);
+        self.thumbnails_from(&self.far_thumbs, far, FAR_THUMB_WORKERS);
+    }
+
+    fn thumbnails_from(
+        &self,
+        queue: &Arc<ThumbQueue>,
+        wanted: Vec<(Entry, thumbs::Size)>,
+        workers: usize,
+    ) {
+        let mut waiting = queue.waiting.lock().unwrap_or_else(PoisonError::into_inner);
         let dropped: Vec<PathBuf> = waiting
             .0
             .drain(..)
@@ -640,7 +690,7 @@ impl Runtime {
             .filter(|path| !wanted.iter().any(|(entry, _)| entry.path == *path))
             .collect();
         waiting.0.extend(wanted);
-        let missing = THUMB_WORKERS.min(waiting.0.len()).saturating_sub(waiting.1);
+        let missing = workers.min(waiting.0.len()).saturating_sub(waiting.1);
         waiting.1 += missing;
         drop(waiting);
         for path in dropped {
@@ -650,7 +700,7 @@ impl Runtime {
             }));
         }
         for _ in 0..missing {
-            let queue = self.thumbs.clone();
+            let queue = queue.clone();
             let env = self.env.clone();
             let emit = self.emit.clone();
             self.background(move || {
@@ -667,6 +717,7 @@ impl Runtime {
                     let Some((entry, size)) = next else {
                         return;
                     };
+                    env.outside.visit(&entry.path);
                     let thumbnail = env.thumbnailer.cached(&entry, size).or_else(|| {
                         env.thumbnailer
                             .create(&entry, size, &Control::default())
@@ -784,14 +835,17 @@ fn connect(
     accept_host: bool,
     open: OpenIn,
     control: &Control,
-) -> Loaded {
+    outside: &dyn Outside,
+) -> Option<Loaded> {
     let result = if network::needs_share(&uri) {
-        network::server_shares(&uri, credentials, control).map(|shares| Loaded::ServerShares {
+        let shares = outside.shares(&uri, credentials, control)?;
+        shares.map(|shares| Loaded::ServerShares {
             uri: uri.clone(),
             shares,
         })
     } else {
-        network::attempt(&uri, credentials, accept_host, control).map(|attempt| match attempt {
+        let attempt = outside.attempt(&uri, credentials, accept_host, control)?;
+        attempt.map(|attempt| match attempt {
             Attempt::Mounted(path) => Loaded::Arrived(open, Ok(Location::Path(path))),
             Attempt::UnknownHost(question) => Loaded::UnknownHost {
                 uri: uri.clone(),
@@ -799,10 +853,10 @@ fn connect(
             },
         })
     };
-    result.unwrap_or_else(|error| Loaded::ConnectFailed {
+    Some(result.unwrap_or_else(|error| Loaded::ConnectFailed {
         uri,
         failure: error.into(),
-    })
+    }))
 }
 
 fn revert(result: Result<undo::Reverted, Error>) -> JobDone {
@@ -926,28 +980,8 @@ fn job(id: JobId, spec: JobSpec, control: &Control, answers: &Answers, env: &Env
         } => finish(ops::folder_from_selection(
             &parent, &name, &sources, control, &observer,
         )),
-        JobSpec::Mode(wanted) => {
-            let mut done = empty_done();
-            for ModeChange {
-                paths,
-                mode,
-                inside,
-            } in wanted
-            {
-                let files = if inside { mode & 0o666 } else { mode };
-                match properties::set_mode(&paths, Some(files), Some(mode), inside, control) {
-                    Ok(changes) => done.changes.extend(changes),
-                    Err(error) => {
-                        done = JobDone {
-                            changes: done.changes,
-                            ..failed(error)
-                        };
-                        break;
-                    }
-                }
-            }
-            done
-        }
+        JobSpec::Mode(modes) => ownership::work(None, modes, control),
+        JobSpec::Group(group, modes) => ownership::work(Some(group), modes, control),
         JobSpec::Retag { change, known } => {
             match tags::change_everywhere(&env.home, &known, &change, control, &progress) {
                 Ok(changed) => JobDone {
@@ -978,11 +1012,12 @@ fn list(location: &Location, control: &Control, env: &Env) -> Result<Listing, Er
     };
     match location {
         Location::Path(path) => {
+            env.outside.visit(path);
             let entries = entry::list(path, control)?;
             Ok(Listing {
                 entries,
                 trashed: Vec::new(),
-                usage: devices::usage(path).ok(),
+                usage: network::usage(path),
                 writable: zestfiles_core::common::is_writable(path),
             })
         }
@@ -1004,8 +1039,12 @@ fn list(location: &Location, control: &Control, env: &Env) -> Result<Listing, Er
             control,
         )?)),
         Location::Network => Ok(plain(Vec::new())),
-        Location::Search { root, .. } => Ok(plain(entry::list(root, control)?)),
+        Location::Search { root, .. } => {
+            env.outside.visit(root);
+            Ok(plain(entry::list(root, control)?))
+        }
         Location::Archive { file, inside } => {
+            env.outside.visit(file);
             let catalog = env.archives.catalog(file, control)?;
             Ok(plain(catalog.entries(&env.archives.shown(file), inside)?))
         }
@@ -1037,9 +1076,13 @@ fn load_places(bookmarks: Result<Vec<Bookmark>, Failure>, saves: usize, env: &En
     loaded(Loaded::MissingPlaces(
         folders
             .into_iter()
-            .filter(|folder| !network::is_remote(folder) && !folder.is_dir())
+            .filter(|folder| !env.outside.is_remote(folder) && !folder.is_dir())
             .collect(),
     ));
+    if env.outside.is_remote(&env.templates) {
+        env.outside.visit(&env.templates);
+        loaded(Loaded::Templates(places::templates(&env.templates)));
+    }
 }
 
 fn work(effect: Effect, env: &Env, emit: &Emit) {
@@ -1096,6 +1139,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             control,
             watch: _,
         } => {
+            env.outside.visit(&folder);
             let result = entry::list(&folder, &control).map_err(|error| {
                 let gone = std::fs::metadata(&folder).map_or_else(
                     |error| error.kind() == std::io::ErrorKind::NotFound,
@@ -1120,7 +1164,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             folder,
             control,
         } => {
-            let repository = if network::is_remote(&folder) {
+            let repository = if env.outside.is_remote(&folder) {
                 None
             } else {
                 vcs::read(&folder, &control)
@@ -1134,16 +1178,24 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             pane,
             generation,
             folders,
+            remote,
             control,
         } => {
+            let folders = if remote {
+                folders
+            } else {
+                env.outside.near(folders)
+            };
             for batch in folders.chunks(64) {
                 let mut counts = Vec::with_capacity(batch.len());
                 for folder in batch {
                     if control.is_cancelled() {
                         return;
                     }
-                    let items = archives::items(folder, env)
-                        .or_else(|| Some(std::fs::read_dir(folder).ok()?.count()));
+                    let items = archives::items(folder, env).or_else(|| {
+                        env.outside.visit(folder);
+                        Some(std::fs::read_dir(folder).ok()?.count())
+                    });
                     counts.extend(items.map(|items| (folder.clone(), items)));
                 }
                 emit(Message::Pane(pane, PaneMessage::Counts(generation, counts)));
@@ -1153,13 +1205,20 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             pane,
             generation,
             paths,
+            remote,
             control,
         } => {
             let mut found = Vec::new();
+            let paths = if remote {
+                paths
+            } else {
+                env.outside.near(paths)
+            };
             for path in paths {
                 if control.is_cancelled() {
                     return;
                 }
+                env.outside.visit(&path);
                 let tags = tags::read(&path);
                 found.push((path, tags));
             }
@@ -1193,6 +1252,11 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
         Effect::LoadSearches => seeker::load_searches(env, emit),
         Effect::ChangeSearches(change) => seeker::change_searches(&change, env, emit),
         Effect::Complete { pane, text, folder } => {
+            if let nav::Input::Location(Location::Path(path)) =
+                nav::guess(&text, &folder, &env.home)
+            {
+                env.outside.visit(&path);
+            }
             let completions = nav::complete(&text, &folder, &env.home);
             emit(Message::Pane(
                 pane,
@@ -1200,6 +1264,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             ));
         }
         Effect::Preview(entry, picture, control) => {
+            env.outside.visit(&entry.path);
             if archives::show_preview(&entry, picture, &control, env, &loaded) {
                 return;
             }
@@ -1236,11 +1301,14 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             control,
             answers,
         } => job(id, spec, &control, &answers, env, emit),
-        Effect::NewFolder { pane, parent, name } => loaded(Loaded::Created {
-            pane,
-            rename: false,
-            result: ops::create_folder(&parent, &name).map_err(Failure::from),
-        }),
+        Effect::NewFolder { pane, parent, name } => {
+            env.outside.visit(&parent);
+            loaded(Loaded::Created {
+                pane,
+                rename: false,
+                result: ops::create_folder(&parent, &name).map_err(Failure::from),
+            });
+        }
         Effect::NewFile {
             pane,
             parent,
@@ -1252,11 +1320,18 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             rename: false,
             result: match contents {
                 Some(contents) => ops::write_new_file(&parent, &name, &contents),
-                None => ops::create_file(&parent, &name, template.as_deref()),
+                None => {
+                    let name = match &template {
+                        Some(_) => ops::free_name(&parent, &name),
+                        None => name,
+                    };
+                    ops::create_file(&parent, &name, template.as_deref())
+                }
             }
             .map_err(Failure::from),
         }),
         Effect::Rename { pane, path, name } => {
+            env.outside.visit(&path);
             let result = ops::rename(&path, &name).map_err(Failure::from);
             loaded(Loaded::Renamed(pane, path, result));
         }
@@ -1267,7 +1342,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             paths,
             wanted,
             control,
-        } => media::work(&paths, wanted, &control, emit),
+        } => media::work(&paths, wanted, &control, env, emit),
         Effect::Open(files, installed, terminal) => {
             if env.system {
                 match open(&files, &installed, &terminal, env) {
@@ -1413,19 +1488,11 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
         }
         Effect::LoadDevices => {
             if env.system {
-                let devices = devices::list(&Control::default()).unwrap_or_default();
-                loaded(Loaded::Devices(
-                    devices
-                        .into_iter()
-                        .map(|device| {
-                            let usage = device
-                                .mount
-                                .as_deref()
-                                .and_then(|mount| devices::usage(mount).ok());
-                            (device, usage)
-                        })
-                        .collect(),
-                ));
+                let Ok(devices) = devices::list(&Control::default()) else {
+                    return;
+                };
+                let usages = drives::usages(&devices);
+                loaded(Loaded::Devices(devices.into_iter().zip(usages).collect()));
             }
         }
         Effect::LoadShares => {
@@ -1451,6 +1518,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             saved(places::write_bookmarks(&env.bookmarks_file, &bookmarks));
         }
         Effect::CheckChoice(number, ask) => {
+            ask.places().for_each(|path| env.outside.visit(path));
             let reply = chooser::check(&ask, &env.home);
             emit(Message::Chooser(ChooserMessage::Checked(number, reply)));
         }
@@ -1458,6 +1526,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
         Effect::Errand(errand) => errands::work(errand, env, emit),
         Effect::SweepArchives => archive::sweep(env.archives.folder()),
         Effect::Tree(folder, hidden) => {
+            env.outside.visit(&folder);
             let folders = subfolders(&folder, hidden).unwrap_or_default();
             loaded(Loaded::Tree(folder, folders));
         }
@@ -1474,6 +1543,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
         Effect::Unmount(device) => {
             if env.system {
                 let name = device.label.clone();
+                drives::step_out(device.mount.as_deref(), &env.home);
                 let result = devices::unmount(&device, &Control::default());
                 loaded(Loaded::Settled(device.node));
                 match result {
@@ -1484,18 +1554,10 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
         }
         Effect::Eject(device) => {
             if env.system {
-                let name = device.label.clone();
-                let done = if devices::is_attached_image(&device) {
-                    "was unmounted"
-                } else {
-                    "can be removed"
-                };
+                drives::step_out(device.mount.as_deref(), &env.home);
                 let result = devices::eject(&device, &Control::default());
-                loaded(Loaded::Settled(device.node));
-                match result {
-                    Ok(()) => loaded(Loaded::Notice(format!("{name} {done}"))),
-                    Err(error) => launched(Err(error)),
-                }
+                let ejected = DriveMessage::Ejected(device, result.map_err(Failure::from));
+                emit(Message::Drives(ejected));
             }
         }
         Effect::Unlock(device, passphrase) => {
@@ -1515,14 +1577,20 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             open,
             control,
         } => {
-            if env.system {
-                loaded(connect(
-                    uri,
-                    credentials.as_ref(),
+            let attempt = |credentials: Option<&Credentials>| {
+                let outside = env.outside.as_ref();
+                connect(
+                    uri.clone(),
+                    credentials,
                     accept_host,
                     open,
                     &control,
-                ));
+                    outside,
+                )
+            };
+            let result = signin::connect(env, &uri, credentials.as_ref(), &control, attempt);
+            if let Some(message) = result {
+                emit(message);
             }
         }
         Effect::CountTrash => {
@@ -1584,6 +1652,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             }
         }
         Effect::ListFolders(folder, hidden) => {
+            env.outside.visit(&folder);
             let folders = subfolders(&folder, hidden)
                 .map(|list| Folders {
                     writable: zestfiles_core::common::is_writable(&folder),
@@ -1599,6 +1668,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
                 emit(Message::Dialog(DialogMessage::Totals(totals, false)));
                 return;
             }
+            paths.iter().for_each(|path| env.outside.visit(path));
             let report = |totals| emit(Message::Dialog(DialogMessage::Totals(totals, true)));
             if let Ok(totals) = properties::totals(&paths, &control, &report) {
                 emit(Message::Dialog(DialogMessage::Totals(totals, false)));
@@ -1616,7 +1686,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             let Some(first) = entries.first() else {
                 return;
             };
-            let facts = facts(&entries, first);
+            let facts = facts(&entries, first, env.outside.is_remote(&first.path));
             if !control.is_cancelled() {
                 emit(Message::Dialog(DialogMessage::Facts(
                     first.path.clone(),
@@ -1662,6 +1732,9 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
                 result.map_err(Failure::from),
             )));
         }
+        Effect::Drives(task) => drives::work(task, env, emit),
+        Effect::Secrets(task) => signin::work(task, env, emit),
+        Effect::Lookup(id, lookup) => lookups::work(id, &lookup, env, emit),
         Effect::Notify { title, text } => {
             if env.system {
                 let _ = process::spawn_detached(
@@ -1675,7 +1748,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
     }
 }
 
-fn facts(entries: &[Entry], first: &Entry) -> Facts {
+fn facts(entries: &[Entry], first: &Entry, remote: bool) -> Facts {
     let same = |id: fn(&Entry) -> u32| entries.iter().all(|entry| id(entry) == id(first));
     let place = if first.kind == Kind::BrokenLink {
         first.path.parent()
@@ -1685,8 +1758,9 @@ fn facts(entries: &[Entry], first: &Entry) -> Facts {
     Facts {
         owner: same(|entry| entry.uid).then(|| properties::user_name(first.uid)),
         group: same(|entry| entry.gid).then(|| properties::group_name(first.gid)),
-        usage: place.and_then(|path| devices::usage(path).ok()),
-        mime: (entries.len() == 1 && first.kind == Kind::File)
+        groups: zestfiles_core::ownership::own_groups(),
+        usage: place.and_then(network::usage),
+        mime: (entries.len() == 1 && first.kind == Kind::File && !remote)
             .then(|| zestfiles_core::mime::for_path(&first.path).to_string()),
     }
 }

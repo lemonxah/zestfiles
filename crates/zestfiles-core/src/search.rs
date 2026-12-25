@@ -13,6 +13,7 @@ pub use form::{Form, Period, Scope, is_bad_date, is_bad_size};
 pub use index::{NoIndex, Source};
 pub use saved::{Change as SearchChange, SavedSearch, change_searches, read_searches};
 
+use crate::network::{PATIENCE, Reach, within};
 use crate::{Control, Entry, Error, IoContext, Kind, Result, entry};
 use disks::Disks;
 use documents::{Reading, Text};
@@ -22,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsStr;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, FileType, OpenOptions};
 use std::io::{BufRead, BufReader, Read};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
@@ -379,6 +380,7 @@ pub struct Outcome {
     pub found: usize,
     pub unread: usize,
     pub skipped_pdfs: usize,
+    pub silent: usize,
     pub limited: bool,
 }
 
@@ -638,6 +640,8 @@ struct Queue {
 
 struct Search {
     root: PathBuf,
+    real_root: PathBuf,
+    reach: Option<Reach>,
     query: Query,
     matcher: Matcher,
     names: Matcher,
@@ -650,6 +654,7 @@ struct Search {
     sent: AtomicUsize,
     unread: AtomicUsize,
     skipped_pdfs: AtomicUsize,
+    silent: Mutex<HashSet<PathBuf>>,
     limited: AtomicBool,
     control: Control,
     queue: Mutex<Queue>,
@@ -736,10 +741,13 @@ impl Search {
             sent: AtomicUsize::new(0),
             unread: AtomicUsize::new(0),
             skipped_pdfs: AtomicUsize::new(0),
+            silent: Mutex::default(),
             limited: AtomicBool::new(false),
             control: control.clone(),
             queue: Mutex::default(),
             changed: Condvar::new(),
+            real_root: root.clone(),
+            reach: None,
             root,
         })
     }
@@ -750,6 +758,10 @@ impl Search {
         search.excluded = excluded(&search.root, &real_root, &["/proc", "/sys"])
             .into_iter()
             .collect();
+        let reach = Reach::of(&fs::read(&tools.mountinfo).unwrap_or_default());
+        let far = reach.is_everything_near() || reach.is_far(&real_root);
+        search.reach = (!far).then_some(reach);
+        search.real_root = real_root;
         Ok(search)
     }
 
@@ -806,6 +818,29 @@ impl Search {
             folder.push(part);
         }
         Some(hidden)
+    }
+
+    fn is_silent(&self, path: &Path, kind: Option<FileType>) -> bool {
+        let far = self.reach.as_ref().and_then(|reach| {
+            let place = self.real_root.join(path.strip_prefix(&self.root).ok()?);
+            match kind? {
+                kind if kind.is_symlink() => reach.root(&place),
+                kind if kind.is_dir() => reach.place(&place).filter(|root| *root == place),
+                _ => None,
+            }
+        });
+        let Some(root) = far else {
+            return false;
+        };
+        let place = root.clone();
+        let answers = within(&root, PATIENCE, move || {
+            fs::read_dir(&place).map(|mut items| items.next().is_some())
+        });
+        if answers.is_none() {
+            let mut silent = self.silent.lock().unwrap_or_else(PoisonError::into_inner);
+            silent.insert(root);
+        }
+        answers.is_none()
     }
 
     fn is_full(&self) -> bool {
@@ -877,7 +912,7 @@ impl Search {
                 continue;
             }
             let path = folder.join(&name);
-            if self.foreign.contains(&path) {
+            if self.foreign.contains(&path) || self.is_silent(&path, kind) {
                 continue;
             }
             let is_folder = kind.is_some_and(|kind| kind.is_dir());
@@ -1021,6 +1056,10 @@ impl Search {
             found: collect(&receiver, control, found)?,
             unread: search.unread.load(Ordering::Relaxed),
             skipped_pdfs: search.skipped_pdfs.load(Ordering::Relaxed),
+            silent: {
+                let silent = search.silent.lock();
+                silent.unwrap_or_else(PoisonError::into_inner).len()
+            },
             limited: search.limited.load(Ordering::Relaxed),
         })
     }
@@ -1805,6 +1844,58 @@ mod tests {
         assert!(excluded("/home", "/home").is_empty());
         assert!(excluded("/proc", "/proc").iter().all(|p| p == "/sys"));
         assert!(excluded("/proc/self", "/proc/self").is_empty());
+    }
+
+    #[test]
+    fn a_silent_server_below_the_folder_is_left_out() {
+        let root = tree(&[("dead/a", ""), ("alive/a", ""), ("here/a", "")]);
+        let home = fs::canonicalize(root.path()).unwrap();
+        symlink("dead/a", home.join("link a")).unwrap();
+        let table = home.join("here/mounts");
+        let place = home.display();
+        let mounts = format!(
+            "1 0 8:1 / / rw - ext4 /dev/sda1 rw\n2 1 0:1 / {place}/dead rw - nfs a:/ rw\n3 1 0:2 / {place}/alive rw - cifs //b/c rw\n"
+        );
+        fs::write(&table, mounts).unwrap();
+        let tools = Tools {
+            mountinfo: table,
+            ..Tools::bare()
+        };
+        let look = |folder: &Path| {
+            let hits = Mutex::new(Vec::new());
+            let outcome = super::search(
+                &Area::Folder(folder.to_path_buf()),
+                &query("a"),
+                &tools,
+                &Control::default(),
+                &|news| {
+                    if let News::Hits(batch) = news {
+                        hits.lock().unwrap().extend(batch);
+                    }
+                },
+            );
+            let mut names: Vec<PathBuf> = hits
+                .into_inner()
+                .unwrap()
+                .into_iter()
+                .map(|hit| hit.entry.path.strip_prefix(folder).unwrap().into())
+                .collect();
+            names.sort();
+            (names, outcome.unwrap().silent)
+        };
+        let all = ["alive", "alive/a", "dead", "dead/a", "here/a", "link a"].map(PathBuf::from);
+        assert_eq!(look(&home), (all.to_vec(), 0));
+        let (sender, held) = std::sync::mpsc::channel::<()>();
+        within(&home.join("dead"), Duration::ZERO, move || {
+            let _ = held.recv();
+        });
+        let near = ["alive", "alive/a", "here/a"].map(PathBuf::from);
+        assert_eq!(look(&home), (near.to_vec(), 1));
+        let outside = tempfile::tempdir().unwrap();
+        let link = outside.path().join("way");
+        symlink(&home, &link).unwrap();
+        assert_eq!(look(&link), (near.to_vec(), 1));
+        drop(sender);
     }
 
     #[test]

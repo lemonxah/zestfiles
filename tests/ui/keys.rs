@@ -541,6 +541,7 @@ pub fn drive(name: &str, mount: Option<PathBuf>, ejectable: bool) -> Device {
     Device {
         node: PathBuf::from("/dev").join(name),
         parent: None,
+        uuid: String::new(),
         label: name.into(),
         file_system: "ext4".into(),
         size: 1_000_000,

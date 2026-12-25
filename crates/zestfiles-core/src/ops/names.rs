@@ -156,15 +156,23 @@ pub(crate) fn fit(name: &OsStr, folder: bool, limit: usize) -> OsString {
 }
 
 pub(crate) fn free(folder: &Path, name: &OsStr, is_folder: bool) -> OsString {
+    free_among(name, is_folder, &|name| exists(&folder.join(name)))
+}
+
+pub(crate) fn free_among(
+    name: &OsStr,
+    is_folder: bool,
+    taken: &dyn Fn(&OsStr) -> bool,
+) -> OsString {
     let fitted = fit(name, is_folder, NAME_LIMIT);
-    if !exists(&folder.join(&fitted)) {
+    if !taken(&fitted) {
         return fitted;
     }
     let numbered = Numbered::new(name, is_folder, NAME_LIMIT);
     let mut number = numbered.next;
     loop {
         let candidate = numbered.name(number);
-        if !exists(&folder.join(&candidate)) {
+        if !taken(&candidate) {
             return candidate;
         }
         number += 1;

@@ -1,5 +1,6 @@
 use super::dialog::{Confirm, Dialog, DialogMessage};
 use super::effect::{Effect, Env};
+use super::lookups::{Lookup, Origin};
 use super::menu::{MenuEntry, tidy};
 use super::message::{Message, OpenIn, SidebarMessage};
 use super::pane::Pane;
@@ -14,7 +15,7 @@ use zestfiles_core::chooser::{Answer, Ask, Mode, Reply, Request, Wanted, load_se
 use zestfiles_core::config::ToolbarItem;
 use zestfiles_core::entry::extension;
 use zestfiles_core::keymap::Command;
-use zestfiles_core::nav::Location;
+use zestfiles_core::nav::{self, Input, Location};
 use zestfiles_core::places::path_to_uri;
 use zestfiles_core::session::{self, SavedTab, Session};
 
@@ -127,8 +128,8 @@ impl Chooser {
             | Message::Tab(_)
             | Message::Dialog(DialogMessage::Tag(_))
             | Message::Sidebar(
-                SidebarMessage::HidePlace(_)
-                | SidebarMessage::ShowHiddenPlaces
+                SidebarMessage::Hidden(_)
+                | SidebarMessage::Preferences
                 | SidebarMessage::RemoveServer(_),
             ) => true,
             _ => false,
@@ -235,30 +236,37 @@ impl App {
             return start;
         };
         let request = *request;
-        let mut start = Start {
+        let home = &self.env.home;
+        let last =
+            self.session
+                .tabs
+                .first()
+                .and_then(|tab| match nav::guess(&tab.location, home, home) {
+                    Input::Location(Location::Path(path)) => Some(path),
+                    _ => None,
+                });
+        let file = request.file.clone();
+        let beside = file.as_deref().and_then(Path::parent);
+        let folders: Vec<PathBuf> = beside
+            .map(Path::to_path_buf)
+            .into_iter()
+            .chain(request.folder.clone())
+            .chain(last)
+            .collect();
+        self.chooser = Some(Box::new(Chooser::new(request)));
+        if let Some(first) = folders.first() {
+            let pane = self.new_pane(Location::Path(first.clone()));
+            self.look_up(Lookup::Begin {
+                pane: pane.id,
+                file,
+                folders,
+            });
+            self.insert_tab(pane);
+        }
+        Start {
             fresh: true,
             ..Start::default()
-        };
-        let beside = request.file.as_deref().and_then(Path::parent);
-        let last = self
-            .session
-            .tabs
-            .first()
-            .and_then(|tab| match self.parse(&tab.location) {
-                Location::Path(path) => Some(path),
-                _ => None,
-            });
-        if let Some(file) = request.file.as_ref().filter(|file| file.exists()) {
-            start.select.push(file.clone());
-        } else if let Some(folder) = [beside, request.folder.as_deref(), last.as_deref()]
-            .into_iter()
-            .flatten()
-            .find(|folder| folder.is_dir())
-        {
-            start.locations.push(path_to_uri(folder));
         }
-        self.chooser = Some(Box::new(Chooser::new(request)));
-        start
     }
 
     pub(super) fn chooser_opened(&mut self) {
@@ -470,7 +478,7 @@ impl App {
         self.handle(Message::CloseRequested);
     }
 
-    fn ask(&mut self, ask: Ask) {
+    fn check_choice(&mut self, ask: Ask) {
         if let Some(chooser) = &mut self.chooser {
             chooser.check += 1;
             chooser.problem = None;
@@ -531,7 +539,7 @@ impl App {
             .ok_or("Choose a folder to save in"),
         };
         match ask {
-            Ok(ask) => self.ask(ask),
+            Ok(ask) => self.check_choice(ask),
             Err(text) => {
                 if self.chooser.as_ref().is_some_and(|open| open.asks_name()) {
                     self.select_name();
@@ -541,10 +549,11 @@ impl App {
         }
     }
 
-    pub(super) fn choose_paths(&mut self, paths: &[PathBuf]) {
-        let entries = self.entries_for(paths);
-        match entries.as_slice() {
-            [] => {}
+    pub(super) fn choose_entries(&mut self, entries: &[Entry], from: &Origin) {
+        if !self.stays(from) {
+            return;
+        }
+        match entries {
             [folder] if folder.is_dir() => {
                 self.go(OpenIn::Here, Location::Path(folder.path.clone()));
             }
@@ -554,8 +563,8 @@ impl App {
                 if self.pane().selected_paths() != selected {
                     self.pane_mut().selection.set_many(selected);
                 }
-                if let [path] = paths {
-                    let name = name_in(self.pane(), path).to_os_string();
+                if let [entry] = entries {
+                    let name = name_in(self.pane(), &entry.path).to_os_string();
                     if let Some(chooser) = self.chooser.as_mut().filter(|open| open.saves()) {
                         chooser.take_name(&name);
                     }
@@ -588,7 +597,7 @@ impl App {
             return;
         };
         match (chooser.request.mode, path.file_name()) {
-            (Mode::Open, _) => self.ask(Ask::Open(vec![path.to_path_buf()])),
+            (Mode::Open, _) => self.check_choice(Ask::Open(vec![path.to_path_buf()])),
             (Mode::Save, Some(name)) => {
                 chooser.take_name(name);
                 self.select_name();
@@ -655,9 +664,10 @@ impl App {
             chooser.problem = None;
         }
         let opens = chooser.opens(self.pane());
-        if let Some(menu) = &mut self.menu {
-            menu.entries = chooser.prune(std::mem::take(&mut menu.entries), opens);
-        }
+        self.menu = self.menu.take().and_then(|mut menu| {
+            menu.entries = chooser.prune(menu.entries, opens);
+            (!menu.entries.is_empty()).then_some(menu)
+        });
         self.chooser = Some(chooser);
     }
 }

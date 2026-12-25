@@ -101,6 +101,8 @@ pub fn zone(zone: &DropZone) -> Id {
         DropZone::Trash => "zone:trash".into(),
         DropZone::Tab(index) => format!("zone:tab:{index}"),
         DropZone::Bookmarks => "zone:bookmarks".into(),
+        DropZone::BookmarkRow(index) => format!("zone:bookmark:{index}"),
+        DropZone::BookmarkGap(index) => format!("zone:gap:{index}"),
     })
 }
 

@@ -149,6 +149,7 @@ impl JobSpec {
                 )
             ),
             Self::Retag { change, .. } => crate::app::tags::title(change),
+            Self::Group(group, modes) => super::ownership::title(group, modes),
             Self::Undo(record) => format!("Undo {}", record.label),
             Self::Redo(record) => format!("Redo {}", record.label),
         }

@@ -3,10 +3,12 @@ use super::dialog::{
     OpenWithDialog, RenameForm, list_row,
 };
 use super::effect::{Effect, JobSpec};
+use super::lookups::{Lookup, Next, Origin, Purpose};
 use super::message::{DropAction, OpenIn, PaneId};
 use super::opening::offered;
 use super::pane::InlineRename;
 use super::{App, Drag, Thumb, ToastKind, ids};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use zestfiles_core::apps::App as Program;
 use zestfiles_core::archive::{self, Destination, Format};
@@ -14,7 +16,7 @@ use zestfiles_core::clipboard::{Contents, Files};
 use zestfiles_core::config::Executables;
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
-use zestfiles_core::{Entry, thumbs};
+use zestfiles_core::{Entry, rename, thumbs};
 
 const THUMB_LIMIT: usize = 4000;
 
@@ -39,31 +41,23 @@ pub fn runnable(entry: &Entry) -> bool {
 }
 
 impl App {
-    pub(super) fn entries_for(&self, paths: &[PathBuf]) -> Vec<Entry> {
-        let pane = self.pane();
-        paths
-            .iter()
-            .filter_map(|path| {
-                pane.find(path)
-                    .cloned()
-                    .or_else(|| zestfiles_core::entry::read(path).ok())
-            })
-            .collect()
-    }
-
     pub fn open_paths(&mut self, paths: &[PathBuf]) {
-        if self.chooser.is_some() {
-            self.choose_paths(paths);
-            return;
-        }
-        let entries = self.entries_for(paths);
-        if let Some(entries) = self.before_opening(entries, false) {
-            self.open_entries(entries);
-        }
+        let from = Origin::pane(self.pane());
+        self.read_entries(
+            paths,
+            if self.chooser.is_some() {
+                Purpose::Choose(from)
+            } else {
+                Purpose::Open {
+                    from,
+                    agreed: false,
+                }
+            },
+        );
     }
 
-    pub(super) fn open_entries(&mut self, entries: Vec<Entry>) {
-        if self.open_inside(&entries) {
+    pub(super) fn open_entries(&mut self, entries: Vec<Entry>, from: Origin) {
+        if self.open_inside(&entries, &from) {
             return;
         }
         let (folders, files): (Vec<Entry>, Vec<Entry>) =
@@ -82,10 +76,8 @@ impl App {
                 Executables::Open => {}
             }
         }
-        let (archives, files) = self.archives_among(files);
-        self.open_files(files);
-        let folders = folders.into_iter().map(|entry| Location::Path(entry.path));
-        self.open_places(folders.chain(archives));
+        let folders = folders.into_iter().map(|entry| entry.path).collect();
+        self.sort_archives(files, Next::Open { from, folders });
     }
 
     pub(super) fn open_files(&mut self, files: Vec<Entry>) {
@@ -152,20 +144,35 @@ impl App {
                     .push(Effect::SelectText(ids::rename(id), length));
             }
             _ => {
-                let mut dialog = BulkRename {
-                    entries,
-                    form: RenameForm::default(),
-                    previews: Vec::new(),
-                    problem: None,
-                    found: Default::default(),
-                    asked: Default::default(),
-                };
-                self.dialog_control = Default::default();
-                refresh_rename(&mut dialog);
-                self.dialogs.push(Dialog::BulkRename(Box::new(dialog)));
-                self.effects.push(Effect::Focus(ids::dialog()));
+                let pane = self.pane();
+                let paths = entries.iter().map(|entry| entry.path.clone()).collect();
+                if self.env.outside.near(paths).len() == entries.len() {
+                    self.rename_several(entries, None);
+                } else if pane.lists_everything() {
+                    let known = pane.entries.iter().map(|entry| entry.path.clone());
+                    let known = known.collect();
+                    self.rename_several(entries, Some(known));
+                } else {
+                    self.look_up(Lookup::Siblings(entries));
+                }
             }
         }
+    }
+
+    pub(super) fn rename_several(&mut self, entries: Vec<Entry>, known: Option<HashSet<PathBuf>>) {
+        let mut dialog = BulkRename {
+            known,
+            entries,
+            form: RenameForm::default(),
+            previews: Vec::new(),
+            problem: None,
+            found: Default::default(),
+            asked: Default::default(),
+        };
+        self.dialog_control = Default::default();
+        refresh_rename(&mut dialog);
+        self.dialogs.push(Dialog::BulkRename(Box::new(dialog)));
+        self.effects.push(Effect::Focus(ids::dialog()));
     }
 
     pub fn finish_rename(&mut self, id: PaneId) {
@@ -233,11 +240,26 @@ impl App {
     }
 
     pub(super) fn new_item_in(&mut self, parent: PathBuf, kind: NewKind, sources: Vec<PathBuf>) {
-        let name = match kind {
-            NewKind::File => "New file.txt",
-            _ => "New folder",
-        };
-        let name = zestfiles_core::ops::free_name(&parent, name);
+        let pane = self.pane();
+        if pane.folder() == Some(&parent) && pane.lists_everything() {
+            let name = zestfiles_core::ops::free_name_among(kind.suggestion(), pane.roots());
+            self.name_new_item(parent, kind, sources, name);
+        } else {
+            self.look_up(Lookup::Name {
+                parent,
+                kind,
+                sources,
+            });
+        }
+    }
+
+    pub(super) fn name_new_item(
+        &mut self,
+        parent: PathBuf,
+        kind: NewKind,
+        sources: Vec<PathBuf>,
+        name: String,
+    ) {
         let length = match kind {
             NewKind::File => name.chars().count() - 4,
             _ => usize::MAX,
@@ -259,7 +281,6 @@ impl App {
             return;
         };
         let name = zestfiles_core::entry::display_name(&template);
-        let name = zestfiles_core::ops::free_name(&parent, &name);
         self.effects.push(Effect::NewFile {
             pane: self.pane().id,
             parent,
@@ -399,19 +420,45 @@ impl App {
     }
 
     pub fn selected_archives(&self) -> Vec<PathBuf> {
-        self.pane()
-            .selected()
+        let selected = self.pane().selected();
+        let files: Vec<PathBuf> = selected
             .into_iter()
-            .filter(|entry| !entry.is_dir() && archive::detect(&entry.path).is_some())
+            .filter(|entry| !entry.is_dir())
             .map(|entry| entry.path.clone())
+            .collect();
+        let near: HashSet<PathBuf> = self.env.outside.near(files.clone()).into_iter().collect();
+        files
+            .into_iter()
+            .filter(|path| {
+                if near.contains(path) {
+                    archive::detect(path).is_some()
+                } else {
+                    archive::is_named(path)
+                }
+            })
             .collect()
+    }
+
+    pub(super) fn first_part(&self, archive: PathBuf) -> PathBuf {
+        let volume = archive::first_volume(&archive);
+        if self.is_file(&volume) {
+            volume
+        } else {
+            archive
+        }
+    }
+
+    fn is_file(&self, path: &Path) -> bool {
+        match self.pane().find(path) {
+            Some(entry) => !entry.is_dir(),
+            None => !self.env.outside.is_remote(path) && path.is_file(),
+        }
     }
 
     pub fn extract(&mut self, archives: Vec<PathBuf>, destination: &Destination) {
         let mut first: Vec<PathBuf> = Vec::new();
         for archive in archives {
-            let volume = archive::first_volume(&archive);
-            let archive = if volume.is_file() { volume } else { archive };
+            let archive = self.first_part(archive);
             if !first.contains(&archive) {
                 first.push(archive);
             }
@@ -433,7 +480,7 @@ impl App {
         let name = match sources.as_slice() {
             [] => return,
             [one] => {
-                if one.is_dir() {
+                if self.pane().find(one).is_some_and(Entry::is_dir) {
                     zestfiles_core::entry::display_name(one)
                 } else {
                     one.file_stem()
@@ -476,7 +523,15 @@ impl App {
         let Some(first) = paths.first() else {
             return;
         };
-        let mime = zestfiles_core::mime::for_path(first).to_string();
+        let mime = if self.env.outside.is_remote(first) {
+            let name = zestfiles_core::entry::display_name(first);
+            let kind = zestfiles_core::entry::Kind::File;
+            let entry = self.pane().find(first).map(|entry| entry.mime.clone());
+            entry.unwrap_or_else(|| zestfiles_core::mime::for_name(&name, kind))
+        } else {
+            zestfiles_core::mime::for_path(first)
+        }
+        .to_string();
         self.dialogs.push(Dialog::OpenWith(OpenWithDialog {
             selected: self.first_choice(&mime),
             paths,
@@ -640,7 +695,7 @@ impl App {
             if !self.config.view.remote_thumbnails
                 && pane
                     .folder()
-                    .is_some_and(zestfiles_core::network::is_remote)
+                    .is_some_and(|folder| self.env.outside.is_remote(folder))
             {
                 continue;
             }
@@ -681,13 +736,16 @@ impl App {
                 if !known
                     && !entry.is_dir()
                     && (1..=limit).contains(&entry.size)
-                    && (self.config.view.remote_thumbnails
-                        || !zestfiles_core::network::is_remote(&entry.path))
                     && self.env.thumbnailer.supports(&entry.mime)
                 {
                     wanted.push((entry.clone(), thumbs::Size::Normal));
                 }
             }
+        }
+        if !self.config.view.remote_thumbnails {
+            let paths = wanted.iter().map(|(entry, _)| entry.path.clone()).collect();
+            let near: HashSet<PathBuf> = self.env.outside.near(paths).into_iter().collect();
+            wanted.retain(|(entry, _)| near.contains(&entry.path));
         }
         for (entry, _) in &wanted {
             self.thumbs.insert(entry.path.clone(), Thumb::Waiting);
@@ -707,12 +765,13 @@ impl App {
 }
 
 pub(super) fn refresh_rename(dialog: &mut BulkRename) {
-    match zestfiles_core::rename::preview_with(
-        &dialog.entries,
-        &[dialog.form.rule()],
-        dialog.form.part,
-        &dialog.found,
-    ) {
+    let (entries, rules) = (&dialog.entries, [dialog.form.rule()]);
+    let (part, found) = (dialog.form.part, &dialog.found);
+    let previews = match &dialog.known {
+        Some(known) => rename::preview_among(known, entries, &rules, part, found),
+        None => rename::preview_with(entries, &rules, part, found),
+    };
+    match previews {
         Ok(previews) => {
             dialog.previews = previews;
             dialog.problem = None;

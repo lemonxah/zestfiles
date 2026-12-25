@@ -29,6 +29,7 @@ pub fn seek(seek: Seek, env: &Env, emit: &Emit) {
         }
     };
     if let Area::Folder(root) = &area {
+        env.outside.visit(root);
         tell(PaneMessage::Finder(FinderMessage::Place(
             generation,
             is_writable(root),
@@ -58,6 +59,9 @@ fn check(recheck: &Recheck, env: &Env) -> Result<(Vec<PathBuf>, Vec<Hit>), Error
             &recheck.control,
         )
     };
+    if let Area::Folder(root) = &recheck.area {
+        env.outside.visit(root);
+    }
     let mut asked = recheck.shown.clone();
     let mut hits = look(asked.clone(), Vec::new())?;
     let missed = hits.len() < asked.len();

@@ -230,6 +230,7 @@ impl App {
             pane: id,
             generation: pane.generation,
             paths,
+            remote: self.config.view.remote_thumbnails,
             control: pane.control.clone(),
         };
         self.effects.push(effect);

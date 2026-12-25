@@ -174,8 +174,8 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a> {
                 page.toggle(
                     text(
                         "view.remote-thumbnails",
-                        "Thumbnails on network folders",
-                        "Files are read over the network"
+                        "Thumbnails, item counts, tags and media columns on network folders",
+                        "They are read over the network"
                     ),
                     view.remote_thumbnails,
                     |config, on| config.view.remote_thumbnails = on,
