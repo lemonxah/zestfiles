@@ -11,7 +11,7 @@ A file browser for Wayland, written in Rust with iced. The interface is small, s
 - Trash shared with other programs, on every disk, with restore
 - Archives: look inside, extract, and create zip, 7z and tar files
 - Search by name or contents, with regular expressions and filters for type, size and date
-- Renaming many files at once: replace text, insert, remove, number, date, change case and templates
+- Renaming many files at once: replace text, insert, remove, number, date, change case and templates, with the date of photos and the tags of music
 - Drag and drop, and a clipboard shared with other programs
 - Drives: mount, unmount, eject and unlock encrypted disks
 - Network: SMB, SFTP, NFS, FTP, FTPS and WebDAV servers, and phones with MTP
@@ -60,7 +60,7 @@ zestfiles starts other programs for some tasks. Without them only that task is m
 | `udisksctl`, `lsblk` | udisks2, util-linux | udisks2, util-linux | Drives |
 | `pdftoppm`, `pdfinfo` | poppler | poppler-utils | Thumbnails and details of PDF files |
 | `rsvg-convert` | librsvg | librsvg2-bin | Thumbnails of SVG files |
-| `ffprobe` | ffmpeg | ffmpeg | Details of audio and video |
+| `ffprobe` | ffmpeg | ffmpeg | Details of audio and video, renaming music by its tags |
 | `git` | git | git | Git status |
 | `avahi-browse` | avahi | avahi-utils | Finding servers on the local network |
 | `notify-send` | libnotify | libnotify-bin | Notifications for long jobs |
@@ -96,6 +96,7 @@ The location bar takes the same locations. `Ctrl+L` starts editing it, and it co
 | --- | --- |
 | Double click | Open. A single click with `single-click = true` |
 | Middle click on a folder | Open in a new tab, or in a new window with `middle-click-opens-tab = false` |
+| Middle click on Back, Forward, Up or Home in the toolbar | Open the target in a new tab behind the present one, or in a new window with `middle-click-opens-tab = false` |
 | Right click | Context menu |
 | Drag on empty space | Select items inside the frame |
 | `Ctrl` click, `Shift` click | Add one item, add everything up to the item |
@@ -103,6 +104,30 @@ The location bar takes the same locations. `Ctrl+L` starts editing it, and it co
 | Back and forward buttons | Back and forward |
 
 Dropping files moves them on the same disk and copies them to another disk or the network. Hold `Shift` to move, `Ctrl` to copy, and `Ctrl+Shift` or `Alt` to link. With `ask-on-drop = true`, a menu asks when no key is held.
+
+### Main menu
+
+New folder, New file, Paste, Add bookmark, Open terminal here and Properties in the menu of the toolbar are for the open folder, also when items are selected. In the trash the menu has Empty trash in their place.
+
+### Renaming
+
+`F2` with more than one selected item opens a window that shows the old and new names. Nothing is renamed while a name is taken, is used twice or cannot be made. `Ctrl+Z` brings the old names back.
+
+"Insert date" can use the last change, the creation, today or the date a photo was taken. "Template" makes the whole name out of text and these fields:
+
+| Field | Value |
+| --- | --- |
+| `{name}`, `{ext}` | Old name without extension, old extension |
+| `{n}`, `{n:3}` | Number of the item, filled up with zeros to 3 digits |
+| `{date}` | Date of the last change |
+| `{parent}` | Name of the folder |
+| `{taken}` | Date a photo was taken |
+| `{title}`, `{artist}`, `{album}` | Tags of music. `/` becomes `-` |
+| `{track}`, `{track:2}` | Track number, filled up with zeros to 2 digits |
+
+The date taken is `DateTimeOriginal` of the EXIF data, then `DateTimeDigitized` (called CreateDate by some programs), then the last change. The list says which names use one of the other dates. Photos larger than 64 MiB and photos that take longer than 10 seconds to read use the last change. EXIF data is read from JPEG, TIFF, HEIF, PNG and WebP files and from raw files that are based on TIFF.
+
+Tags are read with `ffprobe`. A file without the tag is shown as a problem.
 
 ### Shortcuts
 
@@ -447,7 +472,7 @@ The network section also lists network entries of `/etc/fstab`, mounted network 
 
 ## Default file browser
 
-`just install` prints this command, which makes programs open folders with zestfiles:
+"Use zestfiles" under Behaviour in the preferences makes programs open folders with zestfiles. The row shows which program opens them now. The button is off when `zestfiles.desktop` is not installed, and when a list for one desktop, such as `~/.config/hyprland-mimeapps.list`, names another program, because that list is read first. This command does the same as the button:
 
 ```sh
 xdg-mime default zestfiles.desktop inode/directory
@@ -459,7 +484,7 @@ xdg-mime default zestfiles.desktop inode/directory
 just install-service
 ```
 
-This adds a file to `~/.local/share/dbus-1/services`, which comes before those of other file browsers. The bus reads it at the next login. `just uninstall-service` removes it.
+This adds a file to `~/.local/share/dbus-1/services`, which comes before those of other file browsers. The bus reads it at the next login. `just uninstall-service` removes it. The preferences show which program answers now, which one the bus starts, and the command that changes it. They do not run the command.
 
 The service starts when it is called, opens a window for each call, and ends after 60 seconds without one. The windows stay open. The bus must know the Wayland display, which most desktops arrange. If no window opens, run this when the compositor starts:
 
