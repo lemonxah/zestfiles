@@ -181,9 +181,15 @@ impl Test {
 fn glob(pattern: &str) -> Option<GlobMatcher> {
     let mut text = String::with_capacity(pattern.len());
     let mut class: Option<usize> = None;
+    let mut escaped = false;
+    let mut starred = false;
     for letter in pattern.chars() {
+        let plain = std::mem::take(&mut escaped);
+        let repeated = std::mem::replace(&mut starred, letter == '*' && !plain && class.is_none());
         match (letter, class) {
-            ('*', None) if text.ends_with('*') && !text.ends_with("\\*") => continue,
+            (_, None) if plain => {}
+            ('\\', None) => escaped = true,
+            ('*', None) if repeated => continue,
             ('{' | '}', None) => {
                 text.push('[');
                 text.push(letter);
@@ -466,6 +472,21 @@ mod tests {
         };
         session::save(&file, &stored).unwrap();
         assert_eq!(load_session(&file), stored);
+    }
+
+    #[test]
+    fn escaped_letters_of_a_pattern_are_plain() {
+        for (pattern, name) in [
+            ("\\{a\\}", "{a}"),
+            ("\\[x\\]", "[x]"),
+            ("a\\*b", "a*b"),
+            ("{a}[[]", "{a}["),
+            ("\\\\*", "\\x"),
+        ] {
+            let glob = glob(pattern).unwrap();
+            assert!(glob.is_match(name), "{pattern}");
+            assert!(!glob.is_match("axb"), "{pattern}");
+        }
     }
 
     #[test]
