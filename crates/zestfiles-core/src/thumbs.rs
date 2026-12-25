@@ -1782,7 +1782,7 @@ mod tests {
         };
         let mut marked = plain[..33].to_vec();
         marked.extend(text(b"tEXt", b"Thumb::URI\0file:///a"));
-        marked.extend(text(b"iTXt", b"Thumb::MTime\0\x01\0de\0x\012"));
+        marked.extend(text(b"iTXt", b"Thumb::MTime\0\x01\0de\0x\x0012"));
         marked.extend(text(b"zTXt", b"Thumb::MTime\0\0x"));
         marked.extend(&plain[33..]);
         let encoded = |format: ImageFormat| {
