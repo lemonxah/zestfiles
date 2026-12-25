@@ -26,7 +26,7 @@ use zestfiles_core::config::Config;
 use zestfiles_core::devices::{Device, DeviceKind};
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
-use zestfiles_core::network::{Host, Protocol, Support};
+use zestfiles_core::network::{Host, Protocol, Server, Support};
 use zestfiles_core::places::{Bookmark, write_bookmarks};
 use zestfiles_core::rename::{Case, Part, Place};
 
@@ -1402,6 +1402,32 @@ fn only_its_own_server_ends_a_connection() {
     assert!(closed(&screen));
     assert!(saves_password(&screen));
     assert_eq!(screen.app.config.servers[0].uri, "smb://server/films");
+}
+
+#[test]
+fn a_server_is_remembered_once() {
+    let mut screen = busy_connect_dialog();
+    let server = |name: &str, uri: &str| Server {
+        name: name.into(),
+        uri: uri.into(),
+    };
+    screen.app.config.servers = vec![
+        server("Old", "smb://server/films"),
+        server("Other", "sftp://other/"),
+    ];
+    let path = screen.path("Music");
+    screen.send(Message::Loaded(Loaded::Connected {
+        uri: "smb://server/films".into(),
+        open: OpenIn::Here,
+        path,
+    }));
+    assert_eq!(
+        screen.app.config.servers,
+        [
+            server("Other", "sftp://other/"),
+            server("", "smb://server/films")
+        ]
+    );
 }
 
 #[test]

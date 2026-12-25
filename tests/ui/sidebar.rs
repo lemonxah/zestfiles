@@ -1277,7 +1277,18 @@ fn the_network_is_searched_again_from_the_title() {
     );
     assert!(screen.is_shown(&ids::discover()));
 
-    screen.app.sidebar.discovering = true;
+    screen.app.discover();
+    screen.app.discover();
+    let searches = |effect: &Effect| matches!(effect, Effect::Discover);
+    assert_eq!(
+        screen
+            .app
+            .take_effects()
+            .into_iter()
+            .filter(searches)
+            .count(),
+        1
+    );
     assert!(!screen.is_shown(&ids::discover()));
     assert_eq!(labels(&mut screen), ["Network", "Connect to server"]);
     let title = at(&mut screen, "Network");

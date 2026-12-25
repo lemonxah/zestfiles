@@ -81,6 +81,22 @@ fn a_start_without_a_display_says_so() {
 }
 
 #[test]
+fn a_service_without_a_session_bus_says_so() {
+    let place = Place::new("service");
+    for argument in ["--service", "--portal"] {
+        let output = place
+            .command(&[argument])
+            .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/bus")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let text = String::from_utf8(output.stderr).unwrap();
+        let known = "zestfiles: The session bus cannot be used: ";
+        assert!(text.starts_with(known), "{text}");
+    }
+}
+
+#[test]
 fn a_second_start_hands_its_folder_to_the_open_window() {
     let place = Place::new("tab");
     let (_window, received) = place.window();
