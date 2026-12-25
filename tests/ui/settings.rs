@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use zestfiles::app::dialog::{Dialog, DialogMessage, Preferences, PreferencesPage, Properties};
-use zestfiles::app::effect::{Effect, Emit, Runtime};
+use zestfiles::app::effect::{Edited, Effect, Emit, Runtime};
 use zestfiles::app::ids;
 use zestfiles::app::menus::{GROUPS, SORTS};
 use zestfiles::app::message::{Loaded, Message};
@@ -1211,10 +1211,14 @@ fn many_changes_are_written_once() {
     let emit: Emit = Arc::new(move |message| store.lock().unwrap().push(message));
     let mut runtime = Runtime::new(env.clone(), emit);
     runtime.save_delay = Duration::from_secs(3600);
-    let mut config = plain();
+    let mut config = Config::default();
     for size in 16..200 {
+        let before = config.clone();
         config.view.icon_size = size;
-        runtime.run(Effect::SaveConfig(Box::new(config.clone())));
+        runtime.run(Effect::SaveConfig(Box::new(Edited {
+            before,
+            config: config.clone(),
+        })));
     }
     assert!(!env.config_file.exists());
     runtime.finish();

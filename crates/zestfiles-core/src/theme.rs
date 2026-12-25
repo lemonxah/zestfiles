@@ -1,6 +1,6 @@
-use crate::{Error, IoContext, Result};
+use crate::common::read_settings;
+use crate::{Error, Result};
 use std::collections::BTreeSet;
-use std::io;
 use std::path::{Path, PathBuf};
 use toml::{Table, Value};
 
@@ -272,19 +272,18 @@ fn find(name: &str, folder: &Path) -> Result<Option<Theme>> {
         )));
     }
     let file = folder.join(format!("{name}.toml"));
-    match std::fs::read(&file) {
-        Ok(bytes) => {
+    match read_settings(&file)? {
+        Some(bytes) => {
             let text = String::from_utf8(bytes).map_err(|_| {
                 Error::Invalid(format!("Theme \"{name}\": the file is not UTF-8 text"))
             })?;
             parse(name, &text).map(Some)
         }
-        Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(match name {
+        None => Ok(match name {
             "dark" => Some(Theme::dark()),
             "light" => Some(Theme::light()),
             _ => None,
         }),
-        Err(source) => Err(source).at(&file),
     }
 }
 
@@ -556,6 +555,11 @@ mod tests {
         let folder = tempdir().unwrap();
         fs::create_dir(folder.path().join("folder.toml")).unwrap();
         fs::write(folder.path().join("bytes.toml"), b"name = \"\xff\"").unwrap();
+        std::os::unix::fs::symlink("/dev/zero", folder.path().join("endless.toml")).unwrap();
+        assert!(matches!(
+            load("endless", folder.path()),
+            Err(Error::Io { .. })
+        ));
         assert!(matches!(
             load("folder", folder.path()),
             Err(Error::Io { .. })

@@ -63,7 +63,7 @@ pub mod windows;
 use crate::ui::icons::Icons;
 use crate::ui::style::Style;
 use dialog::Dialog;
-use effect::{Effect, Env, JobSpec, next_id};
+use effect::{Edited, Effect, Env, JobSpec, next_id};
 use iced::keyboard::Modifiers;
 use iced::{Point, Size};
 use jobs::Job;
@@ -221,6 +221,7 @@ pub struct App {
     pub folder_icons: folder_icon::FolderIcons,
     dialog_control: Control,
     saving: Option<Config>,
+    stored: Config,
     pub lookups: Vec<Waiting>,
     pub window: Size,
     cleaning: cleaning::Cleaning,
@@ -303,6 +304,7 @@ impl App {
             folder_icons: folder_icon::FolderIcons::default(),
             dialog_control: Control::default(),
             saving: None,
+            stored: config.clone(),
             lookups: Vec::new(),
             focused: true,
             modifiers: Modifiers::empty(),
@@ -948,8 +950,11 @@ impl App {
             return;
         }
         self.saving = Some(self.config.clone());
-        self.effects
-            .push(Effect::SaveConfig(Box::new(self.config.clone())));
+        let before = std::mem::replace(&mut self.stored, self.config.clone());
+        self.effects.push(Effect::SaveConfig(Box::new(Edited {
+            before,
+            config: self.config.clone(),
+        })));
     }
 
     pub fn change_config(&mut self, change: impl FnOnce(&mut Config)) {

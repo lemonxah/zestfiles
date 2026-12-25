@@ -392,6 +392,7 @@ impl App {
             }
             Loaded::Config(Ok(_)) if self.saving.is_some() => {}
             Loaded::Config(Ok((config, warnings))) => {
+                self.stored = (*config).clone();
                 self.configure(*config, false);
                 for warning in warnings {
                     self.toast(ToastKind::Error, warning);

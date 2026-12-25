@@ -1,18 +1,24 @@
-use crate::support::{Screen, plain, sample, write};
+use crate::support::{PATIENCE, Screen, plain, sample, test_env, write};
 use iced::Color;
-use zestfiles_core::config::{Config, ViewMode};
+use std::path::Path;
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use zestfiles::app::effect::{Edited, Effect, Emit, Env, Runtime};
+use zestfiles::app::message::{Loaded, Message};
+use zestfiles_core::config::{self, Config, ViewMode};
 use zestfiles_core::theme::Theme;
 
 fn ready() -> Screen {
     let screen = Screen::with(plain(), sample);
-    zestfiles_core::config::save(&screen.app.env.config_file, &screen.app.config).unwrap();
+    config::save(&screen.app.env.config_file, &screen.app.config).unwrap();
     screen
 }
 
 fn change(screen: &Screen, edit: impl FnOnce(&mut Config)) {
     let mut config = screen.app.config.clone();
     edit(&mut config);
-    zestfiles_core::config::save(&screen.app.env.config_file, &config).unwrap();
+    config::save(&screen.app.env.config_file, &config).unwrap();
 }
 
 #[test]
@@ -128,7 +134,91 @@ fn a_new_shortcut_works_at_once() {
 fn changes_made_in_the_window_are_saved() {
     let mut screen = ready();
     screen.key("ctrl+h");
-    let (saved, warnings) = zestfiles_core::config::load(&screen.app.env.config_file).unwrap();
+    let (saved, warnings) = config::load(&screen.app.env.config_file).unwrap();
     assert!(saved.view.show_hidden);
     assert!(warnings.is_empty());
+}
+
+#[test]
+fn saving_keeps_what_was_written_into_the_file_by_hand() {
+    let mut screen = ready();
+    let file = screen.app.env.config_file.clone();
+    let text = std::fs::read_to_string(&file).unwrap();
+    let text = format!("# mine\n{text}\n[behaviour]\nsingle-click = true # by hand\n");
+    write(&file, &text);
+    screen.key("ctrl+h");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.starts_with("# mine\n"), "{text}");
+    assert!(text.contains("single-click = true # by hand"), "{text}");
+    assert!(text.contains("show-hidden = true"), "{text}");
+    assert!(screen.app.config.view.show_hidden);
+    assert!(screen.app.config.behaviour.single_click);
+}
+
+fn runtime(root: &Path) -> (Arc<Env>, Runtime, Receiver<Message>) {
+    let env = Arc::new(test_env(root));
+    let (sender, receiver) = channel();
+    let sender = Mutex::new(sender);
+    let emit: Emit = Arc::new(move |message| {
+        let _ = sender.lock().unwrap().send(message);
+    });
+    let mut runtime = Runtime::new(env.clone(), emit);
+    runtime.save_delay = Duration::ZERO;
+    (env, runtime, receiver)
+}
+
+fn hidden(shown: bool, single: bool) -> Config {
+    let mut config = Config::default();
+    config.view.show_hidden = shown;
+    config.behaviour.single_click = single;
+    config
+}
+
+fn save(runtime: &mut Runtime, messages: &Receiver<Message>, from: &Config, to: &Config) -> bool {
+    runtime.run(Effect::SaveConfig(Box::new(Edited {
+        before: from.clone(),
+        config: to.clone(),
+    })));
+    loop {
+        if let Message::Loaded(Loaded::ConfigSaved(_, result)) =
+            messages.recv_timeout(PATIENCE).unwrap()
+        {
+            return result.is_ok();
+        }
+    }
+}
+
+#[test]
+fn a_change_that_is_taken_back_leaves_the_file_as_it_was() {
+    let folder = tempfile::TempDir::with_prefix("zestfiles-ui-").unwrap();
+    let (env, mut runtime, messages) = runtime(folder.path());
+    let (before, after) = (hidden(false, false), hidden(true, false));
+    assert!(save(&mut runtime, &messages, &before, &after));
+    assert_eq!(config::load(&env.config_file).unwrap().0, after);
+    assert!(save(&mut runtime, &messages, &after, &before));
+    assert_eq!(config::load(&env.config_file).unwrap().0, before);
+
+    runtime.save_delay = Duration::from_secs(3600);
+    for (from, to) in [(&before, &after), (&after, &before), (&before, &after)] {
+        runtime.run(Effect::SaveConfig(Box::new(Edited {
+            before: from.clone(),
+            config: to.clone(),
+        })));
+    }
+    runtime.finish();
+    assert_eq!(config::load(&env.config_file).unwrap().0, after);
+}
+
+#[test]
+fn a_change_that_could_not_be_saved_is_saved_with_the_next_one() {
+    let folder = tempfile::TempDir::with_prefix("zestfiles-ui-").unwrap();
+    let (env, mut runtime, messages) = runtime(folder.path());
+    write(&env.config_file, "[view\n");
+    let (first, second) = (hidden(true, false), hidden(true, true));
+    assert!(!save(&mut runtime, &messages, &Config::default(), &first));
+    write(&env.config_file, "[view]\nicon-size = 48\n");
+    assert!(save(&mut runtime, &messages, &first, &second));
+    let mut expected = second;
+    expected.view.icon_size = 48;
+    assert_eq!(config::load(&env.config_file).unwrap().0, expected);
 }

@@ -1,6 +1,8 @@
 use crate::entry::display_name;
 use std::ffi::OsString;
-use std::io;
+use std::fs::OpenOptions;
+use std::io::{self, Read};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
@@ -71,6 +73,33 @@ impl<T> IoContext<T> for rustix::io::Result<T> {
 pub fn is_writable(path: impl AsRef<Path>) -> bool {
     use rustix::fs::{Access, access};
     access(path.as_ref(), Access::WRITE_OK).is_ok()
+}
+
+const SETTINGS_LIMIT: u64 = 4 << 20;
+
+pub(crate) fn read_settings(file: &Path) -> Result<Option<Vec<u8>>> {
+    let mut options = OpenOptions::new();
+    let input = match options.read(true).custom_flags(libc::O_NONBLOCK).open(file) {
+        Ok(input) => input,
+        Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => return Err(source).at(file),
+    };
+    if !input.metadata().at(file)?.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a file")).at(file);
+    }
+    let mut bytes = Vec::new();
+    input
+        .take(SETTINGS_LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .at(file)?;
+    if bytes.len() as u64 > SETTINGS_LIMIT {
+        return Err(Error::Invalid(format!(
+            "{} is larger than {} MiB",
+            file.display(),
+            SETTINGS_LIMIT >> 20
+        )));
+    }
+    Ok(Some(bytes))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

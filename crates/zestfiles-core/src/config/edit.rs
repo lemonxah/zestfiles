@@ -1,21 +1,23 @@
-use super::{Config, read};
+use super::{Config, merge, read};
 use crate::{Error, Result};
 use toml::{Table, Value};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, TableLike};
 
-pub fn update(text: &str, config: &Config) -> Result<String> {
+pub fn update(text: &str, base: Option<&Config>, config: &Config) -> Result<(String, Config)> {
     let raw: Table = toml::from_str(text).map_err(|error| {
         Error::Invalid(read::describe_syntax(text, error.span(), error.message()))
     })?;
     let mut document: DocumentMut = text.parse().map_err(|error: toml_edit::TomlError| {
         Error::Invalid(read::describe_syntax(text, error.span(), error.message()))
     })?;
-    let mut wanted = config.clone();
-    wanted.normalise();
-    let wanted = table(&wanted)?;
+    let mut wanted = table(&normal(config))?;
     let current = table(&read::config(raw.clone()).0)?;
+    if let Some(base) = base {
+        wanted = merge::tables(&table(&normal(base))?, &wanted, &current);
+    }
+    let stored = read::config(wanted.clone()).0;
     if wanted == current {
-        return Ok(text.to_string());
+        return Ok((text.to_string(), stored));
     }
     keep_header(&mut document);
     let raw = Value::Table(raw);
@@ -55,7 +57,13 @@ pub fn update(text: &str, config: &Config) -> Result<String> {
             });
         }
     }
-    Ok(document.to_string())
+    Ok((document.to_string(), stored))
+}
+
+fn normal(config: &Config) -> Config {
+    let mut config = config.clone();
+    config.normalise();
+    config
 }
 
 pub fn example(config: &Config) -> Result<String> {

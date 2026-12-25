@@ -1,21 +1,25 @@
 mod edit;
+mod merge;
 mod read;
 mod store;
 
 use crate::actions::Action;
+use crate::common::read_settings;
 use crate::format::{DateStyle, Units};
 use crate::network::Server;
 use crate::tags::Tags;
 use crate::view::{GroupKey, Sort, SortKey};
-use crate::{Error, IoContext, Result};
+use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::io;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 pub(crate) use read::describe_syntax;
 pub(crate) use store::write_atomic;
+
+const ATTEMPTS: usize = 5;
 
 pub const ICON_SIZE: RangeInclusive<u32> = 16..=256;
 pub const FONT_SIZE: RangeInclusive<f32> = 8.0..=32.0;
@@ -566,12 +570,8 @@ pub fn parse(text: &str) -> (Config, Vec<String>) {
 }
 
 pub fn load(file: &Path) -> Result<(Config, Vec<String>)> {
-    let bytes = match std::fs::read(file) {
-        Ok(bytes) => bytes,
-        Err(source) if source.kind() == io::ErrorKind::NotFound => {
-            return Ok((Config::default(), Vec::new()));
-        }
-        Err(source) => return Err(source).at(file),
+    let Some(bytes) = read_settings(file)? else {
+        return Ok((Config::default(), Vec::new()));
     };
     match std::str::from_utf8(&bytes) {
         Ok(text) => try_parse(text),
@@ -587,22 +587,42 @@ fn describe_bytes(bytes: &[u8], error: &std::str::Utf8Error) -> String {
 }
 
 pub fn save(file: &Path, config: &Config) -> Result<()> {
-    let refuse =
-        |problem: String| Error::Invalid(format!("{} was not changed: {problem}", file.display()));
-    let old = match std::fs::read(file) {
-        Ok(bytes) => Some(
-            String::from_utf8(bytes)
-                .map_err(|error| refuse(describe_bytes(error.as_bytes(), &error.utf8_error())))?,
-        ),
-        Err(source) if source.kind() == io::ErrorKind::NotFound => None,
-        Err(source) => return Err(source).at(file),
-    };
-    let new = edit::update(old.as_deref().unwrap_or_default(), config)
-        .map_err(|error| refuse(error.to_string()))?;
-    if old.as_ref() == Some(&new) {
-        return Ok(());
+    write(file, None, config).map(drop)
+}
+
+pub fn save_changes(file: &Path, base: &Config, config: &Config) -> Result<Config> {
+    write(file, Some(base), config)
+}
+
+fn write(file: &Path, base: Option<&Config>, config: &Config) -> Result<Config> {
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+    for _ in 0..ATTEMPTS {
+        let old = read_settings(file)?;
+        let (new, stored) =
+            updated(old.as_deref(), base, config).map_err(|problem| refused(file, &problem))?;
+        let unchanged = || read_settings(file).is_ok_and(|now| now == old);
+        if old.as_deref() == Some(new.as_bytes())
+            || store::write_if(file, new.as_bytes(), unchanged)?
+        {
+            return Ok(stored);
+        }
     }
-    write_atomic(file, new.as_bytes())
+    Err(refused(file, "another program writes to it"))
+}
+
+fn refused(file: &Path, problem: &str) -> Error {
+    Error::Invalid(format!("{} was not changed: {problem}", file.display()))
+}
+
+fn updated(
+    old: Option<&[u8]>,
+    base: Option<&Config>,
+    config: &Config,
+) -> std::result::Result<(String, Config), String> {
+    let old = old.unwrap_or_default();
+    let text = std::str::from_utf8(old).map_err(|error| describe_bytes(old, &error))?;
+    edit::update(text, base, config).map_err(|error| error.to_string())
 }
 
 pub fn example() -> String {
@@ -821,11 +841,11 @@ uri = "sftp://web"
     }
 
     fn update(text: &str, config: &Config) -> String {
-        let new = edit::update(text, config).unwrap();
+        let new = edit::update(text, None, config).unwrap().0;
         let mut expected = config.clone();
         expected.normalise();
         assert_eq!(parse(&new).0, expected, "{new}");
-        assert_eq!(edit::update(&new, config).unwrap(), new);
+        assert_eq!(edit::update(&new, None, config).unwrap().0, new);
         new
     }
 
@@ -1398,10 +1418,13 @@ uri = "sftp://web"
             "# only a comment",
             "\r\n[view]\r\nmode = \"icons\"\r\n",
         ] {
-            assert_eq!(edit::update(text, &parse(text).0).unwrap(), text);
+            assert_eq!(edit::update(text, None, &parse(text).0).unwrap().0, text);
         }
         let broken = "[view]\nicon-size = \"big\"\nmode = \"x\"\nfoo = 1\n[keys]\ncopy = 5\n";
-        assert_eq!(edit::update(broken, &parse(broken).0).unwrap(), broken);
+        assert_eq!(
+            edit::update(broken, None, &parse(broken).0).unwrap().0,
+            broken
+        );
     }
 
     #[test]
@@ -1815,6 +1838,217 @@ uri = "sftp://web"
                 .ends_with("permission denied")
         );
         assert!(save(&file, &changed()).is_err());
+    }
+
+    const EDITED: &str = r##"# mine
+[appearance]
+theme = "light" # by hand
+font-size = 14
+
+[view]
+icon-size = 48 # by hand
+
+[interface]
+hidden-places = ["Music", "Videos"]
+
+[keys]
+copy = ["F9"]
+
+[[servers]]
+name = "nas"
+uri = "smb://nas/films"
+
+[[servers]]
+name = "by hand"
+uri = "sftp://web"
+"##;
+
+    fn before_the_edit() -> Config {
+        let server = |name: &str, uri: &str| Server {
+            name: name.into(),
+            uri: uri.into(),
+        };
+        let mut config = Config::default();
+        config.interface.hidden_places = vec!["Music".into()];
+        config.servers = vec![
+            server("nas", "smb://nas/films"),
+            server("old", "ftp://old/"),
+        ];
+        config
+    }
+
+    #[test]
+    fn saving_keeps_what_the_user_wrote_in_the_meantime() {
+        let folder = tempdir().unwrap();
+        let file = folder.path().join("config.toml");
+        fs::write(&file, EDITED).unwrap();
+        let base = before_the_edit();
+        let mut wanted = base.clone();
+        wanted.view.show_hidden = true;
+        wanted.appearance.font_size = 18.0;
+        wanted.interface.hidden_places.push("Public".into());
+        wanted.keys.insert("paste".into(), vec!["F10".into()]);
+        wanted.servers[0].uri = "smb://nas/music".into();
+        wanted.servers.push(Server {
+            name: "new".into(),
+            uri: "nfs://new/".into(),
+        });
+        let stored = save_changes(&file, &base, &wanted).unwrap();
+        assert_eq!(load(&file).unwrap(), (stored.clone(), Vec::new()));
+
+        assert_eq!(stored.appearance.theme, "light");
+        assert_eq!(stored.appearance.font_size, 18.0);
+        assert_eq!(stored.view.icon_size, 48);
+        assert!(stored.view.show_hidden);
+        assert_eq!(
+            stored.interface.hidden_places,
+            ["Music", "Public", "Videos"]
+        );
+        assert_eq!(stored.keys["copy"], ["F9"]);
+        assert_eq!(stored.keys["paste"], ["F10"]);
+        let servers: Vec<(&str, &str)> = stored
+            .servers
+            .iter()
+            .map(|server| (server.name.as_str(), server.uri.as_str()))
+            .collect();
+        assert_eq!(
+            servers,
+            [
+                ("nas", "smb://nas/music"),
+                ("new", "nfs://new/"),
+                ("by hand", "sftp://web"),
+            ]
+        );
+        let text = fs::read_to_string(&file).unwrap();
+        for kept in [
+            "# mine\n",
+            "theme = \"light\" # by hand\n",
+            "icon-size = 48 # by hand\n",
+        ] {
+            assert!(text.contains(kept), "{text}");
+        }
+    }
+
+    #[test]
+    fn saving_removes_only_what_the_window_removed() {
+        let folder = tempdir().unwrap();
+        let file = folder.path().join("config.toml");
+        fs::write(&file, EDITED).unwrap();
+        let mut base = before_the_edit();
+        base.keys.insert("copy".into(), vec!["F8".into()]);
+        base.appearance.radius = Some(3.0);
+        let mut wanted = base.clone();
+        wanted.appearance.radius = None;
+        wanted.keys.clear();
+        wanted.servers.remove(0);
+        wanted.interface.hidden_places.clear();
+        let stored = save_changes(&file, &base, &wanted).unwrap();
+        assert_eq!(stored.appearance.radius, None);
+        assert!(stored.keys.is_empty());
+        assert_eq!(stored.interface.hidden_places, ["Videos"]);
+        assert_eq!(stored.servers.len(), 1);
+        assert_eq!(stored.servers[0].name, "by hand");
+        assert_eq!(load(&file).unwrap().0, stored);
+
+        fs::write(&file, EDITED).unwrap();
+        let same = save_changes(&file, &base, &base).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), EDITED);
+        assert_eq!(same, load(&file).unwrap().0);
+    }
+
+    #[test]
+    fn a_list_changed_on_both_sides_keeps_both_changes() {
+        let tag = |name: &str, colour: &str| Tag {
+            name: name.into(),
+            colour: Colour::parse(colour).unwrap(),
+        };
+        let tags = |list: &[(&str, &str)]| {
+            let list = list.iter().map(|(name, colour)| tag(name, colour));
+            Config {
+                tags: Tags(list.collect()),
+                ..Config::default()
+            }
+        };
+        let folder = tempdir().unwrap();
+        let file = folder.path().join("config.toml");
+        let base = tags(&[("a", "red"), ("b", "red"), ("c", "red"), ("d", "red")]);
+        save(
+            &file,
+            &tags(&[("d", "blue"), ("a", "blue"), ("b", "red"), ("e", "red")]),
+        )
+        .unwrap();
+        let wanted = tags(&[("a", "green"), ("b", "green"), ("c", "red"), ("d", "red")]);
+        let stored = save_changes(&file, &base, &wanted).unwrap();
+        let expected = tags(&[("a", "green"), ("b", "green"), ("d", "blue"), ("e", "red")]);
+        assert_eq!(stored.tags, expected.tags);
+        assert_eq!(load(&file).unwrap().0.tags, expected.tags);
+    }
+
+    #[test]
+    fn windows_that_save_together_keep_all_changes() {
+        let folder = tempdir().unwrap();
+        let file = folder.path().join("config.toml");
+        fs::write(&file, COMMENTED).unwrap();
+        let base = commented();
+        std::thread::scope(|scope| {
+            for index in 0..12 {
+                let (file, base) = (&file, &base);
+                scope.spawn(move || {
+                    let mut wanted = base.clone();
+                    wanted
+                        .keys
+                        .insert(format!("command-{index}"), vec![format!("F{}", index + 1)]);
+                    save_changes(file, base, &wanted).unwrap();
+                });
+            }
+        });
+        let keys = toml::from_str::<Table>(&fs::read_to_string(&file).unwrap()).unwrap();
+        let keys = keys["keys"].as_table().unwrap();
+        assert!((0..12).all(|index| keys.contains_key(&format!("command-{index}"))));
+    }
+
+    #[test]
+    fn a_file_that_changes_during_the_write_is_kept() {
+        let folder = tempdir().unwrap();
+        let file = folder.path().join("config.toml");
+        fs::write(&file, "old").unwrap();
+        let written = store::write_if(&file, b"new", || {
+            fs::write(&file, "by hand").unwrap();
+            false
+        });
+        assert!(!written.unwrap());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "by hand");
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
+        assert!(store::write_if(&file, b"new", || true).unwrap());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "new");
+    }
+
+    #[test]
+    fn only_a_small_plain_file_is_read() {
+        let folder = tempdir().unwrap();
+        let file = folder.path().join("config.toml");
+        let refused = |reason: &str| {
+            let problem = load(&file).unwrap_err().to_string();
+            assert!(problem.ends_with(reason), "{problem}");
+            let problem = save(&file, &changed()).unwrap_err().to_string();
+            assert!(problem.ends_with(reason), "{problem}");
+        };
+        symlink("/dev/zero", &file).unwrap();
+        refused("config.toml: not a file");
+        fs::remove_file(&file).unwrap();
+        rustix::fs::mknodat(
+            rustix::fs::CWD,
+            &file,
+            rustix::fs::FileType::Fifo,
+            rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+            0,
+        )
+        .unwrap();
+        refused("config.toml: not a file");
+        fs::remove_file(&file).unwrap();
+        fs::File::create(&file).unwrap().set_len(5 << 20).unwrap();
+        refused("config.toml is larger than 4 MiB");
+        assert_eq!(fs::metadata(&file).unwrap().len(), 5 << 20);
     }
 
     #[test]

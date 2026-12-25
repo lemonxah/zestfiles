@@ -291,7 +291,7 @@ pub enum Effect {
     },
     ClearClipboard,
     LoadConfig,
-    SaveConfig(Box<Config>),
+    SaveConfig(Box<Edited>),
     LoadTheme(String),
     LoadIcons(String),
     LoadApps,
@@ -408,10 +408,41 @@ impl Env {
 
 pub type Emit = Arc<dyn Fn(Message) + Send + Sync>;
 
+#[derive(Clone, Debug)]
+pub struct Edited {
+    pub before: Config,
+    pub config: Config,
+}
+
 #[derive(Default)]
 struct SaveQueue {
-    next: Option<(Box<Config>, Instant)>,
+    due: Option<Instant>,
+    edited: Option<Edited>,
     running: bool,
+}
+
+impl SaveQueue {
+    fn add(&mut self, edited: Edited, due: Instant) {
+        self.due = Some(due);
+        self.edited = Some(match self.edited.take() {
+            Some(known) if known.config == edited.before => Edited {
+                before: known.before,
+                config: edited.config,
+            },
+            _ => edited,
+        });
+    }
+
+    fn take(&mut self) -> Option<Edited> {
+        self.due.take().and(self.edited.clone())
+    }
+
+    fn wrote(&mut self, config: &Config) {
+        self.edited = self.edited.take().filter(|_| self.due.is_some());
+        if let Some(edited) = &mut self.edited {
+            edited.before = config.clone();
+        }
+    }
 }
 
 #[derive(Default)]
@@ -424,17 +455,33 @@ struct Saver {
 impl Saver {
     fn write(&self, file: &Path, emit: &Emit) {
         let _writing = lock(&self.writing);
-        let next = lock(&self.queue).next.take();
-        if let Some((config, _)) = next {
-            let result = config::save(file, &config).map_err(Failure::from);
-            emit(Message::Loaded(Loaded::ConfigSaved(config, result)));
+        let Some(Edited { before, config }) = lock(&self.queue).take() else {
+            return;
+        };
+        let result = config::save_changes(file, &before, &config);
+        if result.is_ok() {
+            lock(&self.queue).wrote(&config);
+        }
+        let (stored, result) = match result {
+            Ok(stored) => (Some(stored).filter(|stored| *stored != config), Ok(())),
+            Err(error) => (None, Err(Failure::from(error))),
+        };
+        emit(Message::Loaded(Loaded::ConfigSaved(
+            Box::new(config),
+            result,
+        )));
+        if let Some(stored) = stored {
+            emit(Message::Loaded(Loaded::Config(Ok((
+                Box::new(stored),
+                Vec::new(),
+            )))));
         }
     }
 
     fn work(&self, file: &Path, emit: &Emit) {
         loop {
             let mut queue = lock(&self.queue);
-            let Some((_, due)) = &queue.next else {
+            let Some(due) = queue.due else {
                 queue.running = false;
                 return;
             };
@@ -742,7 +789,7 @@ impl Runtime {
                 awake.want(what);
                 self.background(move || awake.apply(&env.buses.system));
             }
-            Effect::SaveConfig(config) => self.save_config(config),
+            Effect::SaveConfig(edited) => self.save_config(*edited),
             Effect::LoadConfig => {
                 let (saver, env, emit) = self.saving();
                 self.background(move || saver.load(&env.config_file, &emit));
@@ -759,9 +806,9 @@ impl Runtime {
         (self.saver.clone(), self.env.clone(), self.emit.clone())
     }
 
-    fn save_config(&self, config: Box<Config>) {
+    fn save_config(&self, edited: Edited) {
         let mut queue = lock(&self.saver.queue);
-        queue.next = Some((config, Instant::now() + self.save_delay));
+        queue.add(edited, Instant::now() + self.save_delay);
         if std::mem::replace(&mut queue.running, true) {
             return;
         }
@@ -1762,9 +1809,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
                     saved(Err(error));
                     Vec::new()
                 });
-                if let Ok(text) = std::fs::read_to_string(env.home.join(".ssh/config")) {
-                    hosts.extend(network::ssh_hosts(&text));
-                }
+                hosts.extend(network::ssh_hosts(&network::ssh_config(&env.home)));
                 loaded(Loaded::Hosts(hosts));
             } else {
                 loaded(Loaded::Hosts(Vec::new()));

@@ -179,6 +179,9 @@ impl Screen {
         files(&env.home);
         let start = start(&env.home);
         let env = Arc::new(start.env(env));
+        if start.choose.is_none() && !env.config_file.exists() {
+            zestfiles_core::config::save(&env.config_file, &config).unwrap();
+        }
         let session = session(&env.home);
         let (sender, receiver) = channel();
         let sender = Mutex::new(sender);
