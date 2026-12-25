@@ -453,7 +453,13 @@ fn only_names_of_the_program_are_leftovers() {
         assert!(!found.must_return && found.original.is_some());
     }
     let staging = folder.join(".zestfiles-1a2b-18f3a-0");
+    fs::write(&staging, "a file of an older version").unwrap();
+    assert_eq!(leftover(&staging), None);
+    fs::remove_file(&staging).unwrap();
     fs::create_dir(&staging).unwrap();
+    fs::write(staging.join("mine"), "a folder of an older version").unwrap();
+    assert_eq!(leftover(&staging), None);
+    fs::create_dir(staging.join("files")).unwrap();
     assert!(leftover(&staging).unwrap().original.is_none());
     let old = folder.join(".album.zestfiles-old");
     fs::create_dir(&old).unwrap();

@@ -89,6 +89,10 @@ fn without_number(name: &[u8]) -> Option<&OsStr> {
     (digits > 0 && !rest.is_empty()).then(|| OsStr::from_bytes(rest))
 }
 
+fn is_folder(path: &Path) -> bool {
+    lstat(path).is_ok_and(|found| found.is_dir())
+}
+
 fn named(path: &Path) -> Option<Leftover> {
     let name = path.file_name()?;
     let folder = path.parent()?;
@@ -100,7 +104,7 @@ fn named(path: &Path) -> Option<Leftover> {
         })
     };
     if name.to_str().is_some_and(is_staging) {
-        return known(None, false);
+        return known(None, false).filter(|_| is_folder(&path.join("files")));
     }
     let bytes = name.as_bytes().strip_prefix(b".")?;
     let original = |suffix: &str| {
