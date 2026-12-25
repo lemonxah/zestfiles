@@ -310,6 +310,77 @@ fn a_late_answer_of_a_bulk_rename_does_not_replace_a_newer_selection() {
 }
 
 #[test]
+fn a_reload_keeps_the_place_and_the_selection_of_the_other_pane() {
+    let mut screen = Screen::with(plain(), |home| {
+        sample(home);
+        for number in 0..300 {
+            write(home.join(format!("many/file {number}.txt")), "");
+        }
+    });
+    let many = screen.path("many");
+    screen.go(many.clone());
+    screen.command(Command::SelectAll);
+    screen.command(Command::SplitView);
+    assert_eq!(here(&screen), many);
+    let id = screen.app.pane().id;
+    let viewport = screen.app.pane().viewport;
+    let offset = 200.0;
+    screen.send(Message::Pane(
+        id,
+        PaneMessage::Scrolled { offset, viewport },
+    ));
+    screen.command(Command::Reload);
+    assert!((screen.app.pane().offset - offset).abs() < 1.0);
+    assert!(screen.selected().is_empty());
+    holds(&screen, &["alpha.txt"], false);
+    screen.command(Command::Paste);
+    assert_eq!(screen.selected(), ["alpha.txt"]);
+    let other = screen.app.tab().other().expect("the other pane");
+    assert_eq!(other.len(), 301);
+    assert_eq!(other.every_selected().len(), 300);
+}
+
+#[test]
+fn a_renamed_file_that_replaces_another_is_listed_once() {
+    let mut screen = Screen::with(details(), nested);
+    toggle(&mut screen, "one");
+    let (from, to) = (screen.path("one/a.txt"), screen.path("one/z.txt"));
+    std::fs::rename(&from, &to).unwrap();
+    screen.hold_back(|effect| matches!(effect, Effect::Branch { .. }));
+    let moved = Change::Moved { from, to };
+    screen.send(Message::Loaded(Loaded::BulkRenamed(Ok(vec![moved]))));
+    assert!(!screen.held.is_empty());
+    let names = screen.names();
+    assert_eq!(names.iter().filter(|name| *name == "z.txt").count(), 1);
+    assert!(!names.contains(&"a.txt".to_string()));
+}
+
+#[test]
+fn a_menu_closes_when_the_window_gets_another_size() {
+    let mut screen = Screen::new();
+    screen.menu_on("alpha.txt");
+    assert!(screen.app.menu.is_some());
+    let size = screen.window();
+    screen.resize(size.width - 300.0, size.height - 200.0);
+    assert!(screen.app.menu.is_none());
+}
+
+#[test]
+fn escape_forgets_cut_files_but_no_copied_ones() {
+    for cut in [false, true] {
+        let mut screen = Screen::new();
+        screen.select(&["alpha.txt"]);
+        screen.command(if cut { Command::Cut } else { Command::Copy });
+        assert!(screen.app.clipboard.is_some());
+        screen.key("escape");
+        assert!(screen.selected().is_empty() && screen.app.clipboard.is_some());
+        screen.key("escape");
+        assert_eq!(screen.app.clipboard.is_none(), cut);
+        assert_eq!(screen.app.env.clipboard.lock().unwrap().is_none(), cut);
+    }
+}
+
+#[test]
 fn old_and_unwanted_answers_about_levels_are_dropped() {
     let mut screen = Screen::with(details(), nested);
     toggle(&mut screen, "one");
