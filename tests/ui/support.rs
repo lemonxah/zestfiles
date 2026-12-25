@@ -710,3 +710,34 @@ impl Screen {
         ));
     }
 }
+
+impl Screen {
+    pub fn has_focus(&mut self, id: &iced::widget::Id) -> bool {
+        let id = id.clone();
+        self.find_all(move |candidate| match candidate {
+            Candidate::Focusable {
+                id: Some(known),
+                state,
+                ..
+            } => Some(*known == id && state.is_focused()),
+            _ => None,
+        })
+        .contains(&true)
+    }
+
+    pub fn colours(&mut self, area: Rectangle) -> Vec<iced::Color> {
+        let file = self.folder.path().join("colours.png");
+        self.picture(&file);
+        let picture = image::open(&file).unwrap().to_rgba8();
+        let (left, top) = (area.x.max(0.0) as u32, area.y.max(0.0) as u32);
+        let right = ((area.x + area.width).ceil() as u32).min(picture.width());
+        let bottom = ((area.y + area.height).ceil() as u32).min(picture.height());
+        (top..bottom)
+            .flat_map(|y| (left..right).map(move |x| (x, y)))
+            .map(|(x, y)| {
+                let [red, green, blue, _] = picture.get_pixel(x, y).0;
+                iced::Color::from_rgb8(red, green, blue)
+            })
+            .collect()
+    }
+}

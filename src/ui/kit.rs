@@ -77,6 +77,7 @@ pub fn symbol<'a>(name: &str, size: f32, colour: Color) -> Element<'a> {
         Some(handle) => svg(handle)
             .width(size)
             .height(size)
+            .opacity(colour.a)
             .style(move |_, _| svg::Style {
                 color: Some(colour),
             })

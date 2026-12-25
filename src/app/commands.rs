@@ -270,7 +270,7 @@ impl App {
         } else {
             0.0
         };
-        let origin = Point::new(sidebar, super::TOOLBAR_HEIGHT);
+        let origin = Point::new(sidebar, self.top_height());
         let pane = self.pane();
         pane.selection
             .cursor()
@@ -429,6 +429,20 @@ impl App {
                 id,
                 super::message::PaneMessage::CompletionStep(by),
             ));
+            return;
+        }
+        if let Some(edit) = &self.pane().location_edit
+            && *key == Key::Named(Named::Tab)
+            && !modifiers.control()
+        {
+            let picked = edit.completions.get(edit.highlighted.unwrap_or(0));
+            if let Some(text) = picked.cloned() {
+                let id = self.pane().id;
+                self.handle(Message::Pane(
+                    id,
+                    super::message::PaneMessage::CompletionPicked(text),
+                ));
+            }
             return;
         }
         let now = Instant::now();

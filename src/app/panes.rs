@@ -1,13 +1,15 @@
 use super::effect::Effect;
 use super::menu::Menu;
 use super::message::{Message, OpenIn, PaneId, PaneMessage};
-use super::pane::{LocationEdit, SearchState, Status, default_zoom, zoom_step};
+use super::pane::{LocationEdit, SearchForm, SearchState, Status, default_zoom, zoom_step};
 use super::{App, Drag, ToastKind, ids};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use zestfiles_core::Control;
 use zestfiles_core::config::{ColumnWidth, ViewMode};
+use zestfiles_core::format::parse_size;
 use zestfiles_core::nav::{Input, Location, parse_input};
+use zestfiles_core::search::Query;
 use zestfiles_core::session::FolderView;
 use zestfiles_core::view::SortKey;
 
@@ -60,8 +62,11 @@ impl App {
     pub fn navigate(&mut self, id: PaneId, location: Location) {
         let came_from = self.find_pane(id).and_then(|pane| {
             let folder = pane.folder()?;
-            let up = folder.parent()? == location.path()?;
-            up.then(|| folder.to_path_buf())
+            let above = location.path()?;
+            folder
+                .ancestors()
+                .find(|inner| inner.parent() == Some(above))
+                .map(Path::to_path_buf)
         });
         self.leave(id);
         if let Some(pane) = self.find_pane_mut(id) {
@@ -313,6 +318,15 @@ impl App {
         self.effects.push(Effect::SelectText(id, usize::MAX));
     }
 
+    pub(super) fn leave_other_addresses(&mut self) {
+        let current = self.pane().id;
+        for pane in self.tabs.iter_mut().flat_map(|tab| &mut tab.panes) {
+            if pane.id != current {
+                pane.location_edit = None;
+            }
+        }
+    }
+
     pub fn open_search(&mut self) {
         let hidden = self.config.view.show_hidden;
         let pane = self.pane_mut();
@@ -435,9 +449,7 @@ impl App {
                     entry.width = width.clamp(40.0, 1200.0);
                 }
             }
-            PaneMessage::ResizeColumnDone => self
-                .effects
-                .push(Effect::SaveConfig(Box::new(self.config.clone()))),
+            PaneMessage::ResizeColumnDone => self.save_config(),
             PaneMessage::ToggleColumn(column) => {
                 self.menu = None;
                 self.change_config(|config| {
@@ -548,8 +560,7 @@ impl App {
             }
             PaneMessage::CompletionPicked(text) => {
                 self.pane_message(id, PaneMessage::LocationEdited(text));
-                self.effects
-                    .push(Effect::SelectText(ids::location(id), usize::MAX));
+                self.effects.push(Effect::Focus(ids::location(id)));
             }
             PaneMessage::RenameEdited(text) => {
                 if let Some(rename) = self.find_pane_mut(id).and_then(|pane| pane.rename.as_mut()) {
@@ -564,18 +575,51 @@ impl App {
             }
             PaneMessage::SearchEdited(query) => {
                 if let Some(pane) = self.find_pane_mut(id) {
-                    let empty = query.text.is_empty() && !filters(&query);
-                    let had = pane
-                        .search
-                        .as_ref()
-                        .is_some_and(|search| search.running || search.found > 0);
+                    let searches = |query: &Query| !query.text.is_empty() || filters(query);
+                    let before = pane.search.take().unwrap_or_default();
+                    let load = searches(&query) || searches(&before.query);
                     pane.search = Some(SearchState {
                         query: *query,
+                        form: before.form,
                         ..SearchState::default()
                     });
-                    if !empty || had {
+                    if load {
                         self.load(id);
                     }
+                }
+            }
+            PaneMessage::SearchForm(form) => {
+                let Some(search) = self.find_pane_mut(id).and_then(|pane| pane.search.as_mut())
+                else {
+                    return;
+                };
+                let mut query = search.query.clone();
+                query.min_size = parse_size(&form.least);
+                query.max_size = parse_size(&form.most);
+                if form.period != search.form.period {
+                    (query.modified_after, query.modified_before) =
+                        form.period.limits(SystemTime::now());
+                }
+                search.form = *form;
+                if query != search.query {
+                    self.pane_message(id, PaneMessage::SearchEdited(Box::new(query)));
+                }
+            }
+            PaneMessage::SearchReset => {
+                let hidden = self.config.view.show_hidden;
+                if let Some(search) = self.find_pane_mut(id).and_then(|pane| pane.search.as_mut()) {
+                    search.form = SearchForm {
+                        open: search.form.open,
+                        ..SearchForm::default()
+                    };
+                    let query = Query {
+                        text: search.query.text.clone(),
+                        contents: search.query.contents,
+                        recursive: search.query.recursive,
+                        hidden,
+                        ..Query::default()
+                    };
+                    self.pane_message(id, PaneMessage::SearchEdited(Box::new(query)));
                 }
             }
             PaneMessage::SearchClosed => {
@@ -730,7 +774,7 @@ impl App {
     }
 }
 
-pub fn filters(query: &zestfiles_core::search::Query) -> bool {
+pub fn filters(query: &Query) -> bool {
     query.kind != Default::default()
         || query.min_size.is_some()
         || query.max_size.is_some()

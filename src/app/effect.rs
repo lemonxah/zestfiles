@@ -291,6 +291,13 @@ pub struct Runtime {
     pending: Arc<(Mutex<usize>, Condvar)>,
     watcher: Arc<Mutex<Option<Watcher>>>,
     thumbs: Arc<ThumbQueue>,
+    settings: Arc<InOrder>,
+}
+
+#[derive(Default)]
+struct InOrder {
+    turn: Mutex<()>,
+    waiting: Mutex<VecDeque<Effect>>,
 }
 
 struct Pending(Arc<(Mutex<usize>, Condvar)>);
@@ -327,6 +334,7 @@ impl Runtime {
             pending: Arc::default(),
             watcher: Arc::new(Mutex::new(watcher)),
             thumbs: Arc::default(),
+            settings: Arc::default(),
         }
     }
 
@@ -362,6 +370,20 @@ impl Runtime {
             Effect::Watch(paths) => {
                 let watcher = self.watcher.clone();
                 self.background(move || watch(&watcher, &paths));
+            }
+            effect @ (Effect::SaveConfig(_) | Effect::LoadConfig) => {
+                let env = self.env.clone();
+                let emit = self.emit.clone();
+                let watcher = self.watcher.clone();
+                let settings = self.settings.clone();
+                lock(&settings.waiting).push_back(effect);
+                self.background(move || {
+                    let _turn = lock(&settings.turn);
+                    let next = lock(&settings.waiting).pop_front();
+                    if let Some(effect) = next {
+                        work(effect, &env, &emit, &watcher);
+                    }
+                });
             }
             effect => {
                 let env = self.env.clone();

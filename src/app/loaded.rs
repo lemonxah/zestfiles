@@ -198,6 +198,7 @@ impl App {
         let mut folders = Vec::new();
         for path in paths {
             if *path == self.env.config_file {
+                self.config_newer = false;
                 self.effects.push(Effect::LoadConfig);
             } else if *path == theme_file {
                 self.effects
@@ -260,6 +261,7 @@ impl App {
     pub(super) fn loaded(&mut self, loaded: Loaded) {
         match loaded {
             Loaded::Changed(paths) => self.changed(&paths),
+            Loaded::Config(_) if self.config_newer => {}
             Loaded::Config(Ok((config, warnings))) => {
                 self.configure(*config, false);
                 for warning in warnings {

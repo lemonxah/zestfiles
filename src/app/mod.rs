@@ -12,10 +12,11 @@ pub mod menu;
 pub mod menus;
 pub mod message;
 pub mod pane;
-mod panes;
+pub mod panes;
 pub mod pointer;
 mod sidebar;
 mod tabs;
+pub mod toolbar;
 
 use crate::ui::icons::Icons;
 use crate::ui::style::Style;
@@ -158,6 +159,7 @@ pub struct App {
     thumbs_stale: bool,
     scroll_stale: bool,
     session_stale: bool,
+    config_newer: bool,
     pub closing: bool,
     effects: Vec<Effect>,
 }
@@ -212,6 +214,7 @@ impl App {
             thumbs_stale: true,
             scroll_stale: false,
             session_stale: false,
+            config_newer: false,
             closing: false,
             effects: Vec::new(),
             env,
@@ -525,6 +528,7 @@ impl App {
         if self.closing {
             return;
         }
+        self.leave_other_addresses();
         self.refresh_preview();
         if std::mem::take(&mut self.thumbs_stale) {
             self.request_thumbnails();
@@ -570,6 +574,7 @@ impl App {
 
     fn menu_message(&mut self, message: MenuMessage) {
         match message {
+            MenuMessage::Open(menu) => self.menu = Some(menu),
             MenuMessage::Close => self.menu = None,
             MenuMessage::Hover(path) => {
                 if let Some(menu) = &mut self.menu {
@@ -653,8 +658,14 @@ impl App {
         }
         self.thumbs_stale = true;
         if save {
-            self.effects.push(Effect::SaveConfig(Box::new(config)));
+            self.save_config();
         }
+    }
+
+    fn save_config(&mut self) {
+        self.config_newer = true;
+        self.effects
+            .push(Effect::SaveConfig(Box::new(self.config.clone())));
     }
 
     pub fn change_config(&mut self, change: impl FnOnce(&mut Config)) {

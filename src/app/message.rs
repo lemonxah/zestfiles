@@ -1,5 +1,6 @@
 use crate::app::dialog::DialogMessage;
 use crate::app::menu::MenuMessage;
+use crate::app::pane::SearchForm;
 use crate::ui::pointer::Pointer;
 use iced::keyboard::{Key, Modifiers};
 use iced::{Point, Rectangle, Size};
@@ -149,6 +150,8 @@ pub enum PaneMessage {
     RenameSubmitted,
     RenameClosed,
     SearchEdited(Box<Query>),
+    SearchForm(Box<SearchForm>),
+    SearchReset,
     SearchClosed,
     SearchHits(Generation, Vec<Hit>),
     SearchDone(Generation, Result<usize, Failure>),
