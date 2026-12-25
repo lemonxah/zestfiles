@@ -2,7 +2,7 @@ use crate::app::message::Message;
 use crate::app::{App, STATUS_HEIGHT, Toast, ToastKind};
 use crate::ui::kit::{self, Element, Look, nothing, panel};
 use crate::ui::{jobs, shorten};
-use iced::widget::{Id, container, keyed_column, opaque, row};
+use iced::widget::{Id, column, container, keyed_column, opaque, row};
 use iced::{Alignment, Length, Padding};
 
 const MARGIN: f32 = 12.0;
@@ -57,35 +57,53 @@ fn card<'a>(app: &'a App, toast: &'a Toast, lines: usize) -> Element<'a> {
         ToastKind::Success => ("success", style.success),
         ToastKind::Error => ("error", style.danger),
     };
-    let label = toast.action.as_ref().map_or(0.0, |(label, _)| {
-        label.chars().count() as f32 * style.size * 0.65 + 32.0
-    });
-    let beside = 2.0 * MARGIN + style.size * 2.2 + 48.0 + label;
+    let buttons: Vec<(&str, Message)> = [
+        (&toast.action, Message::ToastAction(toast.id)),
+        (&toast.other, Message::ToastOther(toast.id)),
+    ]
+    .into_iter()
+    .filter_map(|(action, message)| Some((action.as_ref()?.0.as_str(), message)))
+    .collect();
+    let labels: f32 = buttons
+        .iter()
+        .map(|(label, _)| label.chars().count() as f32 * style.size * 0.65 + 32.0)
+        .sum();
+    let around = 2.0 * MARGIN + style.size * 2.2 + 48.0;
+    let under = buttons.len() > 1 && app.window.width - around - labels < style.size * 12.0;
+    let beside = if under { around } else { around + labels };
     let widest = (style.size * 24.0)
         .min(app.window.width - beside)
         .max(style.size * 4.0);
-    let action = match &toast.action {
-        Some((label, _)) => container(
-            kit::text_button(
-                style,
-                label.as_str(),
-                Look::Outlined,
-                Some(Message::ToastAction(toast.id)),
-            )
-            .padding([4, 10]),
+    let actions = |space: Padding| -> Element<'a> {
+        if buttons.is_empty() {
+            return nothing();
+        }
+        container(
+            row(buttons.iter().map(|(label, message)| {
+                kit::text_button(style, *label, Look::Outlined, Some(message.clone()))
+                    .padding([4, 10])
+                    .into()
+            }))
+            .spacing(8),
         )
-        .padding(Padding::ZERO.left(12))
-        .into(),
-        None => nothing(),
+        .padding(space)
+        .into()
+    };
+    let text = container(shorten::name(style, toast.text.as_str()).lines(lines))
+        .max_width(widest)
+        .padding(Padding::ZERO.left(10));
+    let content: Element<'a> = if under {
+        column![text, actions(Padding::ZERO.left(10).top(6))].into()
+    } else {
+        row![text, actions(Padding::ZERO.left(12))]
+            .align_y(Alignment::Center)
+            .into()
     };
     opaque(
         container(
             row![
                 kit::symbol(symbol, style.size * 1.2, colour),
-                container(shorten::name(style, toast.text.as_str()).lines(lines))
-                    .max_width(widest)
-                    .padding(Padding::ZERO.left(10)),
-                action,
+                content,
                 container(kit::symbol_button(
                     style,
                     "window-close",

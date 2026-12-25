@@ -139,6 +139,16 @@ pub enum Executables {
     Open,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OnConnect {
+    Nothing,
+    #[default]
+    Show,
+    Mount,
+    Open,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Section {
@@ -211,6 +221,7 @@ pub struct Behaviour {
     pub open_extracted: bool,
     pub ask_on_drop: bool,
     pub notify_after_seconds: u64,
+    pub on_connect: OnConnect,
 }
 
 impl Default for Behaviour {
@@ -227,6 +238,7 @@ impl Default for Behaviour {
             open_extracted: false,
             ask_on_drop: false,
             notify_after_seconds: 10,
+            on_connect: OnConnect::Show,
         }
     }
 }
@@ -568,6 +580,7 @@ uri = "sftp://web"
                 open_extracted: true,
                 ask_on_drop: true,
                 notify_after_seconds: 3,
+                on_connect: OnConnect::Mount,
             },
             view: View {
                 mode: ViewMode::Details,

@@ -211,7 +211,8 @@ fn fields(config: &Config) -> Vec<(String, String)> {
             middle_click_opens_tab,
             open_extracted,
             ask_on_drop,
-            notify_after_seconds
+            notify_after_seconds,
+            on_connect
         }
     );
     fields!(list, "view.", &config.view, View {
@@ -265,7 +266,7 @@ fn second(screen: &mut Screen, name: &str) {
         "view.group" => GROUPS.len(),
         "view.thumbnail-limit-mb" => 8,
         "behaviour.notify-after-seconds" => 7,
-        "view.date-style" => 4,
+        "view.date-style" | "behaviour.on-connect" => 4,
         "behaviour.start-in" => 2,
         _ => 3,
     };
@@ -361,6 +362,7 @@ const CONTROLS: &[(PreferencesPage, &str, Use)] = &[
         "behaviour.open-extracted",
         toggle,
     ),
+    (PreferencesPage::Behaviour, "behaviour.on-connect", second),
     (
         PreferencesPage::Behaviour,
         "behaviour.notify-after-seconds",

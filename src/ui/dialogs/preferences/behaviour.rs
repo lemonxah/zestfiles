@@ -2,7 +2,7 @@ use super::page::{Page, named, text};
 use crate::app::ids;
 use crate::ui::kit::{self, Element};
 use iced::widget::column;
-use zestfiles_core::config::{Executables, StartIn};
+use zestfiles_core::config::{Executables, OnConnect, StartIn};
 use zestfiles_core::format::count;
 
 const DELAYS: [u64; 7] = [0, 5, 10, 30, 60, 300, 1800];
@@ -125,6 +125,20 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a> {
                     |config, seconds| config.behaviour.notify_after_seconds = seconds,
                 ),
             ],
+        ),
+        page.group(
+            "Drives",
+            vec![page.pick(
+                text("behaviour.on-connect", "When a drive is connected", ""),
+                vec![
+                    named(OnConnect::Show, "Offer to open it"),
+                    named(OnConnect::Mount, "Mount it"),
+                    named(OnConnect::Open, "Mount and open it"),
+                    named(OnConnect::Nothing, "Do nothing"),
+                ],
+                behaviour.on_connect,
+                |config, action| config.behaviour.on_connect = action,
+            )],
         ),
     ]
     .into()

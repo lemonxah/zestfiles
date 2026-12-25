@@ -20,6 +20,7 @@ use zestfiles::app::message::{DragMessage, DropZone, Message};
 use zestfiles::app::{App, Start, ids};
 use zestfiles::shell;
 use zestfiles::ui;
+use zestfiles_core::arrivals::Arrivals;
 use zestfiles_core::config::Config;
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
@@ -87,6 +88,7 @@ pub fn test_env(root: &Path) -> Env {
             cache: root.join("cache/thumbnails"),
             programs: Vec::new(),
         }),
+        arrivals: Arrivals::within(&root.join("devices")),
         system: false,
         clipboard: Arc::new(Mutex::new(None)),
         home,
@@ -102,15 +104,37 @@ impl Screen {
         Self::start(config, Session::default(), files, |_| Start::default())
     }
 
+    pub fn with_env(
+        config: Config,
+        files: impl FnOnce(&Path),
+        change: impl FnOnce(&mut Env),
+    ) -> Self {
+        Self::start_in(config, Session::default(), files, change, |_| {
+            Start::default()
+        })
+    }
+
     pub fn start(
         config: Config,
         session: Session,
         files: impl FnOnce(&Path),
         start: impl FnOnce(&Path) -> Start,
     ) -> Self {
+        Self::start_in(config, session, files, |_| {}, start)
+    }
+
+    pub fn start_in(
+        config: Config,
+        session: Session,
+        files: impl FnOnce(&Path),
+        change: impl FnOnce(&mut Env),
+        start: impl FnOnce(&Path) -> Start,
+    ) -> Self {
         let folder = TempDir::with_prefix("zestfiles-ui-").unwrap();
         let root = std::fs::canonicalize(folder.path()).unwrap();
-        let env = Arc::new(test_env(&root));
+        let mut env = test_env(&root);
+        change(&mut env);
+        let env = Arc::new(env);
         files(&env.home);
         let start = start(&env.home);
         let (sender, receiver) = channel();

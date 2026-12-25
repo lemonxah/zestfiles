@@ -323,7 +323,7 @@ impl App {
                 self.sidebar.trash_empty = trash_empty;
             }
             Loaded::MissingPlaces(missing) => self.sidebar.missing = missing,
-            Loaded::Devices(devices) => self.sidebar.devices = devices,
+            Loaded::Devices(devices) => self.devices_loaded(devices),
             Loaded::Shares(shares) => self.sidebar.shares = shares,
             Loaded::Hosts(hosts) => {
                 self.sidebar.hosts = hosts;

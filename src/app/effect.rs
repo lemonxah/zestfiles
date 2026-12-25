@@ -1,4 +1,5 @@
 use crate::app::dialog::{DialogMessage, Facts, Folders, ModeChange};
+use crate::app::drives::{self, DriveTask};
 use crate::app::message::{
     DropAction, DropZone, Dropped, Failure, Generation, JobDone, JobId, JobMessage, Listing,
     Loaded, Message, OpenIn, PaneId, PaneMessage,
@@ -16,6 +17,7 @@ use std::time::{Duration, Instant};
 use zestfiles_core::actions::Action;
 use zestfiles_core::apps::Apps;
 use zestfiles_core::archive::{self, Compression, Destination};
+use zestfiles_core::arrivals::Arrivals;
 use zestfiles_core::clipboard::{self, Contents, Files};
 use zestfiles_core::config::{self, Config};
 use zestfiles_core::devices::{self, Device};
@@ -234,6 +236,7 @@ pub enum Effect {
         title: String,
         text: String,
     },
+    Drives(DriveTask),
 }
 
 #[derive(Clone, Debug)]
@@ -249,6 +252,7 @@ pub struct Env {
     pub templates: PathBuf,
     pub trash: Trash,
     pub thumbnailer: Arc<Thumbnailer>,
+    pub arrivals: Arrivals,
     pub system: bool,
     pub clipboard: Arc<Mutex<Option<Contents>>>,
 }
@@ -271,6 +275,7 @@ impl Env {
             templates,
             trash: Trash::system(),
             thumbnailer: Arc::new(Thumbnailer::system()),
+            arrivals: Arrivals::system(),
             system: true,
             clipboard: Arc::default(),
             home,
@@ -1235,7 +1240,9 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         }
         Effect::LoadDevices => {
             if env.system {
-                let devices = devices::list(&Control::default()).unwrap_or_default();
+                let Ok(devices) = devices::list(&Control::default()) else {
+                    return;
+                };
                 loaded(Loaded::Devices(
                     devices
                         .into_iter()
@@ -1447,6 +1454,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
                 result.map_err(Failure::from),
             )));
         }
+        Effect::Drives(task) => drives::work(task, env, emit),
         Effect::Notify { title, text } => {
             if env.system {
                 let _ = process::spawn_detached(

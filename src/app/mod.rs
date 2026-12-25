@@ -1,6 +1,7 @@
 pub mod commands;
 pub mod dialog;
 mod dialogs;
+pub mod drives;
 pub mod effect;
 pub mod files;
 pub mod ids;
@@ -82,6 +83,7 @@ pub struct Toast {
     pub kind: ToastKind,
     pub text: String,
     pub action: Option<(String, Message)>,
+    pub other: Option<(String, Message)>,
     pub expires: Instant,
 }
 
@@ -120,6 +122,7 @@ pub struct Sidebar {
     pub trash_empty: bool,
     pub trash_items: Option<usize>,
     pub devices: Vec<(Device, Option<Usage>)>,
+    pub drives: drives::Drives,
     pub shares: Vec<Share>,
     pub hosts: Vec<Host>,
     pub support: Vec<Support>,
@@ -394,6 +397,7 @@ impl App {
             kind,
             text,
             action,
+            other: None,
             expires: self.now + Duration::from_secs(seconds),
         });
     }
@@ -573,6 +577,14 @@ impl App {
                     self.handle(message);
                 }
             }
+            Message::ToastOther(id) => {
+                if let Some(position) = self.toasts.iter().position(|toast| toast.id == id)
+                    && let Some((_, message)) = self.toasts.remove(position).other
+                {
+                    self.handle(message);
+                }
+            }
+            Message::Drives(message) => self.drive_message(message),
             Message::Configure(config) => self.configure(*config, true),
             Message::Loaded(loaded) => self.loaded(loaded),
         }

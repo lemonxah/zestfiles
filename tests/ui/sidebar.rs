@@ -45,6 +45,7 @@ fn device(name: &str, kind: DeviceKind) -> Device {
         ejectable: false,
         locked: false,
         system: false,
+        uuid: String::new(),
     }
 }
 

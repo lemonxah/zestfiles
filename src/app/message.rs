@@ -1,4 +1,5 @@
 use crate::app::dialog::DialogMessage;
+use crate::app::drives::DriveMessage;
 use crate::app::menu::MenuMessage;
 use crate::app::pane::SearchForm;
 use crate::ui::pointer::Pointer;
@@ -108,6 +109,8 @@ pub enum Message {
     Drag(DragMessage),
     CloseToast(u64),
     ToastAction(u64),
+    ToastOther(u64),
+    Drives(DriveMessage),
     Configure(Box<Config>),
     Loaded(Loaded),
 }

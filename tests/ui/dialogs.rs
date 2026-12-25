@@ -959,6 +959,7 @@ fn locked_drive() -> Device {
         ejectable: true,
         locked: true,
         system: false,
+        uuid: String::new(),
     }
 }
 

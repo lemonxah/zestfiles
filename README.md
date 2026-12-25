@@ -239,6 +239,7 @@ uri = "smb://media/films"
 | `open-extracted` | `false` | Open the folder after extracting an archive |
 | `ask-on-drop` | `false` | Ask whether to move, copy or link on every drop without a key |
 | `notify-after-seconds` | `10` | Send a notification for jobs that took at least this long when the window has no focus. 0 turns it off |
+| `on-connect` | `"show"` | What happens with a drive that is connected while a window is open: `nothing`, `show` for a message with buttons to open and mount it, `mount`, or `open` to mount it and open it in a new tab. See [Drives](#drives) |
 
 ### `[view]`
 
@@ -426,6 +427,15 @@ Open windows follow changes of these without a restart:
 - the icon theme and the GTK settings that name it
 - bookmarks, drives and mounted network folders
 - the folders that are open
+
+## Drives
+
+A drive that is connected while a window is open is announced with a message that has buttons to open and to mount it. The setting `on-connect` changes this. With several windows, one of them does it, the one with the focus if there is one. Every volume of the drive is mounted. These are only announced, also when `on-connect` is `mount` or `open`:
+
+- encrypted volumes
+- drives with the udev property `UDISKS_AUTO=0`
+
+Volumes with the udev property `UDISKS_IGNORE=1`, internal disks, disk images and drives that were connected before the window opened are not announced. Phones are noticed when the window gets the focus.
 
 ## Network
 

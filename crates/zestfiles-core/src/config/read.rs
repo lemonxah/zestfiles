@@ -471,6 +471,7 @@ fn behaviour(behaviour: &mut Behaviour) -> impl FnOnce(&mut Fields) {
             &mut behaviour.notify_after_seconds,
             whole(0..=i64::MAX as u64),
         );
+        fields.read("on-connect", &mut behaviour.on_connect, choice);
     }
 }
 

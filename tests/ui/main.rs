@@ -2,6 +2,7 @@
 
 mod bottom;
 mod dialogs;
+mod drives;
 mod files;
 mod menus;
 mod mouse;
