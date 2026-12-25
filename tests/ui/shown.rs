@@ -2,9 +2,10 @@ use crate::chooser;
 use crate::dialogs::{LONG, OPENINGS, Opening, awkward, crowded, show};
 use crate::jobs::QUESTIONS;
 use crate::pictures::NEW;
-use crate::support::{Screen, plain, write};
-use iced::Rectangle;
+use crate::support::{Screen, plain, sample, write};
+use iced::widget::button::Status;
 use iced::widget::selector::Candidate;
+use iced::{Background, Color, Rectangle};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
@@ -14,8 +15,9 @@ use zestfiles::app::dialog::{
     PropertiesPage,
 };
 use zestfiles::app::message::Message;
-use zestfiles::app::pane::Status;
+use zestfiles::app::pane;
 use zestfiles::app::tags::{TagDialog, TagMessage};
+use zestfiles::ui::kit::{self, Look};
 use zestfiles::ui::measure;
 use zestfiles::ui::style::Style;
 use zestfiles_core::actions::Action;
@@ -24,6 +26,7 @@ use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
 use zestfiles_core::network::Server;
 use zestfiles_core::tags::Tag;
+use zestfiles_core::theme::{self, Theme};
 
 const WINDOWS: [(f32, f32); 2] = [(420.0, 300.0), (1200.0, 800.0)];
 
@@ -301,7 +304,7 @@ fn place(screen: &mut Screen, location: Location) {
 
 fn failed(screen: &mut Screen, text: &str) {
     screen.app.pane_mut().entries = Vec::new().into();
-    screen.app.pane_mut().status = Status::Failed(text.into());
+    screen.app.pane_mut().status = pane::Status::Failed(text.into());
     screen.send(Message::Nothing);
 }
 
@@ -505,4 +508,100 @@ fn every_dialog_shows_its_sentences_whole_in_large_letters() {
 #[test]
 fn every_dialog_shows_its_sentences_whole_in_the_largest_letters() {
     dialogs_are_whole(24.0);
+}
+
+fn light(colour: Color) -> f32 {
+    let part = |value: f32| {
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * part(colour.r) + 0.7152 * part(colour.g) + 0.0722 * part(colour.b)
+}
+
+fn over(colour: Color, ground: Color) -> Color {
+    let blend = |front: f32, back: f32| front * colour.a + back * (1.0 - colour.a);
+    Color::from_rgb(
+        blend(colour.r, ground.r),
+        blend(colour.g, ground.g),
+        blend(colour.b, ground.b),
+    )
+}
+
+fn contrast(front: Color, back: Color) -> f32 {
+    let (front, back) = (light(over(front, back)), light(back));
+    (front.max(back) + 0.05) / (front.min(back) + 0.05)
+}
+
+#[test]
+fn the_texts_of_buttons_are_readable_in_every_theme() {
+    let generated = include_str!("../fixtures/zesthue.toml");
+    let generated = theme::parse("generated", generated).unwrap();
+    for theme in [Theme::dark(), Theme::light(), generated] {
+        for opacity in [1.0, 0.2] {
+            let mut config = plain();
+            config.appearance.opacity = opacity;
+            let style = Style::new(&theme, &config);
+            for look in [
+                Look::Flat,
+                Look::Selected,
+                Look::Outlined,
+                Look::Primary,
+                Look::Danger,
+            ] {
+                for status in [Status::Active, Status::Hovered, Status::Pressed] {
+                    let button = kit::button_style(style, look, status);
+                    let Some(Background::Color(ground)) = button.background else {
+                        panic!("{look:?} has no background");
+                    };
+                    let ground = over(ground, style.raised);
+                    let found = contrast(button.text_color, ground);
+                    let what = format!("{} {opacity} {look:?} {status:?}: {found}", theme.name);
+                    assert!(found >= 4.0, "{what}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_large_preview_hides_the_files_behind_it() {
+    let mut config = plain();
+    config.appearance.opacity = 0.5;
+    let mut screen = Screen::with(config, sample);
+    let behind = screen.text_at("alpha.txt");
+    let ground = |screen: &mut Screen| {
+        let mut colours: Vec<_> = screen.colours(behind);
+        colours.sort_by(|a, b| a.r.total_cmp(&b.r));
+        colours.dedup();
+        colours.len()
+    };
+    assert!(ground(&mut screen) > 1);
+    looked_at(&mut screen, "beta.txt");
+    assert!(
+        !screen
+            .texts()
+            .iter()
+            .any(|(text, bounds)| { text != "alpha.txt" && bounds.intersects(&behind) })
+    );
+    assert_eq!(ground(&mut screen), 1);
+}
+
+#[test]
+fn the_entry_that_deletes_is_readable_in_a_window_that_is_see_through() {
+    let mut config = plain();
+    config.appearance.opacity = 0.2;
+    let mut screen = Screen::with(config, sample);
+    screen.menu_on("alpha.txt");
+    let entry = screen.text_at(Command::Delete.title());
+    screen.move_to(entry.center());
+    let danger = screen.app.style.danger;
+    let found = screen
+        .colours(entry)
+        .into_iter()
+        .map(|colour| contrast(colour, danger))
+        .fold(1.0, f32::max);
+    assert!(found >= 4.0, "{found}");
 }

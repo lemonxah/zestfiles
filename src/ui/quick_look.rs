@@ -40,7 +40,7 @@ pub fn view<'a>(app: &'a App, look: &'a QuickLook) -> Element<'a> {
         .id(ids::quick_look())
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(move |_| filled(style.background)),
+        .style(move |_| filled(kit::solid(style.background))),
     )
 }
 

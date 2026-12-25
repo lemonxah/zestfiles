@@ -4,7 +4,7 @@ use crate::app::menu::{
     shortcut_size,
 };
 use crate::app::message::Message;
-use crate::ui::kit::{Element, fade, label, line, nothing, panel, rounded, symbol, themed};
+use crate::ui::kit::{Element, fade, label, line, nothing, panel, rounded, solid, symbol, themed};
 use crate::ui::pointer::area;
 use crate::ui::shorten;
 use crate::ui::tags;
@@ -98,7 +98,7 @@ fn entry_row<'a>(app: &'a App, entry: &'a MenuEntry, marked: bool) -> Element<'a
     };
     let marked = marked && enabled;
     let base = match (marked, danger) {
-        (true, true) => style.background,
+        (true, true) => solid(style.background),
         (true, false) => style.selection_text,
         (false, true) => style.danger,
         (false, false) => style.text,
@@ -111,10 +111,7 @@ fn entry_row<'a>(app: &'a App, entry: &'a MenuEntry, marked: bool) -> Element<'a
         fade(style.muted, strength)
     };
     let back = match (marked, danger) {
-        (true, true) => Color {
-            a: 1.0,
-            ..style.danger
-        },
+        (true, true) => solid(style.danger),
         (true, false) => style.selection,
         (false, _) => Color::TRANSPARENT,
     };
