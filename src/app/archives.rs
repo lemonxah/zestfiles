@@ -1,3 +1,4 @@
+use super::closing::WAITING;
 use super::dialog::{ChooseFor, Dialog, Password, PasswordFor};
 use super::effect::{Effect, Env, JobSpec, empty_done, failed};
 use super::jobs::Job;
@@ -13,7 +14,9 @@ use zestfiles_core::config::Archives;
 use zestfiles_core::entry::display_name;
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
-use zestfiles_core::ops::{Conflict, Decision, Observer, OnFailure, Resolution};
+use zestfiles_core::ops::{
+    Answered, Conflict, Decision, Observer, OnFailure, Question, Resolution,
+};
 use zestfiles_core::preview::{self, Content, Preview};
 use zestfiles_core::properties::Totals;
 use zestfiles_core::thumbs::{self, Thumbnailer};
@@ -50,6 +53,38 @@ impl Observer for Quiet {
     }
 }
 
+struct Cached<'a> {
+    inner: &'a dyn Observer,
+    folder: &'a Path,
+    asks: bool,
+}
+
+impl Observer for Cached<'_> {
+    fn progress(&self, progress: &Progress) {
+        self.inner.progress(progress);
+    }
+
+    fn conflict(&self, conflict: &Conflict) -> Decision {
+        self.inner.conflict(conflict)
+    }
+
+    fn failure(&self, path: &Path, error: &Error) -> OnFailure {
+        self.inner.failure(path, error)
+    }
+
+    fn question(&self, question: &Question) -> Answered {
+        match question.clone() {
+            _ if !self.asks => Answered::default(),
+            Question::Room { needed, free, .. } => self.inner.question(&Question::Room {
+                folder: self.folder.to_path_buf(),
+                needed,
+                free,
+            }),
+            question => self.inner.question(&question),
+        }
+    }
+}
+
 pub(super) fn unpack(
     choice: &Choice,
     password: Option<&str>,
@@ -64,7 +99,13 @@ pub(super) fn unpack(
             .map(|skipped| (PathBuf::from(skipped.path), skipped.reason))
     };
     if let Purpose::Folder(folder) = purpose {
-        return match archive::take_out(choice, folder, password, control, observer) {
+        let task = archive::Task {
+            drives: &env.drives,
+            control,
+            observer,
+        };
+        let known = env.archives.current(&choice.archive);
+        return match archive::take_out_on(&task, choice, folder, password, known.as_deref()) {
             Ok(unpacked) => {
                 let outcome = unpacked.outcome;
                 let mut done = JobDone {
@@ -72,6 +113,7 @@ pub(super) fn unpack(
                     changes: outcome.changes,
                     skipped: outcome.skipped.len(),
                     cancelled: outcome.cancelled,
+                    unwritten: outcome.unwritten,
                     ..empty_done()
                 };
                 done.failed.extend(
@@ -90,10 +132,16 @@ pub(super) fn unpack(
         purpose,
         Purpose::Open(_) | Purpose::With(_) | Purpose::Choose
     );
-    match env
-        .archives
-        .fetch(choice, read_only, password, control, observer)
-    {
+    let task = archive::Task {
+        drives: &env.drives,
+        control,
+        observer: &Cached {
+            inner: observer,
+            folder: env.archives.folder(),
+            asks: !matches!(purpose, Purpose::Drag(_)),
+        },
+    };
+    match env.archives.fetch_on(&task, choice, read_only, password) {
         Ok((targets, skipped)) => JobDone {
             targets,
             failed: reasons(skipped).collect(),
@@ -525,13 +573,20 @@ impl App {
         else {
             return Some((job, done));
         };
+        if job.spec.ends_with_window() && self.is_leaving() {
+            return None;
+        }
         if let Some(failure) = &done.error {
             if matches!(purpose, Purpose::Drag(_)) {
                 return None;
             }
             let waiting = Some((choice.clone(), purpose.clone()));
             let file = choice.archive.clone();
-            return (!self.ask_for(&file, failure.kind, waiting)).then_some((job, done));
+            if self.ask_for(&file, failure.kind, waiting) {
+                self.tell(WAITING, job.title, job.started);
+                return None;
+            }
+            return Some((job, done));
         }
         if matches!(purpose, Purpose::Folder(_)) || done.cancelled {
             return Some((job, done));
@@ -539,8 +594,12 @@ impl App {
         if let Some((_, reason)) = done.failed.first() {
             self.toast(ToastKind::Error, reason.clone());
         }
+        let purpose = purpose.clone();
+        if purpose == Purpose::Clipboard {
+            self.tell_end(done.failed.is_empty(), job);
+        }
         if !done.targets.is_empty() {
-            self.hand_over(purpose.clone(), done.targets);
+            self.hand_over(purpose, done.targets);
         }
         None
     }

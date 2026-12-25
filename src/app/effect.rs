@@ -22,6 +22,7 @@ use crate::app::{defaults, media};
 use crate::bus::{self, Awake, Buses};
 use iced::Point;
 use iced::widget::Id;
+use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Command as Process;
@@ -826,6 +827,7 @@ struct JobObserver<'a> {
     emit: &'a Emit,
     answers: &'a Answers,
     turn: &'a Turn<'a>,
+    last: RefCell<Progress>,
 }
 
 impl JobObserver<'_> {
@@ -839,6 +841,7 @@ impl JobObserver<'_> {
 
 impl Observer for JobObserver<'_> {
     fn progress(&self, progress: &Progress) {
+        *self.last.borrow_mut() = progress.clone();
         (self.emit)(Message::Job(
             self.id,
             JobMessage::Progress(progress.clone()),
@@ -1023,9 +1026,11 @@ fn job(
         emit,
         answers,
         turn,
+        last: RefCell::default(),
     };
     let progress = |progress: &Progress| observer.progress(progress);
-    let done = match spec {
+    let packed = turns::packed(&spec).map(Path::to_path_buf);
+    let mut done = match spec {
         JobSpec::Transfer {
             action,
             sources,
@@ -1081,12 +1086,16 @@ fn job(
             archive,
             destination,
             password,
-        } => match archive::extract_with_report(
+        } => match archive::extract_on(
+            &archive::Task {
+                drives: &env.drives,
+                control,
+                observer: &observer,
+            },
             &archive,
             &destination,
             password.as_deref(),
-            control,
-            &progress,
+            env.archives.current(&archive).as_deref(),
         ) {
             Ok(extracted) => JobDone {
                 changes: extracted
@@ -1156,6 +1165,13 @@ fn job(
         JobSpec::Undo(record) => revert(undo::undo_with(&env.trash, *record, control)),
         JobSpec::Redo(record) => revert(undo::redo_with(&env.trash, *record, control)),
     };
+    if let Some(folder) = packed.filter(|_| !done.changes.is_empty()) {
+        let shown = observer.last.borrow().clone();
+        match ops::write_out(&env.drives, &folder, shown, control, &observer) {
+            Ok(finished) => done.unwritten = !finished,
+            Err(error) => done.failed.push((folder, error.to_string())),
+        }
+    }
     emit(Message::Job(id, JobMessage::Done(Box::new(done))));
 }
 

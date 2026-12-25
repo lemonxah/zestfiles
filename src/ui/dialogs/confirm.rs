@@ -33,10 +33,9 @@ fn question<'a>(app: &App, title: String, text: String) -> Frame<'a> {
 
 fn titles<'a>(app: &'a App) -> Option<Element<'a>> {
     let style = app.style;
-    let running = app.jobs.len();
+    let running = app.tasks().count();
     let mut titles: Vec<Element<'a>> = app
-        .jobs
-        .iter()
+        .tasks()
         .take(JOBS_SHOWN)
         .map(|job| shortened(style, &job.title, style.size, style.muted, Length::Fill))
         .collect();
@@ -160,11 +159,11 @@ pub fn view<'a>(app: &'a App, confirm: &'a Confirm) -> Element<'a> {
         }
         Confirm::Finishing => question(
             app,
-            match app.jobs.len() {
+            match app.tasks().count() {
                 0 => "Waiting for an answer".into(),
                 many => format!("Waiting for {}", count(many, "task", "tasks")),
             },
-            match app.jobs.len() {
+            match app.tasks().count() {
                 0 | 1 => "The window closes when it is finished.".into(),
                 _ => "The window closes when they are finished.".into(),
             },
@@ -178,7 +177,7 @@ pub fn view<'a>(app: &'a App, confirm: &'a Confirm) -> Element<'a> {
         )
         .button(app, "Stop and close", Look::Danger, Some(Message::CloseNow)),
         Confirm::Close { .. } => {
-            let running = app.jobs.len();
+            let running = app.tasks().count();
             let chooses = app.chooser.is_some();
             question(
                 app,

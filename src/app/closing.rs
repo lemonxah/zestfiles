@@ -1,6 +1,6 @@
 use super::archives::Purpose;
 use super::dialog::{Confirm, Dialog, Password, PasswordFor};
-use super::effect::Effect;
+use super::effect::{Effect, JobSpec};
 use super::message::JobMessage;
 use super::questions::belongs;
 use super::{App, ToastKind, ids, keys};
@@ -12,6 +12,7 @@ use zestfiles_core::keymap::Command;
 
 const PATIENCE: Duration = Duration::from_secs(10);
 const CHOOSER_PATIENCE: Duration = Duration::from_secs(4);
+pub(super) const WAITING: &str = "Waiting for an answer";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Closing {
@@ -49,13 +50,21 @@ impl App {
             .any(|dialog| matches!(dialog, Dialog::Confirm(Confirm::Finishing)))
     }
 
+    pub(super) fn is_leaving(&self) -> bool {
+        self.leaving.small || self.leaving.stopping.is_some() || self.is_finishing()
+    }
+
     pub(super) fn close_requested(&mut self) {
         self.chooser_closes();
         if self.jobs.is_empty() || self.leaving.stopping.is_some() {
             self.close();
             return;
         }
-        let jobs = self.jobs.len();
+        let jobs = self.tasks().count();
+        if jobs == 0 {
+            self.stop_and_close();
+            return;
+        }
         self.dialogs
             .retain(|dialog| !matches!(dialog, Dialog::Confirm(_)));
         self.dialogs.push(Dialog::Confirm(Confirm::Close { jobs }));
@@ -64,7 +73,16 @@ impl App {
     pub(super) fn stop_and_close(&mut self) {
         self.drop_close_dialog();
         self.leaving.stopping = Some(self.now);
-        let jobs: Vec<u64> = self.jobs.iter().map(|job| job.id).collect();
+        self.stop(|_| true);
+    }
+
+    fn stop(&mut self, wanted: impl Fn(&JobSpec) -> bool) {
+        let jobs: Vec<u64> = self
+            .jobs
+            .iter()
+            .filter(|job| wanted(&job.spec))
+            .map(|job| job.id)
+            .collect();
         for job in jobs {
             self.job_message(job, JobMessage::Cancel);
         }
@@ -79,6 +97,7 @@ impl App {
         if self.leaving.small {
             return;
         }
+        self.stop(JobSpec::ends_with_window);
         let jobs = &self.jobs;
         self.dialogs
             .retain(|dialog| extracts(dialog) || jobs.iter().any(|job| belongs(dialog, job.id)));
@@ -122,7 +141,7 @@ impl App {
     }
 
     pub(super) fn small_title(&self) -> String {
-        match self.jobs.len() {
+        match self.tasks().count() {
             0 => "Tasks — zestfiles".into(),
             many => format!("{} — zestfiles", count(many, "task", "tasks")),
         }
@@ -172,15 +191,19 @@ impl App {
     }
 
     pub(super) fn tell_waiting(&mut self, job: u64) {
+        let known = self.jobs.iter().find(|known| known.id == job);
+        if let Some((title, started)) = known.map(|job| (job.title.clone(), job.started)) {
+            self.tell(WAITING, title, started);
+        }
+    }
+
+    pub(super) fn tell(&mut self, state: &str, title: String, started: Instant) {
         let after = self.config.behaviour.notify_after_seconds;
-        let Some(job) = self.jobs.iter().find(|known| known.id == job) else {
-            return;
-        };
-        let long = self.now.saturating_duration_since(job.started).as_secs() >= after;
+        let long = self.now.saturating_duration_since(started).as_secs() >= after;
         if after > 0 && !self.focused && (long || self.leaving.small) {
             self.effects.push(Effect::Notify {
-                title: "Waiting for an answer".into(),
-                text: job.title.clone(),
+                title: state.into(),
+                text: title,
             });
         }
     }

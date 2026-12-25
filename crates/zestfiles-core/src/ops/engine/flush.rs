@@ -1,5 +1,5 @@
 use super::{Engine, explain};
-use crate::Result;
+use crate::{Progress, Result};
 use std::fs::File;
 use std::io;
 use std::path::Path;
@@ -26,6 +26,18 @@ impl Engine<'_> {
                 Err(RecvTimeoutError::Timeout) => {}
             }
         }
+    }
+
+    pub(in crate::ops) fn write_out(&mut self, folder: &Path, shown: Progress) -> Result<bool> {
+        let slow = self
+            .drives
+            .place(folder)
+            .is_some_and(|place| place.is_slow());
+        let Some(disk) = slow.then(|| File::open(folder).ok()).flatten() else {
+            return Ok(true);
+        };
+        self.progress = shown;
+        self.flush(disk, folder)
     }
 
     pub(super) fn flush(&mut self, disk: File, path: &Path) -> Result<bool> {

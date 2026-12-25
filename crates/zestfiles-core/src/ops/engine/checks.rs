@@ -159,14 +159,18 @@ impl Engine<'_> {
                 self.checks.needed = self.checks.needed.saturating_sub(size);
             }
         }
-        if self.checks.needed == 0 {
+        self.check_room(&folder, self.checks.needed)
+    }
+
+    pub(in crate::ops) fn check_room(&mut self, folder: &Path, needed: u64) -> Result<()> {
+        if needed == 0 {
             return Ok(());
         }
-        let free = self.drives.place(&folder).and_then(|place| place.room());
-        if let Some(free) = free.filter(|free| self.checks.needed > *free) {
+        let free = self.drives.place(folder).and_then(|place| place.room());
+        if let Some(free) = free.filter(|free| needed > *free) {
             self.ask_question(&Question::Room {
-                folder,
-                needed: self.checks.needed,
+                folder: folder.to_path_buf(),
+                needed,
                 free,
             })?;
         }

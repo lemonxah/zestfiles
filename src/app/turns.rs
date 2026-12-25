@@ -1,3 +1,4 @@
+use super::archives::Purpose;
 use super::effect::{Env, JobSpec};
 use super::message::DropAction;
 use std::path::{Path, PathBuf};
@@ -122,20 +123,27 @@ fn written(spec: &JobSpec) -> Option<(Vec<&Path>, &Path, bool)> {
             parent(sources.first()?),
             false,
         ),
+        JobSpec::Unpack {
+            purpose: Purpose::Folder(folder),
+            ..
+        } => (Vec::new(), folder, false),
+        spec => (Vec::new(), packed(spec)?, false),
+    })
+}
+
+pub fn packed(spec: &JobSpec) -> Option<&Path> {
+    match spec {
         JobSpec::Extract {
             archive,
             destination,
             ..
-        } => {
-            let folder = match destination {
-                Destination::Folder(folder) => folder,
-                Destination::Here | Destination::OwnFolder => parent(archive),
-            };
-            (Vec::new(), folder, false)
-        }
-        JobSpec::Compress { target, .. } => (Vec::new(), parent(target), false),
-        _ => return None,
-    })
+        } => Some(match destination {
+            Destination::Folder(folder) => folder,
+            Destination::Here | Destination::OwnFolder => parent(archive),
+        }),
+        JobSpec::Compress { target, .. } => Some(parent(target)),
+        _ => None,
+    }
 }
 
 pub fn disks(spec: &JobSpec, mode: OneAtATime, env: &Env) -> Vec<String> {

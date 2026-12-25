@@ -164,6 +164,10 @@ impl Catalog {
         self.level(&text(inside)).map_or(0, |items| items.len())
     }
 
+    pub(super) fn items(&self) -> impl Iterator<Item = &Item> {
+        self.items.iter()
+    }
+
     pub fn bytes(&self, inside: &Path) -> u64 {
         let inside = text(inside);
         self.items

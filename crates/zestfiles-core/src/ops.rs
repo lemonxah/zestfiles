@@ -175,6 +175,28 @@ pub fn go_on(
     Ok(engine.outcome)
 }
 
+pub(crate) fn check_room(
+    drives: &Drives,
+    folder: &Path,
+    needed: u64,
+    control: &Control,
+    observer: &dyn Observer,
+) -> Result<()> {
+    let mut engine = Engine::new(Transfer::Copy, control, observer).on(drives);
+    engine.check_room(folder, needed)
+}
+
+pub fn write_out(
+    drives: &Drives,
+    folder: &Path,
+    shown: Progress,
+    control: &Control,
+    observer: &dyn Observer,
+) -> Result<bool> {
+    let mut engine = Engine::new(Transfer::Copy, control, observer).on(drives);
+    engine.write_out(folder, shown)
+}
+
 pub fn duplicate(
     sources: &[PathBuf],
     control: &Control,

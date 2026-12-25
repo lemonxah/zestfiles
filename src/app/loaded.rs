@@ -1,3 +1,4 @@
+use super::closing::WAITING;
 use super::dialog::{Connect, Dialog, DialogMessage, Password, PasswordFor};
 use super::effect::{DISKS, Effect, JobSpec, MOUNTS};
 use super::jobs::Job;
@@ -161,6 +162,7 @@ impl App {
                     busy: false,
                 }));
                 self.effects.push(Effect::Focus(ids::dialog()));
+                self.tell(WAITING, job.title, job.started);
                 return;
             }
             (_, Some(failure)) if failure.kind != FailureKind::Cancelled => {
@@ -209,20 +211,13 @@ impl App {
             }
             _ => {}
         }
-        let long = self.now.duration_since(job.started).as_secs()
-            >= self.config.behaviour.notify_after_seconds;
-        if (long || self.leaving.small)
-            && !self.focused
-            && self.config.behaviour.notify_after_seconds > 0
-        {
-            self.effects.push(Effect::Notify {
-                title: match &done.error {
-                    None if failures == 0 && !done.cancelled => "Finished".into(),
-                    _ => "Not finished".into(),
-                },
-                text: job.title,
-            });
-        }
+        let finished = done.error.is_none() && failures == 0 && !done.cancelled;
+        self.tell_end(finished, job);
+    }
+
+    pub(super) fn tell_end(&mut self, finished: bool, job: Job) {
+        let state = if finished { "Finished" } else { "Not finished" };
+        self.tell(state, job.title, job.started);
     }
 
     fn changed(&mut self, paths: &[PathBuf]) {

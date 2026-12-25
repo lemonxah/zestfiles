@@ -127,21 +127,21 @@ Dropping files moves them on the same disk and copies them to another disk or th
 
 Before anything is written, the target is checked:
 
-- When the free space is too small, a question shows how much is needed and how much is free. Moves on the same file system and copies on the same btrfs or XFS file system need no space
-- Files of 4 GiB and more are listed when the target is FAT32, and can be left out
+- When the free space is too small, a question shows how much is needed and how much is free. Moves on the same file system and copies on the same btrfs or XFS file system need no space. For extracting, the sizes in the list of the archive are added up
+- Files of 4 GiB and more are listed when the target is FAT32, and can be left out. An archive with such a file is not extracted there
 - Names that FAT, exFAT or NTFS do not allow can be changed one by one, or all at once with "Do this for all"
 
 Items on a drive without a trash can be deleted permanently instead. The question appears before the task starts and only its button confirms it, not `Enter` or a held `Delete` key. When the drive has a usable trash by then, the items go there.
 
 Tasks that write to the same hard disk or removable drive run one after another, see `one-at-a-time`. "Start now" in the task list starts a waiting task at once. A task that is paused or waits for an answer does not hold up the others.
 
-At the end of a copy to a removable or network drive the task shows "Writing to the drive" until all data is on the drive. Cancelling this leaves the files in place, but the drive has to be ejected before it is removed.
+At the end of copying, extracting or compressing to a removable or network drive the task shows "Writing to the drive" until all data is on the drive. Cancelling this leaves the files in place, but the drive has to be ejected before it is removed.
 
 A folder copy that is cancelled after 100 items or 32 MiB can be kept. "Continue" then copies what is missing. Copying the folder again and choosing Merge does the same, because files with the same size and modification time are not copied again. "Retry" repeats items that failed.
 
 Unfinished copies have hidden names that end in `.zestfiles-part`, and folders that are being replaced have names that end in `.zestfiles-old`. If the program was killed, they are offered for removal when their folder is opened, and a replaced folder without a replacement is offered for restoring.
 
-When the window is closed while tasks run, they can be stopped or go on in a small window. The small window closes when all tasks are finished. The file chooser has no small window, see [File chooser](#file-chooser).
+When the window is closed while tasks run, they can be stopped or go on in a small window. The small window closes when all tasks are finished. Extracting items to open, copy or drag them stops with the window without a question, because the extracted copies are removed then. The file chooser has no small window, see [File chooser](#file-chooser).
 
 ### Folders in the details view
 
@@ -913,7 +913,7 @@ just test
 - Launchers show their name in the list, but sorting, search and renaming use the file name. The file name is shown when the name in the launcher looks like that of another type of file. On network folders the file name is always shown
 - An icon file named by a launcher is shown only when it belongs to an installed program
 - Tasks of different windows do not wait for each other
-- The free space is not checked for extracting and creating archives
+- The free space is not checked for creating archives. For extracting tar files and other archives without a list of contents, it is checked only while a tab shows them
 - A cancelled move of one folder to another drive starts again from the beginning. The original stays until its copy is complete
 - Files are compared by size, modification time, and their first and last 64 KiB when a copy goes on
 - Leftovers on network drives and in read-only folders are not offered for removal

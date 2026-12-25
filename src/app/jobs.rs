@@ -106,6 +106,10 @@ impl Job {
 }
 
 impl App {
+    pub fn tasks(&self) -> impl Iterator<Item = &Job> {
+        self.jobs.iter().filter(|job| !job.spec.ends_with_window())
+    }
+
     pub(super) fn keep_awake(&mut self) {
         let works = |job: &Job| {
             !job.waiting
@@ -126,6 +130,10 @@ impl App {
 }
 
 impl JobSpec {
+    pub fn ends_with_window(&self) -> bool {
+        matches!(self, Self::Unpack { purpose, .. } if !matches!(purpose, Purpose::Folder(_)))
+    }
+
     pub fn title(&self, home: &Path) -> String {
         let count = |paths: &[PathBuf]| match paths {
             [one] => format!("“{}”", zestfiles_core::entry::display_name(one)),

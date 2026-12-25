@@ -7,6 +7,7 @@ use crate::app::effect::JobSpec;
 use crate::app::ids;
 use crate::app::message::{DropAction, Message};
 use crate::app::questions::Asking;
+use crate::ui::files::names::short_path;
 use crate::ui::kit::{self, Element, Look};
 use iced::Length;
 use iced::widget::{Column, row};
@@ -118,21 +119,28 @@ pub fn view<'a>(app: &'a App, asking: &'a Asking) -> Element<'a> {
 fn room<'a>(app: &'a App, asking: &Asking, folder: &Path, needed: u64, free: u64) -> Element<'a> {
     let units = app.config.view.units;
     let size = |bytes| format::size(bytes, units);
-    let moving = app.jobs.iter().any(|job| {
-        job.id == asking.job
-            && matches!(
-                job.spec,
-                JobSpec::Transfer {
-                    action: DropAction::Move,
-                    ..
-                } | JobSpec::GoOn {
-                    action: DropAction::Move,
-                    ..
-                }
-            )
-    });
+    let job = app.jobs.iter().find(|job| job.id == asking.job);
+    let anyway = match job.map(|job| &job.spec) {
+        Some(
+            JobSpec::Transfer {
+                action: DropAction::Move,
+                ..
+            }
+            | JobSpec::GoOn {
+                action: DropAction::Move,
+                ..
+            },
+        ) => "Move anyway",
+        Some(JobSpec::Extract { .. } | JobSpec::Unpack { .. }) => "Extract anyway",
+        _ => "Copy anyway",
+    };
+    let name = if folder == app.env.archives.folder() {
+        brief(&short_path(folder, &app.env.home), title_letters(app))
+    } else {
+        folder_name(app, folder)
+    };
     frame(
-        format!("Not enough space in “{}”", folder_name(app, folder)),
+        format!("Not enough space in “{name}”"),
         440.0 * unit(app.style),
     )
     .mark("warning", app.style.warning)
@@ -146,12 +154,7 @@ fn room<'a>(app: &'a App, asking: &Asking, folder: &Path, needed: u64, free: u64
         ),
     ))
     .cancel(app)
-    .button(
-        app,
-        if moving { "Move anyway" } else { "Copy anyway" },
-        Look::Outlined,
-        reply(Reply::Proceed),
-    )
+    .button(app, anyway, Look::Outlined, reply(Reply::Proceed))
     .view(app)
 }
 
