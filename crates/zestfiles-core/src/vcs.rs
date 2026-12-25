@@ -56,6 +56,7 @@ fn git(folder: &Path) -> Command {
     command
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_ALLOW_PROTOCOL", "")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C")
         .arg("-C")
@@ -658,6 +659,44 @@ mod tests {
         let repository = fixture.read("");
         assert_eq!(status(&repository, "a.txt"), Some(Status::Modified));
         assert_eq!(status(&repository, "b.md"), Some(Status::Modified));
+        assert!(!proof.exists());
+    }
+
+    #[test]
+    fn programs_of_other_places_in_a_repository_are_not_run() {
+        let Some(fixture) = Fixture::new() else {
+            return;
+        };
+        let proof = fixture.root.parent().unwrap().join("proof");
+        let run = format!("touch '{}'; cat", proof.display());
+        fixture.write("a.txt", "1\n");
+        fixture.write("sub/b.txt", "1\n");
+        fixture.git(&["init", "-q", "-b", "trunk", "sub"]);
+        fixture.git(&["-C", "sub", "add", "-A"]);
+        fixture.git(&["-C", "sub", "commit", "-q", "-m", "x"]);
+        fixture.git(&["-c", "advice.addEmbeddedRepo=false", "add", "-A"]);
+        fixture.git(&["commit", "-q", "-m", "x"]);
+        for key in ["core.fsmonitor", "filter.evil.clean"] {
+            fixture.git(&["-C", "sub", "config", key, &run]);
+        }
+        fixture.write("sub/.gitattributes", "*.txt filter=evil\n");
+        fixture.write("sub/b.txt", "2\n");
+        fixture.git(&["config", "extensions.worktreeConfig", "true"]);
+        fixture.git(&["config", "--worktree", "filter.evil.clean", &run]);
+        fixture.write(".gitattributes", "*.txt filter=evil\n");
+        fixture.write("a.txt", "2\n");
+        fixture.git(&["config", "extensions.partialClone", "far"]);
+        fixture.git(&["config", "remote.far.promisor", "true"]);
+        fixture.git(&["config", "protocol.ext.allow", "always"]);
+        let address = format!("ext::touch {}", proof.display());
+        fixture.git(&["config", "remote.far.url", &address]);
+        let _ = fs::remove_file(&proof);
+        assert_eq!(status(&fixture.read(""), "a.txt"), Some(Status::Modified));
+        assert!(!proof.exists());
+        for objects in fs::read_dir(fixture.root.join(".git/objects")).unwrap() {
+            fs::remove_dir_all(objects.unwrap().path()).unwrap();
+        }
+        read(&fixture.root, &Control::default());
         assert!(!proof.exists());
     }
 
