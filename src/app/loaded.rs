@@ -390,9 +390,11 @@ impl App {
                         });
                         if let Some(waiting) = waiting
                             && let Dialog::Connect(connect) = self.dialogs.remove(waiting)
-                            && connect.remember
                         {
-                            self.remember_server(&connect);
+                            self.keep_password(&connect);
+                            if connect.remember {
+                                self.remember_server(&connect);
+                            }
                         }
                         self.forget_connecting();
                         self.go(open, location);
@@ -531,6 +533,9 @@ impl App {
             self.toast(ToastKind::Error, failure.text);
             return;
         }
+        if asks {
+            self.look_for_vault();
+        }
         let connect = self.connect_dialog(uri);
         if asks {
             connect.ask_credentials = true;
@@ -551,8 +556,9 @@ impl App {
             .retain(|toast| !toast.text.starts_with("Connecting to "));
     }
 
-    fn connect_dialog(&mut self, uri: String) -> &mut Connect {
+    pub(super) fn connect_dialog(&mut self, uri: String) -> &mut Connect {
         self.forget_connecting();
+        let uri = zestfiles_core::network::normalise_uri(&uri).unwrap_or(uri);
         if !matches!(self.dialogs.last(), Some(Dialog::Connect(_))) {
             self.dialogs.push(Dialog::Connect(Connect {
                 uri,

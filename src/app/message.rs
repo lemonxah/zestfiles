@@ -2,6 +2,7 @@ use crate::app::dialog::DialogMessage;
 use crate::app::drives::DriveMessage;
 use crate::app::menu::MenuMessage;
 use crate::app::pane::SearchForm;
+use crate::app::signin::SecretMessage;
 use crate::ui::pointer::Pointer;
 use iced::keyboard::{Key, Modifiers};
 use iced::{Point, Rectangle, Size};
@@ -111,6 +112,7 @@ pub enum Message {
     ToastAction(u64),
     ToastOther(u64),
     Drives(DriveMessage),
+    Secrets(SecretMessage),
     Configure(Box<Config>),
     Loaded(Loaded),
 }

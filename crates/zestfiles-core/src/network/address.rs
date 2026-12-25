@@ -87,7 +87,7 @@ fn unescape_text(text: &str) -> String {
     String::from_utf8_lossy(&unescape(text)).into_owned()
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct Address {
     pub scheme: String,
     pub user: String,
@@ -96,6 +96,12 @@ pub(super) struct Address {
     pub host: String,
     pub port: Option<u16>,
     pub path: Vec<u8>,
+}
+
+impl std::fmt::Debug for Address {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "Address({})", self.to_uri())
+    }
 }
 
 impl Address {

@@ -17,6 +17,7 @@ use tempfile::TempDir;
 use zestfiles::app::effect::{Effect, Emit, Env, Runtime};
 use zestfiles::app::menu::MenuMessage;
 use zestfiles::app::message::{DragMessage, DropZone, Message};
+use zestfiles::app::outside::Alone;
 use zestfiles::app::{App, Start, ids};
 use zestfiles::shell;
 use zestfiles::ui;
@@ -89,6 +90,7 @@ pub fn test_env(root: &Path) -> Env {
             programs: Vec::new(),
         }),
         arrivals: Arrivals::within(&root.join("devices")),
+        outside: Arc::new(Alone),
         system: false,
         clipboard: Arc::new(Mutex::new(None)),
         home,

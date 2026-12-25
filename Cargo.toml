@@ -37,9 +37,15 @@ codegen-units = 4
 strip = true
 
 [dependencies]
+aes = "0.9.4"
+cbc = { version = "0.2.1", features = ["alloc"] }
+getrandom = "0.4.4"
+hkdf = "0.13.0"
 iced = { version = "0.14.0", features = ["canvas", "advanced", "svg", "image-without-codecs", "lazy", "tokio", "selector"] }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
+num-bigint = "0.4.8"
 resvg = "0.45.1"
+sha2 = "0.11.3"
 zbus = { version = "5.19.0", default-features = false, features = ["async-io", "blocking-api"] }
 zestfiles-core = { path = "crates/zestfiles-core" }
 zestfiles-dnd = { path = "crates/zestfiles-dnd" }

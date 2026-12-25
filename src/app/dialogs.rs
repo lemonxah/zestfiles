@@ -952,7 +952,11 @@ impl App {
                 connect.problem = None;
                 self.dialog_control = control.clone();
             }
-            _ => self.toast(ToastKind::Info, format!("Connecting to {uri}")),
+            _ => {
+                let shown = zestfiles_core::network::normalise_uri(&uri);
+                let shown = shown.as_deref().unwrap_or(&uri);
+                self.toast(ToastKind::Info, format!("Connecting to {shown}"));
+            }
         }
         self.effects.push(Effect::Connect {
             uri,

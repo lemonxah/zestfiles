@@ -12,11 +12,13 @@ mod loaded;
 pub mod menu;
 pub mod menus;
 pub mod message;
+pub mod outside;
 pub mod pane;
 pub mod panels;
 pub mod panes;
 pub mod pointer;
 mod sidebar;
+pub mod signin;
 mod tabs;
 pub mod toolbar;
 
@@ -123,6 +125,7 @@ pub struct Sidebar {
     pub trash_items: Option<usize>,
     pub devices: Vec<(Device, Option<Usage>)>,
     pub drives: drives::Drives,
+    pub vault: Option<bool>,
     pub shares: Vec<Share>,
     pub hosts: Vec<Host>,
     pub support: Vec<Support>,
@@ -585,6 +588,7 @@ impl App {
                 }
             }
             Message::Drives(message) => self.drive_message(message),
+            Message::Secrets(message) => self.secret_message(message),
             Message::Configure(config) => self.configure(*config, true),
             Message::Loaded(loaded) => self.loaded(loaded),
         }

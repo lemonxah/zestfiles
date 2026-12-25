@@ -272,6 +272,8 @@ pub struct Connect {
     pub name: String,
     pub credentials: Credentials,
     pub remember: bool,
+    pub save_password: bool,
+    pub saved: bool,
     pub ask_credentials: bool,
     pub shares: Vec<Host>,
     pub question: Option<String>,

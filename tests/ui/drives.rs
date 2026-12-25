@@ -1,11 +1,17 @@
 use crate::support::{Screen, plain, sample, write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
+use zestfiles::app::dialog::Dialog;
 use zestfiles::app::drives::{DriveMessage, DriveTask};
 use zestfiles::app::effect::Effect;
 use zestfiles::app::message::{Failure, FailureKind, Loaded, Message};
+use zestfiles::app::outside::Outside;
+use zestfiles::secrets::Vault;
 use zestfiles_core::config::OnConnect;
 use zestfiles_core::devices::{Device, DeviceKind};
+use zestfiles_core::network::{Attempt, Credentials, Server, login_place};
+use zestfiles_core::{Control, Error, Result};
 
 fn stick(disk: &str, part: u32, label: &str) -> Device {
     Device {
@@ -332,4 +338,240 @@ fn both_buttons_fit_into_a_small_window_with_large_text() {
         }
         assert!(open.x + open.width < mount.x);
     }
+}
+
+#[derive(Debug, Default)]
+struct World {
+    password: String,
+    saved: Option<(String, Credentials)>,
+    closed: bool,
+    tries: Vec<Option<String>>,
+}
+
+#[derive(Clone, Debug)]
+struct Pretend {
+    world: Arc<Mutex<World>>,
+    folder: PathBuf,
+}
+
+impl Pretend {
+    fn world(&self) -> MutexGuard<'_, World> {
+        self.world.lock().unwrap()
+    }
+}
+
+impl Vault for Pretend {
+    fn answers(&self) -> bool {
+        !self.world().closed
+    }
+
+    fn find(&self, uri: &str, _control: &Control) -> Result<Option<Credentials>> {
+        let place = login_place(uri).map(|(server, _)| server);
+        let world = self.world();
+        let saved = world.saved.as_ref();
+        Ok(saved
+            .filter(|(server, _)| Some(server) == place.as_ref())
+            .map(|(_, credentials)| credentials.clone()))
+    }
+
+    fn save(&self, uri: &str, credentials: &Credentials, _control: &Control) -> Result<()> {
+        let mut world = self.world();
+        if world.closed {
+            return Err(Error::Cancelled);
+        }
+        let place = login_place(uri).map(|(server, _)| server);
+        world.saved = place.map(|server| (server, credentials.clone()));
+        Ok(())
+    }
+
+    fn forget(&self, _uri: &str, _control: &Control) -> Result<usize> {
+        Ok(usize::from(self.world().saved.take().is_some()))
+    }
+}
+
+impl Outside for Pretend {
+    fn attempt(
+        &self,
+        _uri: &str,
+        credentials: Option<&Credentials>,
+        _accept_host: bool,
+        _control: &Control,
+    ) -> Option<Result<Attempt>> {
+        let mut world = self.world();
+        let given = credentials.map(|credentials| credentials.password.clone());
+        world.tries.push(given.clone());
+        Some(match given {
+            None => Err(Error::PasswordNeeded),
+            Some(given) if given == world.password => Ok(Attempt::Mounted(self.folder.clone())),
+            Some(_) => Err(Error::WrongPassword),
+        })
+    }
+
+    fn vault(&self) -> Option<&dyn Vault> {
+        Some(self)
+    }
+}
+
+fn server(closed: bool) -> (Screen, Pretend) {
+    let mut config = plain();
+    config.servers = vec![Server {
+        name: "Film server".into(),
+        uri: "smb://nas/films".into(),
+    }];
+    let mut pretend = None;
+    let screen = Screen::with_env(config, sample, |env| {
+        let fresh = Pretend {
+            world: Arc::new(Mutex::new(World {
+                password: "hunter2".into(),
+                closed,
+                ..World::default()
+            })),
+            folder: env.home.join("Music"),
+        };
+        env.outside = Arc::new(fresh.clone());
+        pretend = Some(fresh);
+    });
+    (screen, pretend.unwrap())
+}
+
+#[test]
+fn a_saved_password_is_used_without_asking_and_can_be_forgotten() {
+    let (mut screen, pretend) = server(false);
+    let music = screen.path("Music");
+    screen.click("Film server");
+    assert!(screen.shows("Save the password"));
+    assert!(!screen.shows("The password is not saved"));
+    screen.write("hunter2");
+    screen.click("Save the password");
+    screen.key("enter");
+    assert!(screen.app.dialogs.is_empty());
+    assert_eq!(screen.app.pane().folder(), Some(music.as_path()));
+    let saved = pretend.world().saved.clone().unwrap();
+    assert_eq!(saved.0, "smb://nas");
+    assert_eq!(saved.1.password, "hunter2");
+
+    let home = screen.home();
+    screen.go(home);
+    screen.click("Film server");
+    assert!(screen.app.dialogs.is_empty());
+    assert_eq!(screen.app.pane().folder(), Some(music.as_path()));
+    assert_eq!(
+        pretend.world().tries,
+        [None, Some("hunter2".into()), Some("hunter2".into())]
+    );
+
+    screen.right_click("Film server");
+    screen.choose("Forget the password");
+    assert_eq!(pretend.world().saved, None);
+    assert!(
+        screen
+            .toasts()
+            .contains(&"The password for nas was removed".to_string())
+    );
+    screen.right_click("Film server");
+    screen.choose("Forget the password");
+    assert!(
+        screen
+            .toasts()
+            .contains(&"No password is saved for nas".to_string())
+    );
+    let state = screen.app.env.config_file.parent().unwrap();
+    for file in [
+        state.join("config.toml"),
+        screen.app.env.session_file.clone(),
+    ] {
+        let text = std::fs::read_to_string(file).unwrap_or_default();
+        assert!(!text.contains("hunter2"));
+    }
+    assert!(!format!("{:?}", screen.performed).contains("hunter2"));
+}
+
+#[test]
+fn a_password_is_saved_only_with_the_tick() {
+    let (mut screen, pretend) = server(false);
+    screen.click("Film server");
+    screen.write("hunter2");
+    screen.key("enter");
+    assert!(screen.app.dialogs.is_empty());
+    assert_eq!(pretend.world().saved, None);
+}
+
+#[test]
+fn a_password_that_is_refused_is_not_saved() {
+    let (mut screen, pretend) = server(false);
+    screen.click("Film server");
+    screen.write("wrong");
+    screen.click("Save the password");
+    screen.key("enter");
+    assert!(screen.shows("The user name or password is wrong"));
+    assert_eq!(pretend.world().saved, None);
+    screen.key("escape");
+    assert!(screen.app.dialogs.is_empty());
+    assert_eq!(pretend.world().saved, None);
+}
+
+#[test]
+fn a_saved_password_that_is_wrong_is_asked_again_and_replaced() {
+    let (mut screen, pretend) = server(false);
+    let old = Credentials {
+        user: "ada".into(),
+        domain: "HOME".into(),
+        password: "old".into(),
+        anonymous: false,
+    };
+    pretend.world().saved = Some(("smb://nas".into(), old.clone()));
+    screen.click("Film server");
+    assert!(screen.shows("The saved password was not accepted"));
+    assert_eq!(pretend.world().tries, [Some("old".into())]);
+    {
+        let Some(Dialog::Connect(connect)) = screen.app.dialogs.last() else {
+            panic!("no connect dialog");
+        };
+        assert_eq!(connect.credentials.user, "ada");
+        assert_eq!(connect.credentials.domain, "HOME");
+        assert_eq!(connect.credentials.password, "");
+    }
+    screen.write("hunter2");
+    screen.key("enter");
+    assert!(screen.app.dialogs.is_empty());
+    let saved = pretend.world().saved.clone().unwrap().1;
+    assert_eq!(
+        (saved.user.as_str(), saved.password.as_str()),
+        ("ada", "hunter2")
+    );
+
+    pretend.world().saved = Some(("smb://nas".into(), old));
+    screen.click("Film server");
+    screen.write("hunter2");
+    screen.click("Save the password");
+    screen.key("enter");
+    assert!(screen.app.dialogs.is_empty());
+    assert_eq!(pretend.world().saved, None);
+}
+
+#[test]
+fn the_tick_is_hidden_without_a_password_service() {
+    let (mut screen, pretend) = server(true);
+    screen.click("Film server");
+    assert!(screen.shows("The password is not saved"));
+    assert!(!screen.shows("Save the password"));
+    screen.write("hunter2");
+    screen.key("enter");
+    assert!(screen.app.dialogs.is_empty());
+    assert_eq!(pretend.world().saved, None);
+    screen.right_click("Film server");
+    assert!(screen.shows("Copy address"));
+    assert!(!screen.shows("Forget the password"));
+}
+
+#[test]
+fn a_password_that_cannot_be_saved_is_reported() {
+    let (mut screen, pretend) = server(false);
+    screen.click("Film server");
+    screen.write("hunter2");
+    screen.click("Save the password");
+    pretend.world().closed = true;
+    screen.key("enter");
+    assert!(screen.app.dialogs.is_empty());
+    assert_eq!(screen.toasts(), ["The password was not saved"]);
 }

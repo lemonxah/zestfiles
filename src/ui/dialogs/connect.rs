@@ -104,7 +104,12 @@ fn missing<'a>(app: &App, protocol: Option<Protocol>) -> Option<Element<'a>> {
     )
 }
 
-fn login<'a>(style: Style, connect: &'a Connect, protocol: Option<Protocol>) -> Element<'a> {
+fn login<'a>(
+    style: Style,
+    connect: &'a Connect,
+    protocol: Option<Protocol>,
+    vault: bool,
+) -> Element<'a> {
     let credentials = &connect.credentials;
     let password = {
         let input = kit::input(
@@ -151,7 +156,17 @@ fn login<'a>(style: Style, connect: &'a Connect, protocol: Option<Protocol>) -> 
             domain,
         ],
         password,
-        kit::small(style, "The password is not saved"),
+        if vault {
+            let save = kit::check(style, "Save the password", connect.save_password, |on| {
+                publish(Connect {
+                    save_password: on,
+                    ..connect.clone()
+                })
+            });
+            veil(style, connect.busy, save)
+        } else {
+            kit::small(style, "The password is not saved").into()
+        },
     ]
     .spacing(GAP)
     .into()
@@ -266,7 +281,10 @@ pub fn view<'a>(app: &'a App, connect: &'a Connect) -> Element<'a> {
             "Sign in",
             veil(style, connect.busy, signing),
         ))
-        .part_maybe((sign_in == SignIn::Password).then(|| login(style, connect, protocol)))
+        .part_maybe(
+            (sign_in == SignIn::Password)
+                .then(|| login(style, connect, protocol, app.sidebar.vault == Some(true))),
+        )
         .part(veil(style, connect.busy, remember))
         .part_maybe(name)
         .cancel(app)

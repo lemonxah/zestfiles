@@ -4,6 +4,8 @@ use crate::app::message::{
     DropAction, DropZone, Dropped, Failure, Generation, JobDone, JobId, JobMessage, Listing,
     Loaded, Message, OpenIn, PaneId, PaneMessage,
 };
+use crate::app::outside::{Outside, System};
+use crate::app::signin::{self, SecretTask};
 use iced::Point;
 use iced::widget::Id;
 use std::collections::VecDeque;
@@ -237,6 +239,7 @@ pub enum Effect {
         text: String,
     },
     Drives(DriveTask),
+    Secrets(SecretTask),
 }
 
 #[derive(Clone, Debug)]
@@ -253,6 +256,7 @@ pub struct Env {
     pub trash: Trash,
     pub thumbnailer: Arc<Thumbnailer>,
     pub arrivals: Arrivals,
+    pub outside: Arc<dyn Outside>,
     pub system: bool,
     pub clipboard: Arc<Mutex<Option<Contents>>>,
 }
@@ -276,6 +280,7 @@ impl Env {
             trash: Trash::system(),
             thumbnailer: Arc::new(Thumbnailer::system()),
             arrivals: Arrivals::system(),
+            outside: Arc::new(System::default()),
             system: true,
             clipboard: Arc::default(),
             home,
@@ -683,14 +688,17 @@ fn connect(
     accept_host: bool,
     open: OpenIn,
     control: &Control,
-) -> Loaded {
+    outside: &dyn Outside,
+) -> Option<Loaded> {
     let result = if network::needs_share(&uri) {
-        network::server_shares(&uri, credentials, control).map(|shares| Loaded::ServerShares {
+        let shares = outside.shares(&uri, credentials, control)?;
+        shares.map(|shares| Loaded::ServerShares {
             uri: uri.clone(),
             shares,
         })
     } else {
-        network::attempt(&uri, credentials, accept_host, control).map(|attempt| match attempt {
+        let attempt = outside.attempt(&uri, credentials, accept_host, control)?;
+        attempt.map(|attempt| match attempt {
             Attempt::Mounted(path) => Loaded::Arrived(open, Ok(Location::Path(path))),
             Attempt::UnknownHost(question) => Loaded::UnknownHost {
                 uri: uri.clone(),
@@ -698,10 +706,10 @@ fn connect(
             },
         })
     };
-    result.unwrap_or_else(|error| Loaded::ConnectFailed {
+    Some(result.unwrap_or_else(|error| Loaded::ConnectFailed {
         uri,
         failure: error.into(),
-    })
+    }))
 }
 
 fn revert(result: Result<undo::Reverted, Error>) -> JobDone {
@@ -1334,14 +1342,20 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
             open,
             control,
         } => {
-            if env.system {
-                loaded(connect(
-                    uri,
-                    credentials.as_ref(),
+            let attempt = |credentials: Option<&Credentials>| {
+                let outside = env.outside.as_ref();
+                connect(
+                    uri.clone(),
+                    credentials,
                     accept_host,
                     open,
                     &control,
-                ));
+                    outside,
+                )
+            };
+            let result = signin::connect(env, &uri, credentials.as_ref(), &control, attempt);
+            if let Some(message) = result {
+                emit(message);
             }
         }
         Effect::CountTrash => {
@@ -1455,6 +1469,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
             )));
         }
         Effect::Drives(task) => drives::work(task, env, emit),
+        Effect::Secrets(task) => signin::work(task, env, emit),
         Effect::Notify { title, text } => {
             if env.system {
                 let _ = process::spawn_detached(

@@ -1239,7 +1239,8 @@ fn a_click_on_a_server_or_host_connects() {
             "Open in new tab",
             "Open in new window",
             "Remove server",
-            "Copy address"
+            "Copy address",
+            "Forget the password"
         ]
     );
     screen.choose("Remove server");

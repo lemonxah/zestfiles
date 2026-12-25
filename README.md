@@ -455,6 +455,8 @@ On Ubuntu they are all in gvfs-backends and gvfs-fuse, and SFTP needs openssh-cl
 
 The network section also lists network entries of `/etc/fstab`, mounted network folders, hosts in `~/.ssh/config`, servers that Avahi finds, and saved servers. Passwords are not written to the settings file.
 
+Tick "Save the password" when a server asks for it to keep it in the password store of the desktop, such as KeePassXC, GNOME Keyring or KWallet. Any program that answers to the D-Bus name `org.freedesktop.secrets` works, and without one the tick is not shown. A password is saved only after the server accepted it. It is used the next time without asking, and asked for again when the server refuses it. One password is kept for each server, or for each user name in an address such as `smb://user@server`. "Forget the password" in the menu of a server in the sidebar removes it. Pass phrases of encrypted drives are not saved.
+
 ## Default file browser
 
 `just install` prints this command, which makes programs open folders with zestfiles:

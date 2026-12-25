@@ -61,12 +61,29 @@ pub struct Host {
     pub protocol: Protocol,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Credentials {
     pub user: String,
     pub domain: String,
     pub password: String,
     pub anonymous: bool,
+}
+
+impl std::fmt::Debug for Credentials {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let password = if self.password.is_empty() {
+            "none"
+        } else {
+            "hidden"
+        };
+        formatter
+            .debug_struct("Credentials")
+            .field("user", &self.user)
+            .field("domain", &self.domain)
+            .field("password", &format_args!("{password}"))
+            .field("anonymous", &self.anonymous)
+            .finish()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -912,6 +929,35 @@ fn unsupported(protocol: Protocol, package: &str) -> Error {
 
 pub fn normalise_uri(text: &str) -> Result<String> {
     Address::parse(text).map(|address| address.to_uri())
+}
+
+pub fn login_place(uri: &str) -> Option<(String, String)> {
+    let address = Address::parse(uri).ok()?;
+    matches!(
+        address.protocol(),
+        Protocol::Smb
+            | Protocol::Sftp
+            | Protocol::Ftp
+            | Protocol::Ftps
+            | Protocol::Dav
+            | Protocol::Davs
+            | Protocol::Afp
+    )
+    .then(|| {
+        let server = Address {
+            user: String::new(),
+            domain: String::new(),
+            host: address.host.trim_end_matches('.').to_ascii_lowercase(),
+            path: Vec::new(),
+            ..address.clone()
+        };
+        let place = server.to_uri().trim_end_matches('/').to_string();
+        (place, address.user)
+    })
+}
+
+pub fn is_connected(uri: &str) -> bool {
+    mounted_folder(uri).is_some()
 }
 
 pub fn uri_label(uri: &str) -> String {
@@ -2328,6 +2374,39 @@ while :; do
   default=" [$user]"
 done
 "#;
+
+    #[test]
+    fn debug_output_hides_passwords() {
+        let text = format!(
+            "{:?} {:?} {:?}",
+            login("ada", "hunter2"),
+            Address::parse("smb://ada:hunter2@nas/films").unwrap(),
+            Credentials::default(),
+        );
+        assert!(!text.contains("hunter2"), "{text}");
+        assert!(text.contains("ada") && text.contains("smb://ada@nas/films"));
+    }
+
+    #[test]
+    fn a_login_belongs_to_the_server_and_the_user_in_the_address() {
+        let place = |uri: &str| {
+            let (server, account) = login_place(uri)?;
+            Some(format!("{server} {account}"))
+        };
+        for (uri, expected) in [
+            ("smb://nas/films", "smb://nas "),
+            ("smb://NAS./music/new", "smb://nas "),
+            ("//nas/films", "smb://nas "),
+            ("smb://HOME;ada@nas/films", "smb://nas ada"),
+            ("sftp://ada:hunter2@box:2222/srv", "sftp://box:2222 ada"),
+            ("davs://cloud/remote.php", "davs://cloud "),
+        ] {
+            assert_eq!(place(uri).as_deref(), Some(expected), "{uri}");
+        }
+        for uri in ["nfs://nas/films", "mtp://phone/", "/home/ada", ""] {
+            assert_eq!(place(uri), None, "{uri}");
+        }
+    }
 
     #[test]
     fn a_login_is_answered_from_the_credentials() {

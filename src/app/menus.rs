@@ -759,6 +759,9 @@ impl App {
                     )
                     .dangerous(),
                 ]);
+                if bookmark.path().is_none() {
+                    entries.extend(self.forget_entry(&bookmark.uri));
+                }
             }
             SidebarItem::Device(device) => {
                 let mounted = device.mount.is_some();
@@ -793,6 +796,7 @@ impl App {
                     )
                     .when(share.mounted),
                 );
+                entries.extend(self.forget_entry(&share.source));
             }
             SidebarItem::Host(host) => {
                 let saved = self
@@ -815,6 +819,7 @@ impl App {
                     "edit-copy",
                     Message::CopyText(host.uri.clone()),
                 ));
+                entries.extend(self.forget_entry(&host.uri));
             }
             SidebarItem::Tag(_) => {}
             SidebarItem::Folder(folder) => {
