@@ -1273,6 +1273,8 @@ mod tests {
     fn every_word_must_match_in_any_order() {
         assert!(matches("2024 invoice", "Invoice March 2024.pdf"));
         assert!(!matches("2024 invoice", "Invoice March 2023.pdf"));
+        assert!(matches("2024 invoice march", "Invoice March 2024.pdf"));
+        assert!(!matches("2024 invoice april", "Invoice March 2024.pdf"));
         assert!(matches("  invoice   ", "Invoice"));
         assert!(matches("", "anything"));
         assert!(matches("   ", "anything"));
@@ -1844,6 +1846,17 @@ mod tests {
         assert!(excluded("/home", "/home").is_empty());
         assert!(excluded("/proc", "/proc").iter().all(|p| p == "/sys"));
         assert!(excluded("/proc/self", "/proc/self").is_empty());
+        let everywhere = Search::within(
+            PathBuf::from("/"),
+            &query("x"),
+            &Tools::bare(),
+            &Control::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            everywhere.excluded,
+            HashSet::from(["/proc".into(), "/sys".into()])
+        );
     }
 
     #[test]
