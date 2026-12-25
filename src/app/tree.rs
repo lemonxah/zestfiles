@@ -408,13 +408,13 @@ impl App {
         let wanted: Vec<PathBuf> = pane
             .select_after
             .iter()
-            .filter(|path| path.parent() == Some(folder) && pane.index_of(path).is_some())
+            .filter(|path| pane.index_of(path).is_some())
             .cloned()
             .collect();
         let selects = !wanted.is_empty();
         if selects {
             pane.select_after.retain(|path| !wanted.contains(path));
-            pane.selection.set_many(wanted);
+            pane.choose(wanted);
         }
         self.read_tags(id, paths);
         self.describe_folders(id, folders.clone());

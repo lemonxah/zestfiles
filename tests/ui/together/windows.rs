@@ -706,6 +706,37 @@ fn a_moved_tab_shows_its_archive() {
 }
 
 #[test]
+fn a_moved_tab_selects_files_of_a_folder_that_answers_late() {
+    let mut screen = Screen::with(details(), nested);
+    screen.command(Command::NewTab);
+    toggle(&mut screen, "one");
+    toggle(&mut screen, "one/deep");
+    screen.select(&["x.txt", "last.txt"]);
+    screen.command(Command::MoveTabToWindow);
+    let tab = moved(&screen);
+    let network = Arc::new(Network::default());
+    network.silence("deep");
+    let mut there = Screen::start_on(
+        network,
+        details(),
+        |_| Session::default(),
+        |_| {},
+        |_| {},
+        |_| Start {
+            fresh: true,
+            tab: Some(Box::new(tab)),
+            ..Start::default()
+        },
+    );
+    assert_eq!(there.selected(), ["last.txt"]);
+    there.network.answer();
+    there.settle();
+    let mut selected = there.selected();
+    selected.sort();
+    assert_eq!(selected, ["last.txt", "x.txt"]);
+}
+
+#[test]
 fn a_moved_tab_keeps_its_opened_folders() {
     let mut screen = Screen::with(details(), nested);
     screen.command(Command::NewTab);
