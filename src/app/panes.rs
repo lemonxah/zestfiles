@@ -683,6 +683,7 @@ impl App {
                         search.problem = result.err().map(|failure| failure.text);
                     }
                     pane.arrange(&config);
+                    self.load_tags(id);
                 }
             }
         }
@@ -758,23 +759,12 @@ impl App {
                     pane: id,
                     generation,
                     folders,
-                    control: control.clone(),
+                    control,
                 });
             }
         }
-        if !pane.entries.is_empty() {
-            effects.push(Effect::Tags {
-                pane: id,
-                generation,
-                paths: pane
-                    .entries
-                    .iter()
-                    .map(|entry| entry.path.clone())
-                    .collect(),
-                control,
-            });
-        }
         self.effects.extend(effects);
+        self.load_tags(id);
     }
 
     pub(super) fn drop_drag(&mut self) -> Option<Drag> {

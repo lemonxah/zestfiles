@@ -170,7 +170,11 @@ fn change(place: &mut dyn TableLike, key: &str, change: &Change) {
             if let Some(tables) = item.as_array_of_tables_mut() {
                 change_tables(tables, change.path, raw, wanted);
                 if tables.is_empty() {
-                    place.remove(key);
+                    if change.path == "tags" {
+                        place.insert(key, Item::Value(Array::new().into()));
+                    } else {
+                        place.remove(key);
+                    }
                 }
                 return;
             }
@@ -308,9 +312,10 @@ fn pair(path: &str, known: &[Option<Value>], wanted: &[Value]) -> Vec<Option<usi
             assign(&shares("name"));
             assign(&shares("command"));
         }
+        "tags" => assign(&shares("name")),
         _ => {}
     }
-    if matches!(path, "servers" | "actions") && known.len() == wanted.len() {
+    if matches!(path, "servers" | "actions" | "tags") && known.len() == wanted.len() {
         assign(&|old, _, index, _| old == index);
     }
     pairs

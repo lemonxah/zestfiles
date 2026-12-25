@@ -1,8 +1,10 @@
+use crate::app::App;
 use crate::app::ids;
 use crate::app::pane::Pane;
 use crate::ui::files::fit::fit;
 use crate::ui::kit::{self, Element, SMALL, nothing};
 use crate::ui::style::Style;
+use crate::ui::tags::{colour, dot};
 use iced::border::{Border, Radius};
 use iced::widget::{Space, column, container, row, space};
 use iced::{Alignment, Color, Length, Padding};
@@ -11,7 +13,6 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::LazyLock;
 use zestfiles_core::nav::Location;
-use zestfiles_core::tags::COLOURS;
 use zestfiles_core::{Entry, Kind, vcs};
 
 const MOST_TAGS: usize = 4;
@@ -57,16 +58,16 @@ fn may_change(entry: &Entry) -> bool {
     entry.mode & needed != 0
 }
 
-pub struct Marks<'a> {
+pub struct Marks {
     pub link: bool,
     pub broken: bool,
     pub locked: bool,
     pub git: Option<vcs::Status>,
-    pub tags: &'a [String],
+    pub tags: Vec<Color>,
 }
 
-impl<'a> Marks<'a> {
-    pub fn of(pane: &'a Pane, entry: &Entry, git: Option<vcs::Status>) -> Self {
+impl Marks {
+    pub fn of(app: &App, pane: &Pane, entry: &Entry, git: Option<vcs::Status>) -> Self {
         let elsewhere = pane.shows_folders() || !matches!(pane.location(), Location::Path(_));
         let locked = entry.kind != Kind::BrokenLink
             && pane.trashed.is_empty()
@@ -80,38 +81,13 @@ impl<'a> Marks<'a> {
             tags: pane
                 .tags
                 .get(&entry.path)
-                .map(Vec::as_slice)
-                .unwrap_or_default(),
+                .into_iter()
+                .flatten()
+                .take(MOST_TAGS)
+                .map(|tag| colour(app, tag))
+                .collect(),
         }
     }
-}
-
-fn hue_colour(hue: f32, saturation: f32, lightness: f32) -> Color {
-    let reach = saturation * lightness.min(1.0 - lightness);
-    let channel = |offset: f32| {
-        let step = (offset + hue / 30.0) % 12.0;
-        lightness - reach * (step - 3.0).min(9.0 - step).clamp(-1.0, 1.0)
-    };
-    Color::from_rgb(channel(0.0), channel(8.0), channel(4.0))
-}
-
-pub fn tag_colour(style: Style, tag: &str) -> Color {
-    let hue = match COLOURS.iter().position(|known| *known == tag) {
-        Some(0) => 0.0,
-        Some(1) => 26.0,
-        Some(2) => 48.0,
-        Some(3) => 125.0,
-        Some(4) => 212.0,
-        Some(5) => 280.0,
-        _ => return style.muted,
-    };
-    let base = style.danger;
-    let most = base.r.max(base.g).max(base.b);
-    let least = base.r.min(base.g).min(base.b);
-    let lightness = f32::midpoint(most, least);
-    let reach = lightness.min(1.0 - lightness).max(0.001);
-    let saturation = ((most - least) / 2.0 / reach).clamp(0.6, 1.0);
-    hue_colour(hue, saturation, lightness.clamp(0.35, 0.7))
 }
 
 pub fn git_colour(style: Style, status: vcs::Status) -> Color {
@@ -151,21 +127,11 @@ fn disc<'a>(
         })
 }
 
-fn dots<'a>(style: Style, tags: &[String], size: f32) -> Vec<Element<'a>> {
-    tags.iter()
-        .take(MOST_TAGS)
-        .map(|tag| {
-            let colour = tag_colour(style, tag);
-            container(nothing())
-                .width(size)
-                .height(size)
-                .style(move |_| kit::rounded(colour, size / 2.0))
-                .into()
-        })
-        .collect()
+fn dots<'a>(tags: &[Color], size: f32) -> Vec<Element<'a>> {
+    tags.iter().map(|colour| dot(*colour, size)).collect()
 }
 
-fn link<'a>(style: Style, marks: &Marks<'_>, path: &Path, size: f32) -> Element<'a> {
+fn link<'a>(style: Style, marks: &Marks, path: &Path, size: f32) -> Element<'a> {
     let (name, symbol, colour) = if marks.broken {
         ("broken", "link-broken", style.danger)
     } else {
@@ -182,13 +148,13 @@ fn lock<'a>(style: Style, path: &Path, size: f32) -> Element<'a> {
         .into()
 }
 
-fn tag_dots<'a>(style: Style, marks: &Marks<'_>, path: &Path, size: f32) -> Element<'a> {
-    container(row(dots(style, marks.tags, size)).spacing(2))
+fn tag_dots<'a>(marks: &Marks, path: &Path, size: f32) -> Element<'a> {
+    container(row(dots(&marks.tags, size)).spacing(2))
         .id(ids::mark("tags", path))
         .into()
 }
 
-pub fn corners<'a>(style: Style, marks: &Marks<'_>, path: &Path, icon: f32) -> Element<'a> {
+pub fn corners<'a>(style: Style, marks: &Marks, path: &Path, icon: f32) -> Element<'a> {
     if !marks.link && !marks.locked && marks.git.is_none() && marks.tags.is_empty() {
         return nothing();
     }
@@ -197,7 +163,7 @@ pub fn corners<'a>(style: Style, marks: &Marks<'_>, path: &Path, icon: f32) -> E
     let tags = if marks.tags.is_empty() {
         nothing()
     } else {
-        tag_dots(style, marks, path, (size * 0.5).round())
+        tag_dots(marks, path, (size * 0.5).round())
     };
     let git = marks.git.map_or_else(nothing, |status| {
         disc(
@@ -232,7 +198,7 @@ pub fn corners<'a>(style: Style, marks: &Marks<'_>, path: &Path, icon: f32) -> E
     .into()
 }
 
-pub fn small_link<'a>(style: Style, marks: &Marks<'_>, path: &Path, icon: f32) -> Element<'a> {
+pub fn small_link<'a>(style: Style, marks: &Marks, path: &Path, icon: f32) -> Element<'a> {
     if !marks.link {
         return nothing();
     }
@@ -245,7 +211,7 @@ pub fn small_link<'a>(style: Style, marks: &Marks<'_>, path: &Path, icon: f32) -
 
 pub fn trailing<'a>(
     style: Style,
-    marks: &Marks<'_>,
+    marks: &Marks,
     path: &Path,
     muted: Color,
     git_too: bool,
@@ -265,7 +231,7 @@ pub fn trailing<'a>(
     };
     row![
         part(!marks.tags.is_empty(), "tags", &|| {
-            row(dots(style, marks.tags, (style.size * 0.55).round()))
+            row(dots(&marks.tags, (style.size * 0.55).round()))
                 .spacing(2)
                 .into()
         }),

@@ -20,7 +20,8 @@ use zestfiles::app::message::{
 };
 use zestfiles::app::{Drag, Start};
 use zestfiles::ui::icons::Icons;
-use zestfiles::ui::sidebar::{ids, tags};
+use zestfiles::ui::sidebar::ids;
+use zestfiles::ui::tags;
 use zestfiles_core::config::{Config, Section};
 use zestfiles_core::devices::{Device, DeviceKind, Usage};
 use zestfiles_core::icons::IconTheme;
@@ -1324,7 +1325,7 @@ fn every_tag_has_its_colour_and_opens_its_files() {
             let row = at(&mut screen, name);
             let dot = pixel(&image, icon_box(row, 20.0).center());
             assert!(
-                same(dot, tags::colour(style, &name.to_lowercase())),
+                same(dot, tags::colour(&screen.app, &name.to_lowercase())),
                 "{name}"
             );
             assert!(

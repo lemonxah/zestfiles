@@ -348,4 +348,8 @@ pub enum Loaded {
     Launched(Result<(), Failure>),
     Saved(Result<(), Failure>),
     Notice(String),
+    Tagged {
+        files: Vec<(PathBuf, Vec<String>)>,
+        problems: Vec<String>,
+    },
 }

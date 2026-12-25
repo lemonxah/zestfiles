@@ -138,6 +138,7 @@ impl JobSpec {
                     "items"
                 )
             ),
+            Self::Retag { change, .. } => crate::app::tags::title(change),
             Self::Undo(record) => format!("Undo {}", record.label),
             Self::Redo(record) => format!("Redo {}", record.label),
         }

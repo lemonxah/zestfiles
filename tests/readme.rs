@@ -5,6 +5,7 @@ use zestfiles_core::Entry;
 use zestfiles_core::actions::Action;
 use zestfiles_core::config::{self, Config};
 use zestfiles_core::keymap::{Command, Keymap};
+use zestfiles_core::tags::{Tag, Tags};
 use zestfiles_core::theme::{self, Theme};
 use zestfiles_core::{network, places};
 
@@ -58,6 +59,7 @@ fn complete() -> Config {
     Config {
         servers: vec![network::Server::default()],
         actions: vec![Action::default()],
+        tags: Tags(vec![Tag::default()]),
         ..Config::default()
     }
 }
@@ -101,6 +103,7 @@ fn sections() -> Vec<(&'static str, &'static str)> {
         ("interface", "### `[interface]`"),
         ("servers", "### `[[servers]]`"),
         ("actions", "### `[[actions]]`"),
+        ("tags", "### `[[tags]]`"),
     ]
 }
 
@@ -109,7 +112,8 @@ fn defaults() -> BTreeMap<String, String> {
         + "\n[[servers]]\nname = \"\"\nuri = \"\"\n"
         + "\n[[actions]]\nname = \"\"\ncommand = \"\"\nicon = \"\"\npatterns = []\nmimes = []\n"
         + "files = true\nfolders = true\nbackground = false\nmin = 1\nsubmenu = \"\"\n"
-        + "shortcut = \"\"\nterminal = false\n";
+        + "shortcut = \"\"\nterminal = false\n"
+        + "\n[[tags]]\nname = \"\"\ncolour = \"grey\"\n";
     let mut found = BTreeMap::new();
     let mut group = String::new();
     let mut lines = text.lines();
@@ -182,7 +186,7 @@ fn every_setting_is_described_with_its_default() {
 fn choices_and_limits_are_described() {
     let mut checked = 0;
     for (group, title) in sections() {
-        if matches!(group, "servers" | "actions") {
+        if matches!(group, "servers" | "actions" | "tags") {
             continue;
         }
         for row in table(section(title)) {
@@ -261,7 +265,7 @@ fn the_examples_are_valid() {
         assert_ne!(config, Config::default());
         found += 1;
     }
-    assert_eq!(found, 2);
+    assert_eq!(found, 3);
 
     let example = &blocks(section("## Themes"), "toml")[0];
     let ocean = theme::parse("ocean", example).unwrap();

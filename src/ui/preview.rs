@@ -3,6 +3,7 @@ use crate::app::{App, Thumb};
 use crate::ui::fresh::fresh;
 use crate::ui::kit::{self, Element, SMALL, filled, nothing};
 use crate::ui::style::Style;
+use crate::ui::tags::{colour, dot};
 use crate::ui::{shorten, statusbar};
 use iced::widget::scrollable::{Direction, Scrollbar};
 use iced::widget::text::Wrapping;
@@ -17,6 +18,7 @@ use zestfiles_core::entry::Kind;
 use zestfiles_core::format::{self, count};
 use zestfiles_core::nav::Location;
 use zestfiles_core::preview::Content;
+use zestfiles_core::tags::label;
 use zestfiles_core::{icons, mime, vcs};
 
 const PATIENCE: Duration = Duration::from_millis(300);
@@ -43,14 +45,14 @@ struct Subject<'a> {
     name: String,
     kind: String,
     picture: Option<Element<'a>>,
-    rows: Vec<(String, Value<'a>)>,
+    rows: Vec<(String, Value)>,
     content: Option<Body<'a>>,
 }
 
-enum Value<'a> {
+enum Value {
     Text(String),
     State(&'static str, Color),
-    Tags(&'a [String]),
+    Tags(Vec<(String, Color)>),
 }
 
 enum Body<'a> {
@@ -83,7 +85,7 @@ fn key(value: impl Hash) -> u64 {
     hasher.finish()
 }
 
-fn text_row<'a>(label: &str, value: impl Into<String>) -> (String, Value<'a>) {
+fn text_row(label: &str, value: impl Into<String>) -> (String, Value) {
     (label.into(), Value::Text(value.into()))
 }
 
@@ -266,6 +268,10 @@ fn file<'a>(app: &'a App, pane: &'a Pane, entry: &'a Entry, size: Size) -> Subje
         rows.push(text_row("Permissions", format::permissions(entry.mode)));
     }
     if let Some(tags) = pane.tags.get(&entry.path).filter(|tags| !tags.is_empty()) {
+        let tags = tags
+            .iter()
+            .map(|tag| (label(tag), colour(app, tag)))
+            .collect();
         rows.push(("Tags".into(), Value::Tags(tags)));
     }
     if let Some(status) = pane
@@ -463,7 +469,7 @@ fn arrange<'a>(app: &App, subject: Subject<'a>, size: Size) -> Element<'a> {
     )
 }
 
-fn detail<'a>(style: Style, label: String, value: Value<'a>, wide: bool) -> Element<'a> {
+fn detail<'a>(style: Style, label: String, value: Value, wide: bool) -> Element<'a> {
     let small = style.size * SMALL;
     let value: Element<'a> = match value {
         Value::Text(text) => shorten::name(style, text)
@@ -476,7 +482,7 @@ fn detail<'a>(style: Style, label: String, value: Value<'a>, wide: bool) -> Elem
             .colour(colour)
             .width(Length::Fill)
             .into(),
-        Value::Tags(tags) => Row::with_children(tags.iter().map(|tag| dot(style, tag)))
+        Value::Tags(tags) => Row::with_children(tags.into_iter().map(|tag| named_tag(style, tag)))
             .spacing(12)
             .width(Length::Fill)
             .wrap()
@@ -493,14 +499,9 @@ fn detail<'a>(style: Style, label: String, value: Value<'a>, wide: bool) -> Elem
     }
 }
 
-fn dot<'a>(style: Style, tag: &'a str) -> Element<'a> {
-    let colour = kit::tag_colour(style, tag);
-    let side = (style.size * 0.6).round();
+fn named_tag<'a>(style: Style, (tag, colour): (String, Color)) -> Element<'a> {
     row![
-        container(nothing())
-            .width(side)
-            .height(side)
-            .style(move |_| kit::rounded(colour, side / 2.0)),
+        dot(colour, (style.size * 0.6).round()),
         shorten::name(style, tag).size(style.size * SMALL),
     ]
     .spacing(4)

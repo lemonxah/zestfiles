@@ -1,4 +1,5 @@
 use crate::app::message::{DropAction, Failure, JobId, PaneId};
+use crate::app::tags::{TagDialog, TagMessage};
 use std::path::PathBuf;
 use std::time::Instant;
 use zestfiles_core::Entry;
@@ -554,6 +555,7 @@ pub enum Dialog {
     },
     Properties(Box<Properties>),
     Preferences(Preferences),
+    Tag(TagDialog),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -623,4 +625,5 @@ pub enum DialogMessage {
     ServerClosed,
     ImportThunar,
     ImportedActions(Result<Vec<Action>, Failure>),
+    Tag(TagMessage),
 }

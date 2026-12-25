@@ -79,6 +79,10 @@ impl App {
                 self.submit();
                 return;
             }
+            DialogMessage::Tag(message) => {
+                self.tag_message(message);
+                return;
+            }
             DialogMessage::ImportThunar => {
                 self.effects.push(Effect::ImportThunar);
                 return;
@@ -845,6 +849,7 @@ impl App {
                     self.save_server();
                 }
             }
+            Dialog::Tag(dialog) => self.submit_tag(dialog),
         }
     }
 

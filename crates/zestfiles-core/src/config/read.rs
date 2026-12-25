@@ -5,6 +5,7 @@ use super::{
 use crate::actions::Action;
 use crate::format::{DateStyle, is_date_format};
 use crate::network::Server;
+use crate::tags::{self, Tag, Tags};
 use crate::view::Sort;
 use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
@@ -375,10 +376,45 @@ fn action(value: Value, notes: &mut Notes) -> Option<Action> {
     Some(action)
 }
 
+fn tag_items(values: Vec<Value>, notes: &mut Notes) -> Vec<Option<Tag>> {
+    let mut seen = Vec::new();
+    items(values, notes, |value, notes| {
+        let Value::Table(table) = value else {
+            notes.say("expected a group of settings");
+            return None;
+        };
+        let mut tag = Tag::default();
+        let mut fields = Fields::new(table, notes.again());
+        fields.read("name", &mut tag.name, text);
+        fields.read("colour", &mut tag.colour, |value, notes| {
+            text(value, notes).and_then(|text| {
+                tags::Colour::try_from(text)
+                    .map_err(|problem| notes.say(problem))
+                    .ok()
+            })
+        });
+        fields.finish();
+        let label = match tags::check_name(&tag.name) {
+            Ok(name) => tags::label(name),
+            Err(error) => {
+                notes.below("name").say(error);
+                return None;
+            }
+        };
+        if seen.contains(&label) {
+            notes.say("listed twice");
+            return None;
+        }
+        seen.push(label);
+        tag.name = tag.name.trim().to_string();
+        Some(tag)
+    })
+}
+
 fn items<T>(
     values: Vec<Value>,
     notes: &mut Notes,
-    read: impl Fn(Value, &mut Notes) -> Option<T>,
+    mut read: impl FnMut(Value, &mut Notes) -> Option<T>,
 ) -> Vec<Option<T>> {
     values
         .into_iter()
@@ -415,6 +451,7 @@ pub fn known_items(path: &str, values: Vec<Value>) -> Vec<Option<Value>> {
         "view.columns" => plain(column_items(values, &mut notes)),
         "servers" => plain(items(values, &mut notes, server)),
         "actions" => plain(items(values, &mut notes, action)),
+        "tags" => plain(tag_items(values, &mut notes)),
         _ => values.into_iter().map(Some).collect(),
     }
 }
@@ -561,6 +598,9 @@ pub fn config(table: Table) -> (Config, Vec<String>) {
         &mut config.actions,
         list(|values, notes| items(values, notes, action)),
     );
+    fields.read("tags", &mut config.tags, |value, notes| {
+        list(tag_items)(value, notes).map(Tags)
+    });
     fields.finish();
     config.normalise();
     (config, warnings)
