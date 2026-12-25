@@ -1,10 +1,12 @@
-use crate::app::effect::{Answer, Answers, JobSpec};
+use crate::app::App;
+use crate::app::effect::{Answer, Answers, Effect, JobSpec};
 use crate::app::message::JobId;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use zestfiles_core::config::KeepAwake;
 use zestfiles_core::nav::Location;
 use zestfiles_core::{Control, Progress};
 
@@ -24,6 +26,7 @@ pub struct Job {
 }
 
 const QUIET: Duration = Duration::from_secs(2);
+const SOON: Duration = Duration::from_secs(2);
 
 impl Job {
     pub fn new(id: JobId, title: String, spec: JobSpec, now: Instant) -> (Self, Answers) {
@@ -98,6 +101,26 @@ impl Job {
 
     pub fn visible(&self, now: Instant) -> bool {
         self.waiting || self.queued || now.duration_since(self.started) > Duration::from_millis(400)
+    }
+}
+
+impl App {
+    pub(super) fn keep_awake(&mut self) {
+        let works = |job: &Job| {
+            !job.waiting
+                && !job.queued
+                && !job.paused
+                && self.now.saturating_duration_since(job.started) > SOON
+        };
+        let wanted = if self.jobs.iter().any(works) {
+            self.config.behaviour.keep_awake
+        } else {
+            KeepAwake::No
+        };
+        if self.awake != wanted {
+            self.awake = wanted;
+            self.effects.push(Effect::KeepAwake(wanted));
+        }
     }
 }
 

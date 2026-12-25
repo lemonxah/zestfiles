@@ -1,3 +1,4 @@
+use crate::bus::{Bus, Note};
 use crate::dialogs::{Opening, awkward, dialogs_fit, show};
 use crate::support::{PATIENCE, Screen, plain, sample, write};
 use std::path::{Path, PathBuf};
@@ -5,13 +6,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use zestfiles::app::dialog::{Confirm, Dialog};
-use zestfiles::app::effect::{Env, JobSpec};
+use zestfiles::app::effect::{Effect, Env, JobSpec};
 use zestfiles::app::jobs::Job;
 use zestfiles::app::message::{DropAction, JobMessage, Message};
 use zestfiles::app::questions::Asking;
 use zestfiles::app::{Start, ids};
 use zestfiles::ui::jobs;
-use zestfiles_core::config::{Config, OneAtATime};
+use zestfiles_core::config::{Config, KeepAwake, OneAtATime};
 use zestfiles_core::devices::Usage;
 use zestfiles_core::drives::{Drives, Place};
 use zestfiles_core::ops::Question;
@@ -477,6 +478,97 @@ fn a_job_that_waits_for_an_answer_does_not_hold_up_the_others() {
     screen.click("Replace");
     screen.wait("the first job", |app| app.jobs.is_empty());
     assert_eq!(text(screen.path("Music/alpha.txt")), "alpha\n");
+}
+
+fn awake_config(what: KeepAwake) -> Config {
+    let mut config = plain();
+    config.behaviour.keep_awake = what;
+    config
+}
+
+#[test]
+fn the_computer_stays_awake_while_a_job_runs() {
+    let Some(bus) = Bus::start(&[]) else {
+        return;
+    };
+    let gate = Gate::new();
+    let mut screen = on(awake_config(KeepAwake::Computer), sample, |env| {
+        env.buses.system = bus.address();
+        env.drives = gate.drives(mounted(vec![(env.home.join("Music"), usb("ext4"))]));
+    });
+    screen.impatient = true;
+    let id = start_copy(&mut screen, "alpha.txt", "Music");
+    screen.send(Message::Tick);
+    assert!(bus.held().is_empty(), "a short job needs nothing");
+    screen.app.jobs[0].started -= Duration::from_secs(5);
+    screen.send(Message::Tick);
+    let sleep = [("sleep".to_string(), "block".to_string())];
+    pump(&mut screen, "the lock", |_| bus.held() == sleep);
+    screen.app.configure(awake_config(KeepAwake::Screen), false);
+    screen.send(Message::Tick);
+    let idle = [("sleep:idle".to_string(), "block".to_string())];
+    pump(&mut screen, "the other lock", |_| bus.held() == idle);
+    screen.send(Message::Job(id, JobMessage::Pause));
+    pump(&mut screen, "no lock during a pause", |_| {
+        bus.held().is_empty()
+    });
+    screen.send(Message::Job(id, JobMessage::Resume));
+    pump(&mut screen, "the lock again", |_| bus.held() == idle);
+    gate.release();
+    pump(&mut screen, "no lock at the end", |screen| {
+        screen.app.jobs.is_empty() && bus.held().is_empty()
+    });
+}
+
+#[test]
+fn the_computer_may_sleep_when_the_setting_says_so() {
+    let Some(bus) = Bus::start(&[]) else {
+        return;
+    };
+    let mut screen = on(awake_config(KeepAwake::No), sample, |env| {
+        env.buses.system = bus.address();
+    });
+    let id = start_copy(&mut screen, "alpha.txt", "Music");
+    screen.app.jobs[0].started -= Duration::from_secs(5);
+    screen.send(Message::Job(id, JobMessage::Pause));
+    screen.settle();
+    assert!(bus.locks.lock().unwrap().is_empty());
+    assert!(!screen.did(|effect| matches!(effect, Effect::KeepAwake(_))));
+}
+
+#[test]
+fn a_long_job_is_announced_when_another_window_has_the_focus() {
+    let Some(bus) = Bus::start(&["body", "body-markup"]) else {
+        return;
+    };
+    let mut screen = on(
+        plain(),
+        |home| {
+            sample(home);
+            write(home.join("a & <b>.txt"), "x");
+        },
+        |env| env.buses.session = bus.address(),
+    );
+    let mut copy = |screen: &mut Screen, focused: bool, seconds: u64| {
+        screen.send(Message::Focused(focused));
+        let spec = JobSpec::Duplicate(vec![screen.path("a & <b>.txt")]);
+        screen.app.start_job(spec);
+        screen.app.jobs[0].started -= Duration::from_secs(seconds);
+        screen.pump();
+        screen.settle();
+        bus.notes()
+    };
+    assert_eq!(copy(&mut screen, true, 60), []);
+    assert_eq!(copy(&mut screen, false, 5), []);
+    assert_eq!(
+        copy(&mut screen, false, 60),
+        [Note {
+            title: "Finished".into(),
+            text: "Duplicate “a &amp; &lt;b&gt;.txt”".into()
+        }]
+    );
+    screen.app.config.behaviour.notify_after_seconds = 0;
+    assert_eq!(copy(&mut screen, false, 60).len(), 1);
 }
 
 fn asked(question: Question) -> Dialog {

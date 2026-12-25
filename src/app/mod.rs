@@ -38,7 +38,7 @@ use std::time::{Duration, Instant, SystemTime};
 use zestfiles_core::Control;
 use zestfiles_core::apps::Apps;
 use zestfiles_core::clipboard::Files;
-use zestfiles_core::config::{Config, OneAtATime, Section, StartIn};
+use zestfiles_core::config::{Config, KeepAwake, OneAtATime, Section, StartIn};
 use zestfiles_core::devices::{Device, Usage};
 use zestfiles_core::keymap::Keymap;
 use zestfiles_core::nav::{self, Input, Location};
@@ -174,6 +174,7 @@ pub struct App {
     scroll_stale: bool,
     session_stale: bool,
     pub closing: bool,
+    awake: KeepAwake,
     effects: Vec<Effect>,
 }
 
@@ -232,6 +233,7 @@ impl App {
             scroll_stale: false,
             session_stale: false,
             closing: false,
+            awake: KeepAwake::No,
             effects: Vec::new(),
             env,
             config,
@@ -600,6 +602,7 @@ impl App {
     }
 
     fn settle(&mut self) {
+        self.keep_awake();
         if self.closing {
             return;
         }

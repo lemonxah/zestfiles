@@ -4,6 +4,7 @@ use crate::app::message::{
     Loaded, Message, OpenIn, PaneId, PaneMessage,
 };
 use crate::app::turns::{self, Turn, Turns};
+use crate::bus::{self, Awake, Buses};
 use iced::Point;
 use iced::widget::Id;
 use std::collections::VecDeque;
@@ -18,7 +19,7 @@ use zestfiles_core::actions::Action;
 use zestfiles_core::apps::Apps;
 use zestfiles_core::archive::{self, Compression, Destination};
 use zestfiles_core::clipboard::{self, Contents, Files};
-use zestfiles_core::config::{self, Config, OneAtATime};
+use zestfiles_core::config::{self, Config, KeepAwake, OneAtATime};
 use zestfiles_core::devices::{self, Device};
 use zestfiles_core::drives::Drives;
 use zestfiles_core::icons::IconTheme;
@@ -246,6 +247,7 @@ pub enum Effect {
     ToggleTag(Vec<PathBuf>, String),
     PreferencesLists,
     ImportThunar,
+    KeepAwake(KeepAwake),
     Notify {
         title: String,
         text: String,
@@ -267,6 +269,7 @@ pub struct Env {
     pub drives: Drives,
     pub thumbnailer: Arc<Thumbnailer>,
     pub system: bool,
+    pub buses: Buses,
     pub clipboard: Arc<Mutex<Option<Contents>>>,
 }
 
@@ -290,6 +293,7 @@ impl Env {
             drives: Drives::system(),
             thumbnailer: Arc::new(Thumbnailer::system()),
             system: true,
+            buses: Buses::usual(),
             clipboard: Arc::default(),
             home,
         }
@@ -375,6 +379,7 @@ pub struct Runtime {
     saves: Arc<Queue>,
     watches: Arc<Watches>,
     turns: Arc<Turns>,
+    awake: Arc<Awake>,
     pub save_delay: Duration,
 }
 
@@ -422,6 +427,7 @@ impl Runtime {
             saves: Arc::default(),
             watches: Arc::default(),
             turns: Arc::default(),
+            awake: Arc::default(),
         }
     }
 
@@ -511,6 +517,11 @@ impl Runtime {
                     );
                     job(id, spec, &control, &answers, &turn, &env, &emit);
                 });
+            }
+            Effect::KeepAwake(what) => {
+                let (awake, env) = (self.awake.clone(), self.env.clone());
+                awake.want(what);
+                self.background(move || awake.apply(&env.buses.system));
             }
             Effect::SaveConfig(config) => self.save_config(config),
             Effect::LoadConfig => {
@@ -997,6 +1008,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         | Effect::AcceptDrop(_)
         | Effect::Exit
         | Effect::Job { .. }
+        | Effect::KeepAwake(_)
         | Effect::Watch(_)
         | Effect::Thumbnails(_)
         | Effect::LoadConfig
@@ -1536,14 +1548,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
             )));
         }
         Effect::Notify { title, text } => {
-            if env.system {
-                let _ = process::spawn_detached(
-                    Process::new("notify-send")
-                        .args(["-a", "zestfiles", "-i", "system-file-manager", "--"])
-                        .arg(title)
-                        .arg(text),
-                );
-            }
+            bus::notify(&env.buses.session, &title, &text);
         }
     }
 }

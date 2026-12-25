@@ -18,6 +18,7 @@ use zestfiles::app::effect::{Effect, Emit, Env, Runtime};
 use zestfiles::app::menu::MenuMessage;
 use zestfiles::app::message::{DragMessage, DropZone, Message};
 use zestfiles::app::{App, Start, ids};
+use zestfiles::bus::Buses;
 use zestfiles::shell;
 use zestfiles::ui;
 use zestfiles_core::config::Config;
@@ -91,6 +92,7 @@ pub fn test_env(root: &Path) -> Env {
             programs: Vec::new(),
         }),
         system: false,
+        buses: Buses::default(),
         clipboard: Arc::new(Mutex::new(None)),
         home,
     }

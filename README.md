@@ -63,7 +63,6 @@ zestfiles starts other programs for some tasks. Without them only that task is m
 | `ffprobe` | ffmpeg | ffmpeg | Details of audio and video |
 | `git` | git | git | Git status |
 | `avahi-browse` | avahi | avahi-utils | Finding servers on the local network |
-| `notify-send` | libnotify | libnotify-bin | Notifications for long jobs |
 | `gsettings` | glib2 | libglib2.0-bin | Name of the system icon theme |
 
 Thumbnails of PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, QOI, TGA and PNM pictures are built in. For other types, such as video, the `.thumbnailer` files of installed programs are used, for example those of ffmpegthumbnailer. Thumbnails are stored in `~/.cache/thumbnails`, which other programs share.
