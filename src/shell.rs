@@ -13,6 +13,7 @@ use iced::keyboard::{self, Key};
 use iced::widget::{Id, operation, selector};
 use iced::{Event, Rectangle, Size, Subscription, Task, event, window};
 use std::io::Read;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
@@ -317,7 +318,7 @@ pub fn wait_for_end(input: impl Read + Send + 'static, emit: Emit) {
     });
 }
 
-pub fn choose(request: Box<Request>) -> Result<Option<Answer>, iced::Error> {
+pub fn choose(request: Box<Request>) -> Result<Option<Answer>, Box<dyn std::error::Error>> {
     let answer = Arc::default();
     let start = Start {
         choose: Some(request),
@@ -365,11 +366,33 @@ fn joins_a_window(config: &Config, start: &Start, home: &Path, meeting: Option<&
     }
 }
 
-pub fn run(start: Start) -> iced::Result {
+fn display() -> Result<(), String> {
+    let value = |name| std::env::var_os(name).filter(|value| !value.is_empty());
+    let Some(name) = value("WAYLAND_DISPLAY").filter(|_| value("WAYLAND_SOCKET").is_none()) else {
+        return ["WAYLAND_SOCKET", "DISPLAY"]
+            .into_iter()
+            .any(|name| value(name).is_some())
+            .then_some(())
+            .ok_or_else(|| "There is no display. WAYLAND_DISPLAY is not set".into());
+    };
+    let socket = PathBuf::from(value("XDG_RUNTIME_DIR").unwrap_or_default()).join(&name);
+    match UnixStream::connect(socket) {
+        Ok(_) => Ok(()),
+        Err(error) => Err(format!(
+            "The display {} cannot be used: {error}",
+            name.display()
+        )),
+    }
+}
+
+pub fn run(start: Start) -> Result<(), Box<dyn std::error::Error>> {
     open(start, Arc::default())
 }
 
-fn open(start: Start, answer: Arc<Mutex<Option<Answer>>>) -> iced::Result {
+fn open(
+    start: Start,
+    answer: Arc<Mutex<Option<Answer>>>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let choosing = start.choose.is_some();
     let attached = start
         .choose
@@ -382,6 +405,7 @@ fn open(start: Start, answer: Arc<Mutex<Option<Answer>>>) -> iced::Result {
     if joins_a_window(&config, &start, &env.home, meeting.as_deref()) {
         return Ok(());
     }
+    display()?;
     let session = start.session(&env);
     let size = Size::new(session.width, session.height);
     let first = Mutex::new(Some((env, config, session, start, warnings)));
@@ -433,5 +457,6 @@ fn open(start: Start, answer: Arc<Mutex<Option<Answer>>>) -> iced::Result {
     .scale_factor(|shell: &Shell| shell.app.config.appearance.scale)
     .antialiasing(true)
     .window(settings)
-    .run()
+    .run()?;
+    Ok(())
 }

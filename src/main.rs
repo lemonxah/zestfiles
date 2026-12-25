@@ -9,7 +9,7 @@ fn main() -> ExitCode {
         .map(|argument| cli::text(argument, &current));
     match cli::parse(arguments, &current) {
         Run::Print(text) => {
-            print!("{text}");
+            let _ = write!(std::io::stdout(), "{text}");
             ExitCode::SUCCESS
         }
         Run::Fail(text) => {
