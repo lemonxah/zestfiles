@@ -5,7 +5,7 @@ use crate::pictures::NEW;
 use crate::support::{Screen, plain, sample, write};
 use iced::widget::button::Status;
 use iced::widget::selector::Candidate;
-use iced::{Background, Color, Rectangle};
+use iced::{Background, Color, Rectangle, Size};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -459,6 +459,51 @@ fn the_problems_of_the_file_chooser_are_shown_whole() {
 #[test]
 fn every_message_is_shown_whole_in_the_largest_letters() {
     places_are_whole(24.0);
+}
+
+fn focusable(screen: &mut Screen) -> Vec<Rectangle> {
+    screen.find_all(|candidate| match candidate {
+        Candidate::Focusable { visible_bounds, .. } => visible_bounds,
+        _ => None,
+    })
+}
+
+#[test]
+fn everything_that_can_be_clicked_in_a_dialog_takes_the_focus() {
+    let mut wrong = BTreeSet::new();
+    for (name, open) in openings() {
+        let mut screen = crowded(full(14.0));
+        open(&mut screen);
+        screen.resize(1200.0, 800.0);
+        if matches!(screen.app.dialogs.last(), Some(Dialog::OpenWith(_))) {
+            let chosen = |screen: &Screen| match screen.app.dialogs.last() {
+                Some(Dialog::OpenWith(open)) => open.selected.clone(),
+                _ => None,
+            };
+            let first = chosen(&screen);
+            screen.key("down");
+            assert_ne!(chosen(&screen), first);
+            continue;
+        }
+        let area = written(&mut screen)
+            .into_iter()
+            .map(|(_, bounds)| bounds)
+            .reduce(|all, bounds| all.union(&bounds))
+            .expect("a dialog with texts")
+            .expand(20.0);
+        let area = area
+            .intersection(&Rectangle::with_size(Size::new(1200.0, 800.0)))
+            .expect("a dialog in the window");
+        let clicked = screen.pointed(area, 12);
+        assert!(!clicked.is_empty(), "{name}");
+        let reached = focusable(&mut screen);
+        for point in clicked {
+            if !reached.iter().any(|stop| stop.expand(3.0).contains(point)) {
+                wrong.insert(format!("{name}: {point:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 fn dialogs_are_whole(size: f32) {
