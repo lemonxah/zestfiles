@@ -1,5 +1,5 @@
 use super::server::Network;
-use crate::support::{Screen, plain, sample, write};
+use crate::support::{PATIENCE, Screen, plain, sample, write};
 use iced::{Event, window};
 use std::path::Path;
 use std::sync::Arc;
@@ -382,4 +382,38 @@ fn renaming_on_a_server_knows_the_names_that_are_taken() {
     let known = rename.known.as_ref().unwrap();
     assert!(known.contains(&screen.path("nas/songs/one.ogg")));
     assert!(screen.is_shown(&ids::dialog()));
+}
+
+fn rename(screen: &Screen, path: &str, name: &str) {
+    screen.runtime.run(Effect::Rename {
+        pane: screen.app.pane().id,
+        path: screen.path(path),
+        name: name.into(),
+    });
+}
+
+#[test]
+fn renaming_on_a_silent_server_does_not_hold_up_other_places() {
+    let network = Arc::new(Network::default());
+    network.remote("nas");
+    network.remote("other");
+    let mut screen = on(&network, plain());
+    write(screen.path("other/a.txt"), "x");
+    network.silence("nas");
+    rename(&screen, "nas/film.mkv", "one.mkv");
+    rename(&screen, "nas/one.mkv", "two.mkv");
+    rename(&screen, "alpha.txt", "one.txt");
+    rename(&screen, "one.txt", "two.txt");
+    rename(&screen, "other/a.txt", "b.txt");
+    let started = Instant::now();
+    while !(screen.path("two.txt").exists() && screen.path("other/b.txt").exists()) {
+        assert!(started.elapsed() < PATIENCE, "the renames wait");
+        std::thread::yield_now();
+    }
+    assert!(screen.path("nas/film.mkv").exists());
+    network.answer();
+    screen.settle();
+    assert!(screen.path("nas/two.mkv").exists());
+    assert!(!screen.path("nas/one.mkv").exists());
+    assert_eq!(screen.toasts(), Vec::<String>::new());
 }

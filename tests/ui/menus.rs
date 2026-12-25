@@ -320,6 +320,31 @@ fn own_actions_appear_for_the_files_they_accept() {
 }
 
 #[test]
+fn an_open_menu_runs_the_action_that_it_shows() {
+    let action = |name: &str| zestfiles_core::actions::Action {
+        name: name.into(),
+        command: format!("echo {name} %f"),
+        ..Default::default()
+    };
+    let mut config = plain();
+    config.actions = vec![action("Print"), action("Resize")];
+    let mut screen = Screen::with(config.clone(), sample);
+    select_and_open_menu(&mut screen, &["alpha.txt"]);
+    config.actions = vec![action("Remove"), action("Print")];
+    screen.app.configure(config, false);
+    pick(&mut screen, "Print");
+    let run: Vec<&str> = screen
+        .performed
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::RunAction { action, .. } => Some(action.name.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(run, ["Print"]);
+}
+
+#[test]
 fn labels_are_whole_at_every_font_size() {
     for size in [11.0, 14.0, 16.0, 20.0, 24.0] {
         let mut config = plain();

@@ -111,6 +111,7 @@ fn collect(
     mut pipe: impl Read + AsFd,
     limit: usize,
     ended: &OnceLock<Instant>,
+    control: &Control,
     full: Option<&AtomicBool>,
 ) -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -120,7 +121,7 @@ fn collect(
         let ready = wait_for(&pipe, PollFlags::IN);
         if let Some(ended) = ended.get()
             && (ended.elapsed() >= LONGEST_REST
-                || (!ready && last.max(*ended).elapsed() >= LAST_WORDS))
+                || (!ready && (control.is_cancelled() || last.max(*ended).elapsed() >= LAST_WORDS)))
         {
             break;
         }
@@ -191,11 +192,13 @@ pub fn capture_within(
         });
         let out = scope.spawn(move || {
             stdout.map_or_else(Vec::new, |pipe| {
-                collect(pipe, limits.output, ended, Some(full))
+                collect(pipe, limits.output, ended, control, Some(full))
             })
         });
         let err = scope.spawn(move || {
-            stderr.map_or_else(Vec::new, |pipe| collect(pipe, MESSAGE_LIMIT, ended, None))
+            stderr.map_or_else(Vec::new, |pipe| {
+                collect(pipe, MESSAGE_LIMIT, ended, control, None)
+            })
         });
         let mut cancelled = false;
         let mut killed = false;
@@ -289,6 +292,49 @@ mod tests {
         .unwrap();
         assert!(output.success);
         assert_eq!(output.stdout, b"hello");
+    }
+
+    #[test]
+    fn a_program_left_in_the_background_is_not_waited_for() {
+        let folder = tempfile::tempdir().unwrap();
+        let go = folder.path().join("go");
+        assert!(Command::new("mkfifo").arg(&go).status().unwrap().success());
+        let script = "(read line <\"$1\"; echo late) & echo done; echo wrong >&2";
+        let output = capture(
+            Command::new("sh").args(["-c", script, "sh"]).arg(&go),
+            None,
+            &Control::default(),
+        )
+        .unwrap();
+        std::fs::write(&go, "x\n").unwrap();
+        assert_eq!(output.stdout_text(), "done\n");
+        assert_eq!(output.stderr_text(), "wrong");
+    }
+
+    #[test]
+    fn cancelling_ends_the_wait_for_a_program_in_the_background() {
+        let (reader, mut writer) = io::pipe().unwrap();
+        writer.write_all(b"done").unwrap();
+        let later = Instant::now() + Duration::from_secs(20);
+        let ended = OnceLock::from(later);
+        let control = Control::default();
+        control.cancel();
+        assert_eq!(collect(reader, 100, &ended, &control, None), b"done");
+        assert!(Instant::now() < later);
+        drop(writer);
+    }
+
+    #[test]
+    fn long_output_is_read_to_the_end() {
+        let script = "head -c 3000000 /dev/zero; head -c 200000 /dev/zero >&2";
+        let output = capture(
+            Command::new("sh").args(["-c", script]),
+            None,
+            &Control::default(),
+        )
+        .unwrap();
+        assert_eq!(output.stdout.len(), 3_000_000);
+        assert_eq!(output.stderr.len(), 200_000);
     }
 
     #[test]

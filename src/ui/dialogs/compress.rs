@@ -1,5 +1,6 @@
 use super::confirm::items;
 use super::frame::{frame, labelled, problem_maybe, unit};
+use super::pieces::{Secret, secret};
 use super::shorten::brief;
 use crate::app::App;
 use crate::app::dialog::{Compress, DialogMessage};
@@ -70,35 +71,36 @@ pub fn view<'a>(app: &'a App, compress: &'a Compress) -> Element<'a> {
         .into()
     });
     let password = compress.format.supports_password().then(|| {
-        let secret = |id, hint, text: &'a str, message: fn(String) -> DialogMessage| {
-            kit::input(style, id, hint, text, move |text| {
-                Message::Dialog(message(text))
-            })
-            .secure(true)
+        let field = |label, id, button, text: &'a str, message: fn(String) -> DialogMessage| {
+            let secret = secret(
+                style,
+                Secret {
+                    id,
+                    button,
+                    hint: "None",
+                    text,
+                    shown: compress.shown,
+                    busy: false,
+                },
+                move |text| Message::Dialog(message(text)),
+            );
+            container(labelled(style, label, secret)).width(Length::Fill)
         };
         row![
-            container(labelled(
-                style,
+            field(
                 "Password",
-                secret(
-                    ids::dialog_secret(),
-                    "None",
-                    &compress.password,
-                    DialogMessage::CompressPassword,
-                ),
-            ))
-            .width(Length::Fill),
-            container(labelled(
-                style,
+                ids::dialog_secret(),
+                ids::dialog_show(),
+                &compress.password,
+                DialogMessage::CompressPassword,
+            ),
+            field(
                 "Repeat password",
-                secret(
-                    ids::dialog_repeat(),
-                    "None",
-                    &compress.repeated,
-                    DialogMessage::CompressRepeated,
-                ),
-            ))
-            .width(Length::Fill),
+                ids::dialog_repeat(),
+                ids::dialog_show_repeat(),
+                &compress.repeated,
+                DialogMessage::CompressRepeated,
+            ),
         ]
         .spacing(GAP)
         .into()

@@ -1,7 +1,7 @@
 use super::effect::{Effect, Emit, Env};
 use super::message::{Failure, FailureKind, Message, OpenIn, SidebarItem, SidebarMessage};
 use super::{App, ToastKind};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -21,6 +21,7 @@ const FAREWELL: Duration = Duration::from_secs(12);
 pub struct Drives {
     known: Option<HashMap<PathBuf, HashSet<PathBuf>>>,
     ours: HashMap<PathBuf, (Instant, Option<u64>)>,
+    unreadable: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -80,6 +81,18 @@ fn farewell(device: &Device) -> String {
         _ if image => format!("{name} was detached"),
         _ => format!("It is safe to remove {name}"),
     }
+}
+
+pub(super) fn mounts_of_disk<'a>(
+    devices: impl IntoIterator<Item = &'a Device>,
+    wanted: &'a Device,
+) -> BTreeSet<PathBuf> {
+    devices
+        .into_iter()
+        .filter(|device| disk(device) == disk(wanted))
+        .chain([wanted])
+        .filter_map(|device| device.mount.clone())
+        .collect()
 }
 
 pub(super) fn step_out(mount: Option<&Path>, home: &Path) {
@@ -145,6 +158,13 @@ pub(super) fn work(task: DriveTask, env: &Env, emit: &Emit) {
 }
 
 impl App {
+    pub(super) fn no_devices(&mut self, problem: &str) {
+        if !std::mem::replace(&mut self.sidebar.drives.unreadable, true) {
+            let text = format!("Drives cannot be listed: {problem}");
+            self.toast(ToastKind::Error, text);
+        }
+    }
+
     pub(super) fn devices_loaded(&mut self, devices: Vec<(Device, Option<Usage>)>) {
         let mut present: HashMap<PathBuf, HashSet<PathBuf>> = HashMap::new();
         for (device, _) in devices.iter().filter(|(device, _)| announced(device)) {
@@ -154,6 +174,7 @@ impl App {
                 .insert(device.node.clone());
         }
         self.sidebar.devices = devices;
+        self.sidebar.drives.unreadable = false;
         let Some(known) = self.sidebar.drives.known.replace(present.clone()) else {
             return;
         };

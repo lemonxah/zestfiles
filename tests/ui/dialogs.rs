@@ -20,6 +20,7 @@ use zestfiles::app::ids;
 use zestfiles::app::message::{
     DropAction, Failure, FailureKind, Loaded, Message, OpenIn, SidebarItem, SidebarMessage,
 };
+use zestfiles::app::signin::{SecretMessage, SecretTask};
 use zestfiles_core::apps::Apps;
 use zestfiles_core::archive::{Destination, Format};
 use zestfiles_core::clipboard::{Contents, Files};
@@ -27,8 +28,8 @@ use zestfiles_core::config::Config;
 use zestfiles_core::devices::{Device, DeviceKind};
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
-use zestfiles_core::network::{Host, Protocol, Support};
-use zestfiles_core::places::Bookmark;
+use zestfiles_core::network::{Host, Protocol, Server, Support};
+use zestfiles_core::places::{Bookmark, write_bookmarks};
 use zestfiles_core::rename::{Case, Part, Place};
 
 const LONG: &str = "Quarterly report with a name that is far too long to fit into any dialog of a sensible width and then goes on for a while.txt";
@@ -683,11 +684,8 @@ fn selecting_by_pattern_counts_while_typing() {
 fn with_bookmark(screen: &mut Screen, path: &Path) -> String {
     let bookmark = Bookmark::for_path(path);
     let uri = bookmark.uri.clone();
-    screen.send(Message::Loaded(Loaded::Places {
-        bookmarks: Ok(vec![bookmark]),
-        saves: screen.app.sidebar.bookmark_saves,
-        trash_empty: true,
-    }));
+    write_bookmarks(&screen.app.env.bookmarks_file, &[bookmark]).unwrap();
+    screen.send(Message::Sidebar(SidebarMessage::Refresh));
     uri
 }
 
@@ -1041,10 +1039,14 @@ fn a_locked_drive_asks_for_its_password() {
         .count();
     assert_eq!(tries, 1);
 
-    screen.send(Message::Loaded(Loaded::UnlockFailed(Failure {
-        kind: FailureKind::WrongPassword,
-        text: "wrong".into(),
-    })));
+    let node = PathBuf::from("/dev/test1");
+    screen.send(Message::Loaded(Loaded::Unlocked(
+        node.clone(),
+        Err(Failure {
+            kind: FailureKind::WrongPassword,
+            text: "wrong".into(),
+        }),
+    )));
     assert!(screen.shows("The password is wrong"));
     assert!(screen.toasts().is_empty());
     screen.write("right");
@@ -1052,10 +1054,7 @@ fn a_locked_drive_asks_for_its_password() {
     screen.click("Unlock");
     assert!(screen.did(|effect| matches!(effect, Effect::Unlock(_, text) if text == "right")));
     let folder = screen.path("Music");
-    screen.send(Message::Loaded(Loaded::Arrived(
-        OpenIn::Here,
-        Ok(Location::Path(folder.clone())),
-    )));
+    screen.send(Message::Loaded(Loaded::Unlocked(node, Ok(folder.clone()))));
     assert!(closed(&screen));
     assert_eq!(screen.app.pane().folder(), Some(folder.as_path()));
 }
@@ -1069,6 +1068,7 @@ fn an_archive_password_can_be_wrong_and_is_hidden() {
             destination: Destination::Here,
         },
         password: String::new(),
+        shown: false,
         wrong: true,
         busy: false,
     }));
@@ -1086,6 +1086,100 @@ fn connect(screen: &Screen) -> &Connect {
     match top(screen) {
         Dialog::Connect(connect) => connect,
         other => panic!("{other:?}"),
+    }
+}
+
+fn asks_for_password(name: &str) -> Screen {
+    let mut screen = match name {
+        "drive" => unlock_dialog(),
+        _ => Screen::new(),
+    };
+    match name {
+        "archive" => {
+            let archive = screen.path("photos.zip");
+            screen.app.dialogs.push(Dialog::Password(Password {
+                purpose: PasswordFor::Extract {
+                    archive,
+                    destination: Destination::Here,
+                },
+                password: String::new(),
+                shown: false,
+                wrong: false,
+                busy: false,
+            }));
+        }
+        "server" => {
+            screen.command(Command::ConnectServer);
+            pick(&mut screen, "Ask when needed", 2, 3);
+        }
+        "new archive" => {
+            screen.select(&["alpha.txt"]);
+            screen.command(Command::Compress);
+        }
+        _ => {}
+    }
+    screen
+}
+
+fn password_fields(name: &str) -> Vec<(Id, Id)> {
+    let first = (ids::dialog_secret(), ids::dialog_show());
+    match name {
+        "drive" | "archive" => vec![(ids::dialog(), ids::dialog_show())],
+        "new archive" => vec![first, (ids::dialog_repeat(), ids::dialog_show_repeat())],
+        _ => vec![first],
+    }
+}
+
+#[test]
+fn a_typed_password_is_shown_and_hidden_on_request() {
+    for name in ["drive", "archive", "server", "new archive"] {
+        let mut screen = asks_for_password(name);
+        for (field, button) in password_fields(name) {
+            fill(&mut screen, field.clone(), "hunter");
+            assert!(screen.shows("••••••") && !screen.shows("hunter"), "{name}");
+            screen.click_id(button.clone());
+            assert!(screen.shows("hunter") && !screen.shows("••••••"), "{name}");
+            assert_eq!(focused(&mut screen), Some(field.clone()), "{name}");
+            screen.write("2");
+            assert!(screen.shows("hunter2"), "{name}");
+            screen.key("tab");
+            assert_eq!(focused(&mut screen), Some(button.clone()), "{name}");
+            screen.key("space");
+            assert!(
+                screen.shows("•••••••") && !screen.shows("hunter2"),
+                "{name}"
+            );
+            assert_eq!(focused(&mut screen), Some(button), "{name}");
+            fill(&mut screen, field, "");
+        }
+    }
+}
+
+#[test]
+fn a_new_dialog_hides_the_password_again() {
+    for name in ["drive", "archive", "server", "new archive"] {
+        let mut screen = asks_for_password(name);
+        let (field, button) = password_fields(name).remove(0);
+        fill(&mut screen, field.clone(), "hunter");
+        screen.click_id(button);
+        assert!(screen.shows("hunter"), "{name}");
+        screen.key("escape");
+        assert!(closed(&screen), "{name}");
+        match name {
+            "drive" => screen.send(Message::Sidebar(SidebarMessage::Open(
+                OpenIn::Here,
+                SidebarItem::Device(Box::new(locked_drive())),
+            ))),
+            "server" => {
+                screen.command(Command::ConnectServer);
+                pick(&mut screen, "Ask when needed", 2, 3);
+            }
+            "new archive" => screen.command(Command::Compress),
+            _ => continue,
+        }
+        assert!(!screen.shows("hunter"), "{name}");
+        fill(&mut screen, field, "hunter");
+        assert!(screen.shows("••••••") && !screen.shows("hunter"), "{name}");
     }
 }
 
@@ -1134,11 +1228,12 @@ fn a_server_is_connected_and_remembered_when_it_answers() {
     assert!(connect(&screen).busy && connect(&screen).remember);
     assert_eq!(connections(&screen).len(), 1);
 
-    let folder = screen.path("Music");
-    screen.send(Message::Loaded(Loaded::Arrived(
-        OpenIn::Here,
-        Ok(Location::Path(folder)),
-    )));
+    let path = screen.path("Music");
+    screen.send(Message::Loaded(Loaded::Connected {
+        uri: "smb://server/films".into(),
+        open: OpenIn::Here,
+        path,
+    }));
     assert!(closed(&screen));
     let server = &screen.app.config.servers[0];
     assert_eq!(server.name, "Film server");
@@ -1304,6 +1399,189 @@ fn a_drive_that_opens_leaves_an_idle_connect_dialog_open() {
         Ok(Location::Path(folder)),
     )));
     assert!(matches!(top(&screen), Dialog::Connect(_)));
+}
+
+fn busy_connect_dialog() -> Screen {
+    let mut screen = Screen::new();
+    screen.command(Command::ConnectServer);
+    screen.send(Message::Secrets(SecretMessage::Available(true)));
+    screen.write("smb://server/films");
+    pick(&mut screen, "Ask when needed", 2, 3);
+    fill(&mut screen, ids::dialog_part("user"), "ada");
+    fill(&mut screen, ids::dialog_secret(), "typed");
+    screen.click("Save the password");
+    screen.click("Remember this server");
+    screen.click("Connect");
+    assert!(connect(&screen).busy);
+    screen
+}
+
+fn saves_password(screen: &Screen) -> bool {
+    screen.did(|effect| matches!(effect, Effect::Secrets(SecretTask::Save(..))))
+}
+
+#[test]
+fn only_its_own_server_ends_a_connection() {
+    let mut screen = busy_connect_dialog();
+    let path = screen.path("Music");
+    screen.send(Message::Loaded(Loaded::Arrived(
+        OpenIn::Here,
+        Ok(Location::Path(path.clone())),
+    )));
+    screen.send(Message::Loaded(Loaded::Connected {
+        uri: "sftp://other/".into(),
+        open: OpenIn::Here,
+        path: path.clone(),
+    }));
+    screen.send(Message::Loaded(Loaded::Unlocked(
+        "/dev/test1".into(),
+        Ok(path.clone()),
+    )));
+    assert!(connect(&screen).busy);
+    assert!(!saves_password(&screen));
+    assert!(screen.app.config.servers.is_empty());
+    screen.send(Message::Loaded(Loaded::Connected {
+        uri: "smb://server/films".into(),
+        open: OpenIn::Here,
+        path,
+    }));
+    assert!(closed(&screen));
+    assert!(saves_password(&screen));
+    assert_eq!(screen.app.config.servers[0].uri, "smb://server/films");
+}
+
+#[test]
+fn a_server_is_remembered_once() {
+    let mut screen = busy_connect_dialog();
+    let server = |name: &str, uri: &str| Server {
+        name: name.into(),
+        uri: uri.into(),
+    };
+    screen.app.config.servers = vec![
+        server("Old", "smb://server/films"),
+        server("Other", "sftp://other/"),
+    ];
+    let path = screen.path("Music");
+    screen.send(Message::Loaded(Loaded::Connected {
+        uri: "smb://server/films".into(),
+        open: OpenIn::Here,
+        path,
+    }));
+    assert_eq!(
+        screen.app.config.servers,
+        [
+            server("Other", "sftp://other/"),
+            server("", "smb://server/films")
+        ]
+    );
+}
+
+#[test]
+fn a_connection_that_was_refused_in_another_dialog_can_be_tried_again() {
+    let mut screen = busy_connect_dialog();
+    screen.send(Message::Loaded(Loaded::ConnectFailed {
+        uri: "smb://server/films".into(),
+        failure: Failure {
+            kind: FailureKind::Cancelled,
+            text: "cancelled".into(),
+        },
+    }));
+    assert!(!connect(&screen).busy);
+    assert_eq!(connect(&screen).problem, None);
+    assert!(screen.toasts().is_empty());
+    screen.click("Connect");
+    assert_eq!(connections(&screen).len(), 2);
+}
+
+#[test]
+fn a_server_never_asks_in_the_dialog_of_another_server() {
+    let other = "sftp://other/".to_string();
+    let failure = |kind| Failure {
+        kind,
+        text: "no".into(),
+    };
+    for message in [
+        Message::Loaded(Loaded::ConnectFailed {
+            uri: other.clone(),
+            failure: failure(FailureKind::PasswordNeeded),
+        }),
+        Message::Loaded(Loaded::UnknownHost {
+            uri: other.clone(),
+            question: "The fingerprint is SHA256:abc".into(),
+        }),
+        Message::Secrets(SecretMessage::Refused {
+            uri: other.clone(),
+            user: "eve".into(),
+            domain: String::new(),
+        }),
+    ] {
+        let mut screen = busy_connect_dialog();
+        screen.send(message);
+        assert_eq!(screen.app.dialogs.len(), 2);
+        let asking = connect(&screen);
+        assert_eq!(asking.uri, other);
+        assert_eq!(asking.credentials.password, "");
+        screen.key("escape");
+        let waiting = connect(&screen);
+        assert_eq!(waiting.uri, "smb://server/films");
+        assert_eq!(waiting.credentials.user, "ada");
+        assert!(waiting.question.is_none() && waiting.problem.is_none());
+    }
+    let mut screen = busy_connect_dialog();
+    screen.send(Message::Loaded(Loaded::ConnectFailed {
+        uri: other,
+        failure: failure(FailureKind::Other),
+    }));
+    assert!(connect(&screen).busy && connect(&screen).problem.is_none());
+    assert_eq!(screen.toasts(), ["no"]);
+}
+
+#[test]
+fn servers_that_connect_together_each_ask_for_their_password() {
+    let mut screen = Screen::new();
+    let uris = ["smb://one/a", "smb://two/b"];
+    for uri in uris {
+        screen.app.connect(uri.into(), None, OpenIn::NewTab);
+    }
+    screen.settle();
+    assert!(screen.shows("Connecting to smb://two/b"));
+    for uri in uris {
+        screen.send(Message::Loaded(Loaded::ConnectFailed {
+            uri: uri.into(),
+            failure: Failure {
+                kind: FailureKind::PasswordNeeded,
+                text: "needed".into(),
+            },
+        }));
+    }
+    assert!(screen.toasts().is_empty());
+    let asked: Vec<&str> = screen
+        .app
+        .dialogs
+        .iter()
+        .map(|dialog| match dialog {
+            Dialog::Connect(connect) => connect.uri.as_str(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(asked, uris);
+}
+
+#[test]
+fn the_password_of_a_drive_waits_for_its_own_drive() {
+    let mut screen = unlock_dialog();
+    fill(&mut screen, ids::dialog(), "hunter");
+    screen.key("enter");
+    let path = screen.path("Music");
+    screen.send(Message::Loaded(Loaded::Arrived(
+        OpenIn::Here,
+        Ok(Location::Path(path.clone())),
+    )));
+    screen.send(Message::Loaded(Loaded::Unlocked(
+        "/dev/test2".into(),
+        Ok(path),
+    )));
+    assert!(matches!(top(&screen), Dialog::Password(password) if password.busy));
 }
 
 fn install_apps(screen: &mut Screen) {
@@ -1775,6 +2053,7 @@ const OPENINGS: [Opening; 17] = [
             Dialog::Password(Password {
                 purpose: PasswordFor::Unlock(Box::new(device)),
                 password: "x".repeat(200),
+                shown: false,
                 wrong: true,
                 busy: false,
             }),

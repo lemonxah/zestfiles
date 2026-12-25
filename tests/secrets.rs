@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use zbus::blocking::Connection;
 use zbus::blocking::connection::Builder;
@@ -47,6 +48,7 @@ enum Asked {
 struct State {
     plain_only: bool,
     broken: bool,
+    silent: bool,
     locked: bool,
     empty: bool,
     person: Person,
@@ -77,11 +79,14 @@ struct Prompt(Shared);
 
 #[interface(name = "org.freedesktop.Secret.Service")]
 impl Service {
-    fn open_session(
+    async fn open_session(
         &self,
         algorithm: &str,
         input: Value<'_>,
     ) -> fdo::Result<(OwnedValue, OwnedObjectPath)> {
+        if lock(&self.0).silent {
+            std::future::pending::<()>().await;
+        }
         let mut state = lock(&self.0);
         state.algorithms.push(algorithm.into());
         let output = match algorithm {
@@ -364,6 +369,7 @@ fn keyring(change: impl FnOnce(&mut State)) -> Option<Keyring> {
     Some(Keyring {
         vault: SecretService {
             address: Some(bus.address.clone()),
+            patience: None,
         },
         state,
         _service: service,
@@ -544,15 +550,18 @@ fn waiting_for_the_keyring_can_be_cancelled() {
         state.person = Person::Leaves;
     }
     let control = Control::default();
+    let started = Instant::now();
     let result = thread::scope(|scope| {
         let waiting = scope.spawn(|| keyring.vault.find("smb://nas", &control));
         while lock(&keyring.state).prompts == 0 {
+            assert!(!waiting.is_finished(), "nothing was asked");
             thread::sleep(Duration::from_millis(2));
         }
         control.cancel();
         waiting.join().unwrap()
     });
     assert!(matches!(result, Err(Error::Cancelled)));
+    assert!(started.elapsed() < Duration::from_secs(60));
     assert_eq!(lock(&keyring.state).dismissed, 1);
 }
 
@@ -563,6 +572,7 @@ fn problems_are_told_without_the_password() {
     };
     let vault = SecretService {
         address: Some(bus.address.clone()),
+        patience: None,
     };
     assert!(!vault.answers());
     let secret = login("me", "hunter2");
@@ -573,6 +583,7 @@ fn problems_are_told_without_the_password() {
     );
     let nowhere = SecretService {
         address: Some("unix:path=/nonexistent/bus".into()),
+        patience: None,
     };
     assert!(!nowhere.answers());
 
@@ -585,7 +596,27 @@ fn problems_are_told_without_the_password() {
         .save("smb://nas", &secret, &Control::default());
     let text = failed.unwrap_err().to_string();
     assert_eq!(text, "The program that stores passwords reported Failed");
+    let state = lock(&keyring.state);
+    assert!(state.algorithms.iter().all(|name| name == cipher::NAME));
     assert!(!format!("{secret:?}").contains("hunter2"));
+}
+
+#[test]
+fn a_silent_service_is_not_waited_for() {
+    let Some(mut keyring) = keyring(|state| state.silent = true) else {
+        return;
+    };
+    keyring.vault.patience = Some(Duration::from_millis(50));
+    let vault = keyring.vault.clone();
+    let (sender, receiver) = channel();
+    thread::spawn(move || {
+        let _ = sender.send(vault.find("smb://nas", &Control::default()));
+    });
+    let answer = receiver.recv_timeout(Duration::from_secs(20)).unwrap();
+    assert_eq!(
+        answer.unwrap_err().to_string(),
+        "The program that stores passwords does not answer"
+    );
 }
 
 #[test]

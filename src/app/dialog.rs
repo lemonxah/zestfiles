@@ -4,6 +4,7 @@ use crate::app::folder_icon::ChangeIcon;
 use crate::app::message::{DropAction, Failure, JobId, OpenIn, PaneId};
 use crate::app::tags::{TagDialog, TagMessage};
 use crate::app::web_drop::WebDrop;
+use iced::widget::Id;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -305,6 +306,7 @@ pub struct Compress {
     pub level: u32,
     pub password: String,
     pub repeated: String,
+    pub shown: bool,
     pub problem: Option<String>,
 }
 
@@ -331,6 +333,7 @@ pub enum PasswordFor {
 pub struct Password {
     pub purpose: PasswordFor,
     pub password: String,
+    pub shown: bool,
     pub wrong: bool,
     pub busy: bool,
 }
@@ -340,6 +343,7 @@ pub struct Connect {
     pub uri: String,
     pub name: String,
     pub credentials: Credentials,
+    pub shown: bool,
     pub remember: bool,
     pub save_password: bool,
     pub saved: bool,
@@ -362,6 +366,13 @@ pub const PROTOCOLS: [(Protocol, &str, &str); 8] = [
 ];
 
 impl Connect {
+    pub fn leads_to(&self, uri: &str) -> bool {
+        let normal = |uri: &str| {
+            zestfiles_core::network::normalise_uri(uri).unwrap_or_else(|_| uri.to_string())
+        };
+        normal(&self.uri) == normal(uri)
+    }
+
     pub fn protocol(&self) -> Option<Protocol> {
         let normal = zestfiles_core::network::normalise_uri(&self.uri).ok();
         let address = normal.as_deref().unwrap_or(&self.uri);
@@ -667,6 +678,10 @@ pub enum DialogMessage {
     CompressFormat(Format),
     CompressLevel(u32),
     CompressPassword(String),
+    ShowPassword {
+        on: bool,
+        field: Option<Id>,
+    },
     CompressRepeated(String),
     ConnectEdited(Box<Connect>),
     ConnectProtocol(Protocol),

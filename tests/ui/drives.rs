@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use zestfiles::app::dialog::Dialog;
-use zestfiles::app::drives::{DriveMessage, DriveTask};
+use zestfiles::app::drives::{Arrival, DriveMessage, DriveTask};
 use zestfiles::app::effect::Effect;
 use zestfiles::app::message::{Failure, FailureKind, Loaded, Message};
 use zestfiles::app::outside::Outside;
@@ -91,6 +91,21 @@ fn finish_mount(screen: &mut Screen, device: &Device, path: &Path, open: bool) {
         open,
         results: vec![(device.clone(), Ok(path.to_path_buf()))],
     }));
+}
+
+#[test]
+fn a_missing_program_for_drives_is_told_once() {
+    let mut screen = screen(OnConnect::Show);
+    let missing = || Message::Loaded(Loaded::NoDevices("lsblk is not installed".into()));
+    let told = "Drives cannot be listed: lsblk is not installed";
+    screen.send(missing());
+    assert_eq!(screen.toasts(), [told]);
+    screen.app.toasts.clear();
+    screen.send(missing());
+    assert!(screen.toasts().is_empty());
+    devices(&mut screen, &[internal()]);
+    screen.send(missing());
+    assert_eq!(screen.toasts(), [told]);
 }
 
 #[test]
@@ -251,6 +266,49 @@ fn a_locked_or_manual_drive_is_only_offered() {
 }
 
 #[test]
+fn only_volumes_that_can_be_mounted_are_mounted() {
+    let mut screen = screen(OnConnect::Mount);
+    let locked = Device {
+        locked: true,
+        kind: DeviceKind::Encrypted,
+        ..stick("sdq", 1, "Vault")
+    };
+    let mounted = Device {
+        mount: Some(screen.path("Pictures")),
+        ..stick("sdq", 2, "Pictures")
+    };
+    let system = Device {
+        system: true,
+        ..stick("sdq", 3, "Recovery")
+    };
+    let photos = stick("sdq", 4, "Photos");
+    devices(&mut screen, &[internal(), locked, mounted, system, photos]);
+    assert_eq!(mounts(&screen), [(vec!["Photos".to_string()], false)]);
+
+    let system = Device {
+        system: true,
+        ..stick("sdr", 1, "Recovery")
+    };
+    devices(&mut screen, &[internal(), system]);
+    assert_eq!(mounts(&screen).len(), 1);
+}
+
+#[test]
+fn a_drive_that_is_gone_when_its_turn_comes_is_left_alone() {
+    for on_connect in [OnConnect::Show, OnConnect::Mount, OnConnect::Open] {
+        let mut screen = screen(on_connect);
+        screen.send(Message::Drives(DriveMessage::Connected(vec![Arrival {
+            disk: "/dev/sdq".into(),
+            volumes: vec![stick("sdq", 1, "Photos")],
+            late: false,
+            manual: false,
+        }])));
+        assert!(screen.toasts().is_empty());
+        assert!(mounts(&screen).is_empty());
+    }
+}
+
+#[test]
 fn nothing_happens_when_new_drives_are_not_wanted() {
     let mut screen = screen(OnConnect::Nothing);
     devices(&mut screen, &[internal(), stick("sdq", 1, "Photos")]);
@@ -352,6 +410,7 @@ struct World {
     password: String,
     saved: Option<(String, Credentials)>,
     closed: bool,
+    connected: bool,
     tries: Vec<Option<String>>,
 }
 
@@ -397,6 +456,10 @@ impl Vault for Pretend {
 }
 
 impl Outside for Pretend {
+    fn is_connected(&self, _uri: &str) -> bool {
+        self.world().connected
+    }
+
     fn attempt(
         &self,
         _uri: &str,
@@ -491,6 +554,22 @@ fn a_saved_password_is_used_without_asking_and_can_be_forgotten() {
         assert!(!text.contains("hunter2"));
     }
     assert!(!format!("{:?}", screen.performed).contains("hunter2"));
+}
+
+#[test]
+fn the_keyring_is_not_asked_for_a_server_that_is_connected() {
+    for connected in [true, false] {
+        let (mut screen, pretend) = server(false);
+        let saved = Credentials {
+            password: "hunter2".into(),
+            ..Credentials::default()
+        };
+        pretend.world().saved = Some(("smb://nas".into(), saved));
+        pretend.world().connected = connected;
+        screen.click("Film server");
+        let given = (!connected).then(|| "hunter2".to_string());
+        assert_eq!(pretend.world().tries, [given]);
+    }
 }
 
 #[test]

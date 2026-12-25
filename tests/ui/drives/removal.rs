@@ -6,6 +6,8 @@ use zestfiles::app::effect::Effect;
 use zestfiles::app::message::{Failure, FailureKind, Message, SidebarMessage};
 use zestfiles::ui::sidebar::ids;
 use zestfiles_core::devices::{Device, DeviceKind};
+use zestfiles_core::keymap::Command;
+use zestfiles_core::network::{Origin, Protocol, Share};
 
 fn plugged(screen: &Screen) -> Device {
     Device {
@@ -54,6 +56,64 @@ fn an_ejected_drive_is_reported_as_safe_to_remove() {
     answer(&mut screen, &photos, Ok(()));
     let note = ("Finished", "It is safe to remove Photos");
     assert_eq!(notified(&screen), [(note.0.into(), note.1.into())]);
+}
+
+#[test]
+fn ejecting_a_drive_leaves_all_its_volumes() {
+    let mut screen = Screen::with(plain(), sample);
+    let photos = plugged(&screen);
+    let films = Device {
+        mount: Some(screen.path("Music")),
+        ..stick("sdq", 2, "Films")
+    };
+    let other = Device {
+        mount: Some(screen.path("Documents")),
+        ..stick("sdr", 1, "Other")
+    };
+    devices(&mut screen, &[photos.clone(), films, other]);
+    for folder in ["Pictures", "Music", "Documents"] {
+        screen.command(Command::NewTab);
+        screen.go(screen.path(folder));
+    }
+    screen.send(Message::Sidebar(SidebarMessage::Eject(Box::new(photos))));
+    let shown: Vec<_> = screen
+        .app
+        .tabs
+        .iter()
+        .map(|tab| tab.panes[0].folder().unwrap().to_path_buf())
+        .collect();
+    let home = screen.home();
+    let documents = screen.path("Documents");
+    assert_eq!(shown, [&home, &home, &home, &documents].map(Clone::clone));
+}
+
+#[test]
+fn a_place_is_left_before_it_is_unmounted_or_disconnected() {
+    let screen = || {
+        let mut screen = Screen::with(plain(), sample);
+        screen.go(screen.path("Pictures"));
+        screen
+    };
+    let mut unmounts = screen();
+    let photos = plugged(&unmounts);
+    unmounts.send(Message::Sidebar(SidebarMessage::Unmount(Box::new(photos))));
+    assert!(unmounts.did(|effect| matches!(effect, Effect::Unmount(_))));
+
+    let mut disconnects = screen();
+    let share = Share {
+        label: "films on nas".into(),
+        source: "smb://nas/films".into(),
+        path: disconnects.path("Pictures"),
+        protocol: Protocol::Smb,
+        origin: Origin::Gvfs,
+        mounted: true,
+    };
+    disconnects.send(Message::Sidebar(SidebarMessage::Disconnect(share)));
+    assert!(disconnects.did(|effect| matches!(effect, Effect::Disconnect(_))));
+
+    for screen in [unmounts, disconnects] {
+        assert_eq!(screen.app.pane().folder(), Some(screen.home().as_path()));
+    }
 }
 
 #[test]

@@ -36,6 +36,10 @@ pub fn resolve(file: &Path) -> Result<PathBuf> {
 }
 
 pub fn write_atomic(file: &Path, bytes: &[u8]) -> Result<()> {
+    write_if(file, bytes, || true).map(drop)
+}
+
+pub fn write_if(file: &Path, bytes: &[u8], unchanged: impl FnOnce() -> bool) -> Result<bool> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
 
     let target = resolve(file)?;
@@ -85,14 +89,17 @@ pub fn write_atomic(file: &Path, bytes: &[u8]) -> Result<()> {
             Some(mode) => output.set_permissions(Permissions::from_mode(mode)),
             None => Ok(()),
         })
-        .and_then(|()| output.sync_all())
-        .and_then(|()| fs::rename(&temporary, &target));
-    if let Err(source) = written {
+        .and_then(|()| output.sync_all());
+    if written.is_ok() && !unchanged() {
+        let _ = fs::remove_file(&temporary);
+        return Ok(false);
+    }
+    if let Err(source) = written.and_then(|()| fs::rename(&temporary, &target)) {
         let _ = fs::remove_file(&temporary);
         return Err(source).at(&target);
     }
     if let Ok(folder) = fs::File::open(folder) {
         let _ = folder.sync_all();
     }
-    Ok(())
+    Ok(true)
 }

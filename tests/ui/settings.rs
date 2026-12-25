@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use zestfiles::app::dialog::{Dialog, DialogMessage, Preferences, PreferencesPage, Properties};
-use zestfiles::app::effect::{Effect, Emit, Runtime};
+use zestfiles::app::effect::{Edited, Effect, Emit, Runtime};
 use zestfiles::app::ids;
 use zestfiles::app::menus::{GROUPS, SORTS};
 use zestfiles::app::message::{Loaded, Message};
@@ -1027,6 +1027,41 @@ fn a_shortcut_of_an_action_is_a_conflict() {
 }
 
 #[test]
+fn an_edited_row_keeps_its_place_when_the_file_changes() {
+    let action = |name: &str| Action {
+        name: name.into(),
+        command: "true".into(),
+        ..Action::default()
+    };
+    let server = |name: &str| Server {
+        name: name.into(),
+        uri: format!("sftp://{name}.example.org/"),
+    };
+    let mut config = plain();
+    config.actions = vec![action("first"), action("second")];
+    config.servers = vec![server("one"), server("two")];
+    let mut screen = preferences(config.clone(), PreferencesPage::Actions);
+    click(&mut screen, "actions:1:edit");
+    input(&mut screen, "action:command", "false");
+    config.actions = vec![action("second"), action("third")];
+    screen.app.configure(config.clone(), false);
+    screen.send(Message::Dialog(DialogMessage::ActionSaved));
+    let actions = &screen.app.config.actions;
+    let shown: Vec<_> = actions
+        .iter()
+        .map(|known| (&*known.name, &*known.command))
+        .collect();
+    assert_eq!(shown, [("second", "false"), ("third", "true")]);
+
+    config.actions = actions.clone();
+    screen.send(Message::Dialog(DialogMessage::EditServer(Some(0))));
+    config.servers = vec![server("two")];
+    screen.app.configure(config, false);
+    screen.send(Message::Dialog(DialogMessage::ServerSaved));
+    assert_eq!(screen.app.config.servers, [server("two"), server("one")]);
+}
+
+#[test]
 fn every_field_of_an_action_is_edited() {
     let mut screen = preferences(plain(), PreferencesPage::Actions);
     assert!(screen.shows("No actions"));
@@ -1211,10 +1246,14 @@ fn many_changes_are_written_once() {
     let emit: Emit = Arc::new(move |message| store.lock().unwrap().push(message));
     let mut runtime = Runtime::new(env.clone(), emit);
     runtime.save_delay = Duration::from_secs(3600);
-    let mut config = plain();
+    let mut config = Config::default();
     for size in 16..200 {
+        let before = config.clone();
         config.view.icon_size = size;
-        runtime.run(Effect::SaveConfig(Box::new(config.clone())));
+        runtime.run(Effect::SaveConfig(Box::new(Edited {
+            before,
+            config: config.clone(),
+        })));
     }
     assert!(!env.config_file.exists());
     runtime.finish();

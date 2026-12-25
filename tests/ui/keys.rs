@@ -1,6 +1,6 @@
 use crate::support::{Screen, plain, sample, write};
 use iced::Rectangle;
-use iced::keyboard::key::{Named, NativeCode, Physical};
+use iced::keyboard::key::{Code, Named, NativeCode, Physical};
 use iced::keyboard::{self, Key, Location, Modifiers};
 use iced::mouse::Button;
 use iced_test::selector::Candidate;
@@ -97,6 +97,47 @@ pub fn held(screen: &mut Screen, name: Named) {
         text: None,
         repeat: true,
     }));
+}
+
+fn press_on_layout(screen: &mut Screen, code: Code, symbols: [&str; 2], modifiers: Modifiers) {
+    let [key, modified] = symbols.map(|symbol| Key::Character(symbol.into()));
+    screen.interact(iced::Event::Keyboard(keyboard::Event::KeyPressed {
+        key,
+        modified_key: modified,
+        physical_key: Physical::Code(code),
+        location: Location::Standard,
+        modifiers,
+        text: (modifiers - Modifiers::SHIFT)
+            .is_empty()
+            .then(|| symbols[1].into()),
+        repeat: false,
+    }));
+}
+
+#[test]
+fn shortcuts_work_on_other_layouts() {
+    let mut screen = Screen::with(plain(), |home| {
+        sample(home);
+        write(home.join("река.txt"), "x");
+    });
+    press_on_layout(&mut screen, Code::KeyH, ["р", "р"], Modifiers::CTRL);
+    assert!(screen.app.config.view.show_hidden);
+    press_on_layout(&mut screen, Code::KeyH, ["р", "р"], Modifiers::empty());
+    assert_eq!(screen.selected(), ["река.txt"]);
+    let both = Modifiers::CTRL | Modifiers::SHIFT;
+    press_on_layout(&mut screen, Code::KeyT, ["е", "Е"], Modifiers::CTRL);
+    assert_eq!(screen.app.tabs.len(), 2);
+    screen.command(Command::CloseTab);
+    press_on_layout(&mut screen, Code::KeyT, ["е", "Е"], both);
+    assert_eq!(screen.app.tabs.len(), 2);
+
+    press_on_layout(&mut screen, Code::Digit3, ["\"", "3"], both);
+    assert_eq!(screen.app.pane().mode, ViewMode::Details);
+    press_on_layout(&mut screen, Code::Digit1, ["&", "1"], both);
+    assert_eq!(screen.app.pane().mode, ViewMode::Icons);
+    let zoom = screen.app.pane().zoom;
+    press_on_layout(&mut screen, Code::Digit6, ["-", "-"], Modifiers::CTRL);
+    assert!(screen.app.pane().zoom < zoom);
 }
 
 fn copy_to_music(names: &[&str]) -> Screen {

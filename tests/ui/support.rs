@@ -179,6 +179,9 @@ impl Screen {
         files(&env.home);
         let start = start(&env.home);
         let env = Arc::new(start.env(env));
+        if start.choose.is_none() && !env.config_file.exists() {
+            zestfiles_core::config::save(&env.config_file, &config).unwrap();
+        }
         let session = session(&env.home);
         let (sender, receiver) = channel();
         let sender = Mutex::new(sender);
@@ -413,6 +416,11 @@ impl Screen {
         while let Ok(message) = self.receiver.try_recv() {
             self.dispatch(message);
         }
+    }
+
+    pub fn stop_watching(&mut self) {
+        self.runtime.run(Effect::Watch(Vec::new()));
+        self.settle();
     }
 
     pub fn later(&mut self, by: Duration) {
@@ -793,6 +801,13 @@ impl Screen {
     }
 
     pub fn picture(&mut self, path: impl AsRef<Path>) {
+        if let Some(parent) = path.as_ref().parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        self.pixels().save(path).unwrap();
+    }
+
+    pub fn pixels(&mut self) -> image::RgbaImage {
         let size = self.size;
         let theme = self.app.style.theme();
         let text_color = self.app.style.text;
@@ -819,17 +834,7 @@ impl Screen {
                 background,
             )
         });
-        if let Some(parent) = path.as_ref().parent() {
-            std::fs::create_dir_all(parent).unwrap();
-        }
-        image::save_buffer(
-            path,
-            &pixels,
-            size.width as u32,
-            size.height as u32,
-            image::ColorType::Rgba8,
-        )
-        .unwrap();
+        image::RgbaImage::from_raw(size.width as u32, size.height as u32, pixels.to_vec()).unwrap()
     }
 
     pub fn system_icons(&mut self) {
@@ -855,9 +860,7 @@ impl Screen {
     }
 
     pub fn colours(&mut self, area: Rectangle) -> Vec<iced::Color> {
-        let file = self.folder.path().join("colours.png");
-        self.picture(&file);
-        let picture = image::open(&file).unwrap().to_rgba8();
+        let picture = self.pixels();
         let (left, top) = (area.x.max(0.0) as u32, area.y.max(0.0) as u32);
         let right = ((area.x + area.width).ceil() as u32).min(picture.width());
         let bottom = ((area.y + area.height).ceil() as u32).min(picture.height());

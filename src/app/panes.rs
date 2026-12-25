@@ -758,7 +758,7 @@ impl App {
             .cloned()
             .collect();
         if !present.is_empty() {
-            pane.selection.set_many(present);
+            pane.choose(present);
             self.scroll_to_cursor(id);
         } else if first
             && let Some((offset, cursor)) = pane.positions.get(pane.history.current()).cloned()

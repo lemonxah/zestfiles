@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::sync_channel;
+use std::sync::mpsc::{RecvTimeoutError, TryRecvError, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
@@ -90,6 +90,25 @@ fn silent() -> MutexGuard<'static, BTreeMap<PathBuf, usize>> {
     SILENT.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+struct Asked {
+    place: PathBuf,
+    given_up: Arc<AtomicBool>,
+}
+
+impl Drop for Asked {
+    fn drop(&mut self) {
+        let mut silent = silent();
+        if self.given_up.load(Ordering::Relaxed)
+            && let Some(count) = silent.get_mut(&self.place)
+        {
+            *count -= 1;
+            if *count == 0 {
+                silent.remove(&self.place);
+            }
+        }
+    }
+}
+
 pub fn within<T: Send + 'static>(
     root: &Path,
     limit: Duration,
@@ -100,32 +119,32 @@ pub fn within<T: Send + 'static>(
     }
     let (sender, receiver) = sync_channel(1);
     let late = Arc::new(AtomicBool::new(false));
-    let (place, given_up) = (root.to_path_buf(), late.clone());
+    let asked = Asked {
+        place: root.to_path_buf(),
+        given_up: late.clone(),
+    };
     thread::Builder::new()
         .name("zestfiles-ask".into())
         .spawn(move || {
+            let (_asked, sender) = (asked, sender);
             let _ = sender.send(work());
-            let mut silent = silent();
-            if given_up.load(Ordering::Relaxed)
-                && let Some(count) = silent.get_mut(&place)
-            {
-                *count -= 1;
-                if *count == 0 {
-                    silent.remove(&place);
-                }
-            }
         })
         .ok()?;
-    if let Ok(answer) = receiver.recv_timeout(limit) {
-        return Some(answer);
+    match receiver.recv_timeout(limit) {
+        Ok(answer) => return Some(answer),
+        Err(RecvTimeoutError::Disconnected) => return None,
+        Err(RecvTimeoutError::Timeout) => {}
     }
     let mut silent = silent();
-    let answer = receiver.try_recv().ok();
-    if answer.is_none() {
-        late.store(true, Ordering::Relaxed);
-        *silent.entry(root.to_path_buf()).or_default() += 1;
+    match receiver.try_recv() {
+        Ok(answer) => Some(answer),
+        Err(TryRecvError::Disconnected) => None,
+        Err(TryRecvError::Empty) => {
+            late.store(true, Ordering::Relaxed);
+            *silent.entry(root.to_path_buf()).or_default() += 1;
+            None
+        }
     }
-    answer
 }
 
 pub fn usage(path: &Path) -> Option<Usage> {
@@ -252,5 +271,27 @@ mod tests {
             thread::yield_now();
         }
         assert_eq!(within(place, PATIENCE, || 4), Some(4));
+    }
+
+    #[test]
+    fn a_question_that_fails_does_not_make_a_place_silent() {
+        let place = Path::new("/failing place");
+        let started = Instant::now();
+        assert_eq!(
+            within(place, PATIENCE * 60, || panic!("expected")),
+            None::<()>
+        );
+        assert!(started.elapsed() < PATIENCE * 60);
+        assert_eq!(within(place, PATIENCE, || 1), Some(1));
+        let (release, wait) = channel::<()>();
+        let late = within(place, Duration::from_millis(30), move || {
+            let _ = wait.recv();
+            panic!("expected");
+        });
+        assert_eq!(late, None::<()>);
+        release.send(()).unwrap();
+        while silent().contains_key(place) {
+            thread::yield_now();
+        }
     }
 }

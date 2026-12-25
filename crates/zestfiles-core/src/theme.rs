@@ -1,10 +1,12 @@
-use crate::{Error, IoContext, Result};
+use crate::common::read_settings;
+use crate::{Error, Result};
 use std::collections::BTreeSet;
-use std::io;
 use std::path::{Path, PathBuf};
 use toml::{Table, Value};
 
 const RADIUS_LIMIT: f64 = 64.0;
+const READABLE: f32 = 4.5;
+const UNREADABLE: f32 = 1.5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rgba(pub [u8; 4]);
@@ -67,6 +69,16 @@ impl Rgba {
 
     pub fn is_dark(self) -> bool {
         self.luminance() < 0.18
+    }
+
+    fn over(self, below: Self) -> Self {
+        below
+            .mix(self, f32::from(self.0[3]) / 255.0)
+            .with_alpha(255)
+    }
+
+    fn reads_on(self, ground: Self) -> f32 {
+        self.over(ground).contrast(ground)
     }
 }
 
@@ -163,6 +175,33 @@ impl Theme {
         self.background.is_dark()
     }
 
+    fn on(&self, colour: Rgba) -> Rgba {
+        colour.over(self.background.with_alpha(255))
+    }
+
+    fn check(&self) -> std::result::Result<(), String> {
+        let grounds = [
+            ("text", self.text, "background", self.background),
+            ("text", self.text, "sidebar", self.sidebar),
+            ("text", self.text, "toolbar", self.toolbar),
+            ("text", self.text, "surface", self.surface),
+            ("text", self.text, "surface-raised", self.surface_raised),
+            ("accent-text", self.accent_text, "accent", self.accent),
+            (
+                "selection-text",
+                self.selection_text,
+                "selection",
+                self.selection,
+            ),
+        ];
+        for (name, text, below, ground) in grounds {
+            if text.reads_on(self.on(ground)) < UNREADABLE {
+                return Err(format!("{name}: cannot be read on {below}"));
+            }
+        }
+        Ok(())
+    }
+
     pub fn to_toml(&self) -> String {
         let mut table = Table::new();
         table.insert("name".into(), Value::String(self.name.clone()));
@@ -235,6 +274,7 @@ fn read(name: &str, text: &str) -> std::result::Result<Theme, String> {
             .ok_or_else(|| format!("radius: expected a number from 0 to {RADIUS_LIMIT}"))?
             as f32;
     }
+    let given: BTreeSet<String> = values.keys().cloned().collect();
     for (key, target) in theme.colours() {
         if let Some(value) = values.remove(key) {
             *target = colour(&value).ok_or_else(|| {
@@ -242,10 +282,33 @@ fn read(name: &str, text: &str) -> std::result::Result<Theme, String> {
             })?;
         }
     }
-    match values.keys().next() {
-        Some(key) => Err(format!("{key}: unknown key")),
-        None => Ok(theme),
+    if let Some(key) = values.keys().next() {
+        return Err(format!("{key}: unknown key"));
     }
+    let [dark, light] = [Theme::dark(), Theme::light()];
+    if !given.contains("accent-text") {
+        let others = [dark.accent_text, light.accent_text];
+        theme.accent_text = readable(theme.accent_text, others, theme.on(theme.accent));
+    }
+    if !given.contains("selection-text") {
+        let others = [dark.selection_text, light.selection_text];
+        theme.selection_text = readable(theme.selection_text, others, theme.on(theme.selection));
+    }
+    theme.check()?;
+    Ok(theme)
+}
+
+fn readable(first: Rgba, others: [Rgba; 2], ground: Rgba) -> Rgba {
+    if first.reads_on(ground) >= READABLE {
+        return first;
+    }
+    others.into_iter().fold(first, |best, other| {
+        if other.reads_on(ground) > best.reads_on(ground) {
+            other
+        } else {
+            best
+        }
+    })
 }
 
 fn colour(value: &Value) -> Option<Rgba> {
@@ -271,25 +334,32 @@ fn find(name: &str, folder: &Path) -> Result<Option<Theme>> {
             name.escape_debug()
         )));
     }
-    let file = folder.join(format!("{name}.toml"));
-    match std::fs::read(&file) {
-        Ok(bytes) => {
+    match read_settings(&folder.join(format!("{name}.toml")))? {
+        Some(bytes) => {
             let text = String::from_utf8(bytes).map_err(|_| {
                 Error::Invalid(format!("Theme \"{name}\": the file is not UTF-8 text"))
             })?;
             parse(name, &text).map(Some)
         }
-        Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(match name {
+        None => Ok(match name {
             "dark" => Some(Theme::dark()),
             "light" => Some(Theme::light()),
             _ => None,
         }),
-        Err(source) => Err(source).at(&file),
     }
 }
 
+fn is_automatic(name: &str) -> bool {
+    matches!(name, "" | "auto" | "zesthue")
+}
+
+pub fn file(name: &str, folder: &Path) -> PathBuf {
+    let name = if is_automatic(name) { "zesthue" } else { name };
+    folder.join(format!("{name}.toml"))
+}
+
 pub fn load_or_default(name: &str, folder: &Path) -> (Theme, Option<String>) {
-    let automatic = matches!(name, "" | "auto" | "zesthue");
+    let automatic = is_automatic(name);
     let name = if automatic { "zesthue" } else { name };
     match find(name, folder) {
         Ok(Some(theme)) => (theme, None),
@@ -385,6 +455,51 @@ mod tests {
     }
 
     #[test]
+    fn missing_text_colours_are_readable() {
+        for accent in ["#103070", "#ffffff", "#6aa4f5", "#ffe000", "#00000080"] {
+            for base in ["dark", "light"] {
+                let text =
+                    format!("base = \"{base}\"\naccent = \"{accent}\"\nselection = \"{accent}\"");
+                let theme = parse("mine", &text).unwrap();
+                let texts = [
+                    theme.accent_text.reads_on(theme.on(theme.accent)),
+                    theme.selection_text.reads_on(theme.on(theme.selection)),
+                ];
+                assert!(
+                    texts.iter().all(|contrast| *contrast >= 3.0),
+                    "{text}: {texts:?}"
+                );
+            }
+        }
+        let theme = parse("mine", "accent = \"#103070\"\naccent-text = \"#808080\"").unwrap();
+        assert_eq!(theme.accent_text, Rgba::hex(0x808080));
+    }
+
+    #[test]
+    fn text_that_cannot_be_read_is_an_error() {
+        for (text, problem) in [
+            ("text = \"#121216\"", "text: cannot be read on background"),
+            ("sidebar = \"#ffffff\"", "text: cannot be read on sidebar"),
+            ("text = \"#ffffff00\"", "text: cannot be read on background"),
+            (
+                "base = \"light\"\nsurface-raised = \"#1c1c22\"",
+                "text: cannot be read on surface-raised",
+            ),
+            (
+                "accent = \"#000000\"\naccent-text = \"#101010\"",
+                "accent-text: cannot be read on accent",
+            ),
+            (
+                "selection = \"#ffffff\"\nselection-text = \"#f6f6fa\"",
+                "selection-text: cannot be read on selection",
+            ),
+        ] {
+            let error = parse("mine", text).unwrap_err().to_string();
+            assert_eq!(error, format!("Theme \"mine\": {problem}"), "{text}");
+        }
+    }
+
+    #[test]
     fn luminance_and_contrast_follow_wcag() {
         let black = Rgba::hex(0);
         let white = Rgba::hex(0xffffff);
@@ -453,13 +568,17 @@ mod tests {
         let keys: Vec<&str> = template.clone().colours().map(|(key, _)| key).to_vec();
         assert_eq!(keys.len(), 17);
         for (index, key) in keys.iter().enumerate() {
+            let (text, value) = if key.starts_with("text") || key.ends_with("text") {
+                ("#f1f2f3f4", Rgba([0xf1, 0xf2, 0xf3, 0xf4]))
+            } else {
+                ("#01020304", Rgba([1, 2, 3, 4]))
+            };
             for spelling in [key.to_string(), key.replace('-', "_")] {
-                let mut theme = parse(
-                    "mine",
-                    &format!("base = \"dark\"\n{spelling} = \"#01020304\""),
-                )
-                .unwrap();
-                assert_eq!(*theme.colours()[index].1, Rgba([1, 2, 3, 4]), "{spelling}");
+                let mut theme =
+                    parse("mine", &format!("base = \"dark\"\n{spelling} = \"{text}\"")).unwrap();
+                assert_eq!(*theme.colours()[index].1, value, "{spelling}");
+                theme.accent_text = template.accent_text;
+                theme.selection_text = template.selection_text;
                 *theme.colours()[index].1 = *template.clone().colours()[index].1;
                 theme.name = template.name.clone();
                 assert_eq!(theme, template, "{spelling}");
@@ -473,7 +592,7 @@ mod tests {
         assert_eq!(theme.accent, Rgba::hex(0x123456));
         assert_eq!(theme.text, Theme::light().text);
         assert_eq!(theme.name, "mine");
-        let theme = parse("mine", "base = \"dark\"\nbackground = \"#ffffff\"").unwrap();
+        let theme = parse("mine", "base = \"dark\"\nbackground = \"#707070\"").unwrap();
         assert_eq!(theme.text, Theme::dark().text);
     }
 
@@ -556,6 +675,11 @@ mod tests {
         let folder = tempdir().unwrap();
         fs::create_dir(folder.path().join("folder.toml")).unwrap();
         fs::write(folder.path().join("bytes.toml"), b"name = \"\xff\"").unwrap();
+        std::os::unix::fs::symlink("/dev/zero", folder.path().join("endless.toml")).unwrap();
+        assert!(matches!(
+            load("endless", folder.path()),
+            Err(Error::Io { .. })
+        ));
         assert!(matches!(
             load("folder", folder.path()),
             Err(Error::Io { .. })

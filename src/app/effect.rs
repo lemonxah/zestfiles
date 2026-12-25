@@ -26,7 +26,7 @@ use crate::bus::{self, Awake, Buses};
 use iced::Point;
 use iced::widget::Id;
 use std::cell::RefCell;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Command as Process;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -291,7 +291,7 @@ pub enum Effect {
     },
     ClearClipboard,
     LoadConfig,
-    SaveConfig(Box<Config>),
+    SaveConfig(Box<Edited>),
     LoadTheme(String),
     LoadIcons(String),
     LoadApps,
@@ -299,7 +299,7 @@ pub enum Effect {
     LoadDevices,
     LoadShares,
     Discover,
-    SaveBookmarks(Vec<Bookmark>),
+    SaveBookmarks(Vec<Bookmark>, Vec<Bookmark>),
     SaveSession(Box<Session>),
     CheckChoice(u64, zestfiles_core::chooser::Ask),
     Errand(Errand),
@@ -408,10 +408,41 @@ impl Env {
 
 pub type Emit = Arc<dyn Fn(Message) + Send + Sync>;
 
+#[derive(Clone, Debug)]
+pub struct Edited {
+    pub before: Config,
+    pub config: Config,
+}
+
 #[derive(Default)]
 struct SaveQueue {
-    next: Option<(Box<Config>, Instant)>,
+    due: Option<Instant>,
+    edited: Option<Edited>,
     running: bool,
+}
+
+impl SaveQueue {
+    fn add(&mut self, edited: Edited, due: Instant) {
+        self.due = Some(due);
+        self.edited = Some(match self.edited.take() {
+            Some(known) if known.config == edited.before => Edited {
+                before: known.before,
+                config: edited.config,
+            },
+            _ => edited,
+        });
+    }
+
+    fn take(&mut self) -> Option<Edited> {
+        self.due.take().and(self.edited.clone())
+    }
+
+    fn wrote(&mut self, config: &Config) {
+        self.edited = self.edited.take().filter(|_| self.due.is_some());
+        if let Some(edited) = &mut self.edited {
+            edited.before = config.clone();
+        }
+    }
 }
 
 #[derive(Default)]
@@ -424,17 +455,33 @@ struct Saver {
 impl Saver {
     fn write(&self, file: &Path, emit: &Emit) {
         let _writing = lock(&self.writing);
-        let next = lock(&self.queue).next.take();
-        if let Some((config, _)) = next {
-            let result = config::save(file, &config).map_err(Failure::from);
-            emit(Message::Loaded(Loaded::ConfigSaved(config, result)));
+        let Some(Edited { before, config }) = lock(&self.queue).take() else {
+            return;
+        };
+        let result = config::save_changes(file, &before, &config);
+        if result.is_ok() {
+            lock(&self.queue).wrote(&config);
+        }
+        let (stored, result) = match result {
+            Ok(stored) => (Some(stored).filter(|stored| *stored != config), Ok(())),
+            Err(error) => (None, Err(Failure::from(error))),
+        };
+        emit(Message::Loaded(Loaded::ConfigSaved(
+            Box::new(config),
+            result,
+        )));
+        if let Some(stored) = stored {
+            emit(Message::Loaded(Loaded::Config(Ok((
+                Box::new(stored),
+                Vec::new(),
+            )))));
         }
     }
 
     fn work(&self, file: &Path, emit: &Emit) {
         loop {
             let mut queue = lock(&self.queue);
-            let Some((_, due)) = &queue.next else {
+            let Some(due) = queue.due else {
                 queue.running = false;
                 return;
             };
@@ -467,6 +514,7 @@ struct ThumbQueue {
 struct Watches {
     wanted: Mutex<(Vec<PathBuf>, bool)>,
     watcher: Mutex<Option<Watcher>>,
+    told: Mutex<Option<String>>,
 }
 
 impl Watches {
@@ -483,12 +531,28 @@ impl Watches {
         std::mem::take(&mut wanted.1).then(|| wanted.0.clone())
     }
 
-    fn apply(&self, outside: &dyn Outside) {
+    fn apply(&self, outside: &dyn Outside, emit: &Emit) {
         let mut watcher = lock(&self.watcher);
         if let (Some(paths), Some(watcher)) = (self.newest(), watcher.as_mut()) {
             watcher.set(&outside.near(paths));
+            if let Some(problem) = self.news(watcher.is_full()) {
+                emit(problem);
+            }
         }
     }
+
+    fn news(&self, problem: Option<String>) -> Option<Message> {
+        let mut told = lock(&self.told);
+        let new = problem.clone().filter(|_| *told != problem);
+        *told = problem;
+        new.map(unfollowed)
+    }
+}
+
+fn unfollowed(problem: String) -> Message {
+    Message::Loaded(Loaded::Launched(Err(Failure::from(Error::Invalid(
+        problem,
+    )))))
 }
 
 fn show_leftovers(named: Option<(PathBuf, Vec<PathBuf>)>, env: &Env, emit: &Emit) {
@@ -519,7 +583,7 @@ struct Queue {
 
 impl Queue {
     fn push(&self, save: Effect) {
-        let counts = matches!(save, Effect::SaveBookmarks(_));
+        let counts = matches!(save, Effect::SaveBookmarks(..));
         let mut waiting = lock(&self.waiting);
         waiting.push_back(save);
         if counts {
@@ -547,7 +611,7 @@ pub struct Runtime {
     reads: Arc<reads::Reads>,
     saver: Arc<Saver>,
     saves: Arc<Queue>,
-    renames: Arc<Queue>,
+    renames: Mutex<HashMap<Option<PathBuf>, Arc<Queue>>>,
     watches: Arc<Watches>,
     turns: Arc<Turns>,
     awake: Arc<Awake>,
@@ -575,8 +639,9 @@ pub const DISKS: &str = "/dev/disk/by-uuid";
 impl Runtime {
     pub fn new(env: Arc<Env>, emit: Emit) -> Self {
         let sender = emit.clone();
-        let watcher =
-            Watcher::new(move |paths| sender(Message::Loaded(Loaded::Changed(paths)))).ok();
+        let watcher = Watcher::new(move |paths| sender(Message::Loaded(Loaded::Changed(paths))))
+            .inspect_err(|error| emit(unfollowed(error.to_string())))
+            .ok();
         if env.system {
             let sender = emit.clone();
             let followed = zestfiles_core::watch::mounts(move || {
@@ -601,10 +666,11 @@ impl Runtime {
             reads: Arc::default(),
             saver: Arc::default(),
             saves: Arc::default(),
-            renames: Arc::default(),
+            renames: Mutex::default(),
             watches: Arc::new(Watches {
                 wanted: Mutex::default(),
                 watcher: Mutex::new(watcher),
+                told: Mutex::default(),
             }),
             turns: Arc::default(),
             awake: Arc::default(),
@@ -634,7 +700,8 @@ impl Runtime {
                 work();
             });
         if let Err(error) = spawned {
-            (self.emit)(Message::Loaded(Loaded::Notice(error.to_string())));
+            let error = Failure::from(Error::Invalid(error.to_string()));
+            (self.emit)(Message::Loaded(Loaded::Launched(Err(error))));
         }
     }
 
@@ -665,7 +732,8 @@ impl Runtime {
                 let watches = self.watches.clone();
                 watches.want(paths);
                 let env = self.env.clone();
-                self.background(move || watches.apply(env.outside.as_ref()));
+                let emit = self.emit.clone();
+                self.background(move || watches.apply(env.outside.as_ref(), &emit));
             }
             mut effect @ (Effect::List { .. } | Effect::Branch { .. }) => {
                 let watches = self.watches.clone();
@@ -680,20 +748,24 @@ impl Runtime {
                 let emit = self.emit.clone();
                 self.background(move || {
                     let outside = env.outside.as_ref();
-                    watches.apply(outside);
+                    watches.apply(outside, &emit);
                     let asleep = far_folder(&effect, outside);
                     work(effect, &env, &emit);
                     if asleep.is_some_and(|folder| !outside.is_remote(&folder)) {
                         watches.stir();
-                        watches.apply(outside);
+                        watches.apply(outside, &emit);
                     }
                 });
             }
-            save @ (Effect::SaveBookmarks(_)
+            save @ (Effect::SaveBookmarks(..)
             | Effect::SaveSession(_)
             | Effect::LoadSearches
             | Effect::ChangeSearches(_)) => self.in_turn(&self.saves, save),
-            rename @ Effect::Rename { .. } => self.in_turn(&self.renames, rename),
+            Effect::Rename { pane, path, name } => {
+                let place = self.env.outside.server(&path);
+                let queue = lock(&self.renames).entry(place).or_default().clone();
+                self.in_turn(&queue, Effect::Rename { pane, path, name });
+            }
             Effect::LoadPlaces => {
                 let env = self.env.clone();
                 let emit = self.emit.clone();
@@ -742,7 +814,7 @@ impl Runtime {
                 awake.want(what);
                 self.background(move || awake.apply(&env.buses.system));
             }
-            Effect::SaveConfig(config) => self.save_config(config),
+            Effect::SaveConfig(edited) => self.save_config(*edited),
             Effect::LoadConfig => {
                 let (saver, env, emit) = self.saving();
                 self.background(move || saver.load(&env.config_file, &emit));
@@ -759,9 +831,9 @@ impl Runtime {
         (self.saver.clone(), self.env.clone(), self.emit.clone())
     }
 
-    fn save_config(&self, config: Box<Config>) {
+    fn save_config(&self, edited: Edited) {
         let mut queue = lock(&self.saver.queue);
-        queue.next = Some((config, Instant::now() + self.save_delay));
+        queue.add(edited, Instant::now() + self.save_delay);
         if std::mem::replace(&mut queue.running, true) {
             return;
         }
@@ -997,7 +1069,11 @@ fn connect(
     } else {
         let attempt = outside.attempt(&uri, credentials, accept_host, control)?;
         attempt.map(|attempt| match attempt {
-            Attempt::Mounted(path) => Loaded::Arrived(open, Ok(Location::Path(path))),
+            Attempt::Mounted(path) => Loaded::Connected {
+                uri: uri.clone(),
+                open,
+                path,
+            },
             Attempt::UnknownHost(question) => Loaded::UnknownHost {
                 uri: uri.clone(),
                 question,
@@ -1751,8 +1827,9 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
         }
         Effect::LoadDevices => {
             if env.system {
-                let Ok(devices) = devices::list(&Control::default()) else {
-                    return;
+                let devices = match devices::list(&Control::default()) {
+                    Ok(devices) => devices,
+                    Err(error) => return loaded(Loaded::NoDevices(error.to_string())),
                 };
                 let usages = drives::usages(&devices);
                 loaded(Loaded::Devices(devices.into_iter().zip(usages).collect()));
@@ -1769,16 +1846,19 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
                     saved(Err(error));
                     Vec::new()
                 });
-                if let Ok(text) = std::fs::read_to_string(env.home.join(".ssh/config")) {
-                    hosts.extend(network::ssh_hosts(&text));
-                }
+                hosts.extend(network::ssh_hosts(&network::ssh_config(&env.home)));
                 loaded(Loaded::Hosts(hosts));
             } else {
                 loaded(Loaded::Hosts(Vec::new()));
             }
         }
-        Effect::SaveBookmarks(bookmarks) => {
-            saved(places::write_bookmarks(&env.bookmarks_file, &bookmarks));
+        Effect::SaveBookmarks(before, after) => {
+            let result = places::change_bookmarks(&env.bookmarks_file, &before, &after);
+            let differs = !matches!(result, Ok(false));
+            saved(result.map(drop));
+            if differs {
+                loaded(Loaded::Changed(vec![env.bookmarks_file.clone()]));
+            }
         }
         Effect::CheckChoice(number, ask) => {
             ask.places().for_each(|path| env.outside.visit(path));
@@ -1817,7 +1897,10 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
         }
         Effect::Eject(device) => {
             if env.system {
-                drives::step_out(device.mount.as_deref(), &env.home);
+                let devices = devices::list(&Control::default()).unwrap_or_default();
+                for mount in drives::mounts_of_disk(&devices, &device) {
+                    drives::step_out(Some(&mount), &env.home);
+                }
                 let result = devices::eject(&device, &Control::default());
                 let ejected = DriveMessage::Ejected(device, result.map_err(Failure::from));
                 emit(Message::Drives(ejected));
@@ -1825,12 +1908,8 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
         }
         Effect::Unlock(device, passphrase) => {
             if env.system {
-                match devices::unlock(&device, &passphrase, &Control::default()) {
-                    Ok(path) => {
-                        loaded(Loaded::Arrived(OpenIn::Here, Ok(Location::Path(path))));
-                    }
-                    Err(error) => loaded(Loaded::UnlockFailed(error.into())),
-                }
+                let result = devices::unlock(&device, &passphrase, &Control::default());
+                loaded(Loaded::Unlocked(device.node, result.map_err(Failure::from)));
             }
         }
         Effect::Connect {
@@ -2077,4 +2156,27 @@ fn open(
 pub fn next_id() -> u64 {
     static NEXT: AtomicUsize = AtomicUsize::new(1);
     NEXT.fetch_add(1, Ordering::Relaxed) as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_used_up_watch_limit_is_told_once() {
+        let watches = Watches::default();
+        let told = |problem: Option<&str>| {
+            watches
+                .news(problem.map(String::from))
+                .map(|message| match message {
+                    Message::Loaded(Loaded::Launched(Err(failure))) => failure.text,
+                    other => panic!("{other:?}"),
+                })
+        };
+        assert_eq!(told(None), None);
+        assert_eq!(told(Some("full")).as_deref(), Some("full"));
+        assert_eq!(told(Some("full")), None);
+        assert_eq!(told(None), None);
+        assert_eq!(told(Some("full")).as_deref(), Some("full"));
+    }
 }

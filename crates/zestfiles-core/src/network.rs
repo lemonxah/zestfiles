@@ -2,6 +2,7 @@ mod address;
 mod reach;
 mod session;
 
+use crate::common::read_settings;
 use crate::{Control, Error, Result, devices, places, process};
 use address::Address;
 use serde::{Deserialize, Serialize};
@@ -425,6 +426,8 @@ pub fn shares() -> Vec<Share> {
     )
 }
 
+const SSH_FILES: usize = 256;
+
 #[derive(Clone, Debug, Default)]
 struct SshBlock {
     patterns: Vec<String>,
@@ -491,7 +494,18 @@ fn ssh_includes(pattern: &str, home: &Path) -> Vec<PathBuf> {
     names.into_iter().map(|name| folder.join(name)).collect()
 }
 
-fn ssh_blocks(config: &str, home: &Path, depth: usize, blocks: &mut Vec<SshBlock>) {
+fn ssh_text(file: &Path) -> Option<String> {
+    let text = read_settings(file).ok()??;
+    Some(String::from_utf8_lossy(&text).into_owned())
+}
+
+fn ssh_blocks(
+    config: &str,
+    home: &Path,
+    depth: usize,
+    files: &mut usize,
+    blocks: &mut Vec<SshBlock>,
+) {
     for line in config.lines() {
         let mut words = ssh_words(line).into_iter();
         let Some(keyword) = words.next() else {
@@ -516,14 +530,15 @@ fn ssh_blocks(config: &str, home: &Path, depth: usize, blocks: &mut Vec<SshBlock
                     .last()
                     .map_or_else(|| vec!["*".into()], |block| block.patterns.clone());
                 for path in values.iter().flat_map(|value| ssh_includes(value, home)) {
-                    if path.is_file()
-                        && let Ok(text) = fs::read(&path)
+                    if *files < SSH_FILES
+                        && let Some(text) = ssh_text(&path)
                     {
+                        *files += 1;
                         blocks.push(SshBlock {
                             patterns: patterns.clone(),
                             options: Vec::new(),
                         });
-                        ssh_blocks(&String::from_utf8_lossy(&text), home, depth + 1, blocks);
+                        ssh_blocks(&text, home, depth + 1, files, blocks);
                     }
                 }
                 blocks.push(SshBlock {
@@ -563,7 +578,7 @@ fn ssh_hosts_in(config: &str, home: &Path) -> Vec<Host> {
         patterns: vec!["*".into()],
         options: Vec::new(),
     }];
-    ssh_blocks(config, home, 0, &mut blocks);
+    ssh_blocks(config, home, 0, &mut 0, &mut blocks);
     let mut hosts: Vec<Host> = Vec::new();
     let aliases = blocks.iter().flat_map(|block| &block.patterns);
     for alias in aliases {
@@ -605,13 +620,8 @@ pub fn ssh_hosts(config: &str) -> Vec<Host> {
     ssh_hosts_in(config, &places::home())
 }
 
-pub fn ssh_config() -> String {
-    let path = places::home().join(".ssh/config");
-    if !path.is_file() {
-        return String::new();
-    }
-    let text = fs::read(path).unwrap_or_default();
-    String::from_utf8_lossy(&text).into_owned()
+pub fn ssh_config(home: &Path) -> String {
+    ssh_text(&home.join(".ssh/config")).unwrap_or_default()
 }
 
 const SERVICES: [(&str, &str, &str); 7] = [
@@ -2087,6 +2097,36 @@ Host *
         );
     }
 
+    #[test]
+    fn ssh_files_that_include_each_other_end() {
+        let dir = tempdir().unwrap();
+        let ssh = dir.path().join(".ssh");
+        fs::create_dir_all(ssh.join("conf.d")).unwrap();
+        for index in 10..40 {
+            let text = format!("Host first{index}\nInclude conf.d/*\nHost last{index}\n");
+            fs::write(ssh.join(format!("conf.d/{index}")), text).unwrap();
+        }
+        fs::write(ssh.join("config"), b"# \xff\nInclude conf.d/*\nHost end\n").unwrap();
+        let found = ssh_hosts_in(&ssh_config(dir.path()), dir.path());
+        let names: Vec<&str> = found.iter().map(|host| host.name.as_str()).collect();
+        assert_eq!(names.first(), Some(&"first10"));
+        assert_eq!(names.last(), Some(&"end"));
+        assert_eq!(ssh_config(&dir.path().join("nobody")), "");
+    }
+
+    #[test]
+    fn a_file_included_for_two_hosts_counts_for_both() {
+        let dir = tempdir().unwrap();
+        let ssh = dir.path().join(".ssh");
+        fs::create_dir_all(&ssh).unwrap();
+        fs::write(ssh.join("common"), "User me\n").unwrap();
+        let config = "Host one\nInclude common\nHost two\nInclude common\n";
+        assert_eq!(
+            hosts(&ssh_hosts_in(config, dir.path())),
+            [("one", "sftp://me@one/"), ("two", "sftp://me@two/")]
+        );
+    }
+
     const AVAHI: &str = r#"+;eth0;IPv4;My\032NAS;_smb._tcp;local
 =;eth0;IPv6;My\032NAS;_smb._tcp;local;nas.local;fe80::1;445;
 =;eth0;IPv4;My\032NAS;_smb._tcp;local;nas.local;192.168.1.9;445;
@@ -2348,6 +2388,7 @@ Host *
             accept: bool,
         ) -> Result<Attempt> {
             let (address, credentials) = split_login(uri, credentials)?;
+            assert_eq!(address.password, None);
             self.opener()
                 .attempt(&address, credentials.as_ref(), accept)
         }
@@ -2604,6 +2645,7 @@ read -r choice || { echo; echo "gio: $3: Login dialog cancelled" >&2; exit 2; }
     fn a_silent_server_times_out() {
         let fake = Fake::new("sleep 30");
         let mut opener = fake.opener();
+        assert!(Opener::new(&Control::default()).limit <= Duration::from_secs(60));
         opener.limit = Duration::from_millis(200);
         let error = opener
             .attempt(&Address::parse("ftp://h").unwrap(), None, false)

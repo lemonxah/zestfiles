@@ -94,3 +94,21 @@ impl Style {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_grounds_of_the_window_are_see_through() {
+        let mut config = Config::default();
+        config.appearance.opacity = 0.5;
+        let style = Style::new(&Theme::dark(), &config);
+        for ground in [style.background, style.sidebar, style.toolbar] {
+            assert_eq!(ground.a, 0.5);
+        }
+        for colour in [style.surface, style.raised, style.text, style.accent] {
+            assert_eq!(colour.a, 1.0);
+        }
+    }
+}

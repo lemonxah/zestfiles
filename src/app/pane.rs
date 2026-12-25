@@ -153,6 +153,7 @@ pub struct Pane {
     pub press: Option<Press>,
     pub band: Option<Band>,
     pub select_after: Vec<PathBuf>,
+    partly: Vec<PathBuf>,
     pub positions: HashMap<Location, (f32, Option<PathBuf>)>,
     pub wanted: Option<Wanted>,
     typed: Option<(String, Instant)>,
@@ -197,12 +198,27 @@ impl Pane {
             press: None,
             band: None,
             select_after: Vec::new(),
+            partly: Vec::new(),
             positions: HashMap::new(),
             wanted: None,
             typed: None,
         };
         pane.zoom = default_zoom(pane.mode, config);
         pane
+    }
+
+    pub(super) fn choose(&mut self, found: Vec<PathBuf>) {
+        let mut chosen = std::mem::take(&mut self.partly);
+        if chosen.len() != self.selection.len()
+            || chosen.iter().any(|path| !self.selection.contains(path))
+        {
+            chosen.clear();
+        }
+        chosen.extend(found);
+        if !self.select_after.is_empty() {
+            self.partly.clone_from(&chosen);
+        }
+        self.selection.set_many(chosen);
     }
 
     pub fn location(&self) -> &Location {

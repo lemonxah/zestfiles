@@ -468,7 +468,7 @@ impl App {
 
     fn action_entries(&self, selected: &[&Entry]) -> Vec<MenuEntry> {
         let mut entries: Vec<MenuEntry> = Vec::new();
-        for (index, action) in self.config.actions.iter().enumerate() {
+        for action in &self.config.actions {
             if !action.applies(selected) {
                 continue;
             }
@@ -480,7 +480,7 @@ impl App {
                 checked: None,
                 enabled: true,
                 danger: false,
-                message: Message::RunAction(index),
+                message: Message::RunAction(Box::new(action.clone())),
             };
             if action.submenu.is_empty() {
                 entries.push(entry);

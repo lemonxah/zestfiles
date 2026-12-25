@@ -1277,7 +1277,18 @@ fn the_network_is_searched_again_from_the_title() {
     );
     assert!(screen.is_shown(&ids::discover()));
 
-    screen.app.sidebar.discovering = true;
+    screen.app.discover();
+    screen.app.discover();
+    let searches = |effect: &Effect| matches!(effect, Effect::Discover);
+    assert_eq!(
+        screen
+            .app
+            .take_effects()
+            .into_iter()
+            .filter(searches)
+            .count(),
+        1
+    );
     assert!(!screen.is_shown(&ids::discover()));
     assert_eq!(labels(&mut screen), ["Network", "Connect to server"]);
     let title = at(&mut screen, "Network");
@@ -1631,6 +1642,19 @@ fn a_folder_without_folders_loses_its_expander() {
 }
 
 #[test]
+fn a_late_answer_does_not_fill_a_folder_that_was_closed() {
+    let mut screen = Screen::new();
+    let folder = screen.path("Music");
+    let inside = vec![(folder.join("Old"), "Old".to_string())];
+    let answer = Message::Loaded(Loaded::Tree(folder.clone(), inside));
+    screen.send(answer.clone());
+    assert!(screen.app.sidebar.tree.is_empty());
+    screen.app.sidebar.tree_open.insert(folder.clone());
+    screen.send(answer);
+    assert!(screen.app.sidebar.tree.contains_key(&folder));
+}
+
+#[test]
 fn the_tree_opens_down_to_the_current_folder() {
     let mut screen = tree(deep);
     screen.go(screen.path("Documents/Projects/One/Two"));
@@ -1849,7 +1873,7 @@ fn a_bookmarks_file_that_cannot_be_read_is_not_overwritten() {
         folder.clone(),
     )));
     assert!(screen.app.sidebar.bookmarks.is_empty());
-    assert!(!screen.did(|effect| matches!(effect, Effect::SaveBookmarks(_))));
+    assert!(!screen.did(|effect| matches!(effect, Effect::SaveBookmarks(..))));
     std::fs::remove_dir(&file).unwrap();
     screen.send(Message::Sidebar(SidebarMessage::Refresh));
     screen.send(Message::Sidebar(SidebarMessage::AddBookmark(folder)));
@@ -1905,12 +1929,27 @@ fn an_old_reading_of_the_bookmarks_does_not_undo_a_change() {
 }
 
 #[test]
+fn a_new_bookmark_keeps_those_of_other_programs() {
+    let mut screen = bare(Section::Bookmarks);
+    let other = Bookmark::for_path(&screen.path("Pictures"));
+    write_bookmarks(&screen.app.env.bookmarks_file, std::slice::from_ref(&other)).unwrap();
+    let folder = screen.path("Music");
+    let added = Bookmark::for_path(&folder);
+    screen.send(Message::Sidebar(SidebarMessage::AddBookmark(folder)));
+    assert_eq!(screen.app.sidebar.bookmarks, [other.clone(), added.clone()]);
+    assert_eq!(bookmark_files(&screen), [other.uri, added.uri]);
+}
+
+#[test]
 fn reading_the_bookmarks_waits_for_changes_that_are_being_saved() {
     let screen = bare(Section::Bookmarks);
     let folder = |number: usize| PathBuf::from(format!("/{number}"));
+    let mut before = Vec::new();
     for number in 1..=40 {
-        let bookmark = Bookmark::for_path(&folder(number));
-        screen.runtime.run(Effect::SaveBookmarks(vec![bookmark]));
+        let after = vec![Bookmark::for_path(&folder(number))];
+        let save = Effect::SaveBookmarks(before, after.clone());
+        screen.runtime.run(save);
+        before = after;
         screen.runtime.run(Effect::LoadPlaces);
     }
     let mut readings = 0;

@@ -49,7 +49,7 @@ This builds the program and installs it into `~/.local`. It adds the program, th
 | `just prefix=/usr destdir=pkg install` | Put the files into the folder `pkg` to make a package |
 | `just install-service` | Answer other programs that ask to show a file |
 | `just install-portal` | Show the [file dialogs of other programs](#file-dialogs-of-other-programs) |
-| `just uninstall` | Remove the installed files. Settings are kept |
+| `just uninstall` | Remove the installed files. Settings and folder icons are kept |
 
 Use the same `prefix` for all of them. `PREFIX` and `DESTDIR` in the environment do the same.
 
@@ -70,6 +70,8 @@ zestfiles starts other programs for some tasks. Without them only that task is m
 | `unrar` | unrar | unrar | RAR archives |
 | `gio` | glib2, gvfs | libglib2.0-bin, gvfs | Network addresses and phones |
 | `udisksctl`, `lsblk` | udisks2, util-linux | udisks2, util-linux | Drives and disk images |
+| `eject` | util-linux | eject | Opening the tray of a disc drive |
+| `mount`, `umount`, `fusermount3` | util-linux, fuse3 | mount, fuse3 | Network folders that gvfs did not mount |
 | `pdftoppm`, `pdfinfo` | poppler | poppler-utils | Thumbnails and details of PDF files |
 | `pdftotext` | poppler | poppler-utils | Searching in PDF files |
 | `plocate` | plocate | plocate | Faster searches for names on all disks |
@@ -474,14 +476,15 @@ The current item has a thin outline when it is not selected or when several item
 - In the path bar, `Enter` opens the folder, `Menu` shows its menu, and `F2` renames it
 - In the tabs, `Enter` goes to the tab, `Ctrl+W` closes the tab with the ring, and `Menu` shows its menu
 - Outside the files, keys that act on selected files do nothing, so that a file is not deleted by mistake
+- The button with the eye beside a password shows and hides what was typed, for the passwords of servers, archives and drives. `Tab` goes to it from the field, and `Space` presses it. The next dialog hides the password again
 - In a dialog, a button that deletes or replaces files is never the first one that `Tab` or `Shift+Tab` reaches. `Enter` in a text field confirms the dialog
 - `Tab` in the name field stores the name and goes to the next file. The files are sorted again when renaming ends. If the name is taken, the field stays open
 
 ## Settings
 
-Settings are in `~/.config/zestfiles/config.toml`, or in `$XDG_CONFIG_HOME/zestfiles/config.toml` when that variable is set. The file is not needed, and keys that are missing have their default. The preferences window (`Ctrl+,`) changes the same file and keeps the comments in it.
+Settings are in `~/.config/zestfiles/config.toml`, or in `$XDG_CONFIG_HOME/zestfiles/config.toml` when that variable is set. The file is not needed, and keys that are missing have their default. The preferences window (`Ctrl+,`) changes the same file and keeps the comments in it. Only the settings that were changed in the window are written, so changes made in the file at the same time are kept.
 
-A wrong value is reported and the default or the nearest allowed value is used. A file with broken syntax is reported and never overwritten.
+A wrong value is reported and the default or the nearest allowed value is used. A file with broken syntax is reported and never overwritten, and so is a file larger than 4 MiB.
 
 ```toml
 [appearance]
@@ -599,7 +602,7 @@ This can also be written as `sort = { key = "size" }` in `[view]`.
 
 Each line gives a command its shortcuts and replaces the default ones: `reload = ["F5", "Ctrl+R"]`, or `reload = "F5"` for one. An empty list removes them. The commands are in the [table of shortcuts](#shortcuts).
 
-A shortcut is a key with any of `Ctrl`, `Alt`, `Shift` and `Super` before it, joined with `+`. Keys are letters, digits, symbols, `F1` to `F12`, and names such as `Enter`, `Escape`, `Space`, `Delete`, `Home`, `PageUp` and `Left`.
+A shortcut is a key with any of `Ctrl`, `Alt`, `Shift` and `Super` before it, joined with `+`. Keys are letters, digits, symbols, `F1` to `F24`, and names such as `Enter`, `Escape`, `Space`, `Delete`, `Home`, `PageUp` and `Left`. While the keyboard is set to another alphabet, a shortcut with a letter or digit is on the key that has it on an English keyboard. Where digits need `Shift`, press it too for a shortcut with a digit.
 
 ### `[[servers]]`
 
@@ -627,7 +630,7 @@ Each block adds a command to the context menu. See [Own commands](#own-commands)
 | `min` | `1` | Smallest number of selected items |
 | `max` | not set | Largest number of selected items. No limit when not set |
 | `submenu` | `""` | Name of a submenu to put it in |
-| `shortcut` | `""` | Shortcut, such as `"Ctrl+Alt+R"` |
+| `shortcut` | `""` | Shortcut, such as `"Ctrl+Alt+R"`. One that a command or an earlier block uses is reported and does nothing |
 | `terminal` | `false` | Run it in the terminal |
 
 ### `[[tags]]`
@@ -743,7 +746,7 @@ radius = 8
 | `shadow` | Shadows of menus and dialogs |
 | `radius` | Rounding of corners, from 0 to 64 |
 
-All keys can be left out. Colours are `#rgb`, `#rrggbb` or `#rrggbbaa`. The built-in themes are `dark` and `light`. A file with the same name replaces them.
+All keys can be left out. When `accent-text` or `selection-text` is left out, a colour is used that can be read on `accent` or `selection`. A theme with text that cannot be told apart from what is below it is reported and not used. Colours are `#rgb`, `#rrggbb` or `#rrggbbaa`. The built-in themes are `dark` and `light`. A file with the same name replaces them.
 
 ### zesthue
 
@@ -764,6 +767,8 @@ Open windows follow changes of these without a restart:
 - bookmarks, saved searches, drives and mounted network folders
 - the folders that are open
 - the chosen folder icons
+
+The system limits how many folders can be watched. When the limit is used up, a message names it, and `F5` shows the changes.
 
 ## Drives
 

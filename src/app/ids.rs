@@ -86,6 +86,14 @@ pub fn dialog_repeat() -> Id {
     Id::new("dialog-repeat")
 }
 
+pub fn dialog_show() -> Id {
+    Id::new("dialog-show")
+}
+
+pub fn dialog_show_repeat() -> Id {
+    Id::new("dialog-show-repeat")
+}
+
 pub fn dialog_layer() -> Id {
     Id::new("dialog-layer")
 }

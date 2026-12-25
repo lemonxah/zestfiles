@@ -3,7 +3,7 @@ use super::dialog::{Connect, Dialog, DialogMessage, Password, PasswordFor};
 use super::effect::{DISKS, Effect, JobSpec, MOUNTS};
 use super::folder_icon;
 use super::jobs::Job;
-use super::message::{Failure, FailureKind, JobDone, Loaded, Message, PaneId};
+use super::message::{Failure, FailureKind, JobDone, Loaded, Message, OpenIn, PaneId};
 use super::pane::Pane;
 use super::{App, Thumb, ToastKind, again, ids};
 use crate::ui::icons::Icons;
@@ -160,6 +160,7 @@ impl App {
                         destination: destination.clone(),
                     },
                     password: String::new(),
+                    shown: false,
                     wrong: *kind == FailureKind::WrongPassword,
                     busy: false,
                 }));
@@ -223,10 +224,7 @@ impl App {
     }
 
     fn changed(&mut self, paths: &[PathBuf]) {
-        let theme_file = self
-            .env
-            .themes
-            .join(format!("{}.toml", self.config.appearance.theme));
+        let theme_file = self.theme_file();
         let trash = self.sidebar.trash_folders.clone();
         let mut folders = Vec::new();
         for path in paths {
@@ -392,6 +390,7 @@ impl App {
             }
             Loaded::Config(Ok(_)) if self.saving.is_some() => {}
             Loaded::Config(Ok((config, warnings))) => {
+                self.stored = (*config).clone();
                 self.configure(*config, false);
                 for warning in warnings {
                     self.toast(ToastKind::Error, warning);
@@ -489,34 +488,24 @@ impl App {
             Loaded::OldTrash(days, found) => self.old_trash(days, found),
             Loaded::TrashCounted(items) => self.sidebar.trash_items = Some(items),
             Loaded::Arrived(open, result) => {
-                self.effects.push(Effect::LoadDevices);
-                self.effects.push(Effect::LoadShares);
+                self.reload_places();
                 match result {
-                    Ok(location) => {
-                        let waiting = self.dialogs.iter().rposition(|dialog| {
-                            matches!(
-                                dialog,
-                                Dialog::Connect(Connect { busy: true, .. })
-                                    | Dialog::Password(Password {
-                                        purpose: PasswordFor::Unlock(_),
-                                        busy: true,
-                                        ..
-                                    })
-                            )
-                        });
-                        if let Some(waiting) = waiting
-                            && let Dialog::Connect(connect) = self.dialogs.remove(waiting)
-                        {
-                            self.keep_password(&connect);
-                            if connect.remember {
-                                self.remember_server(&connect);
-                            }
-                        }
-                        self.forget_connecting();
-                        self.go(open, location);
-                    }
+                    Ok(location) => self.go(open, location),
                     Err(failure) => self.toast(ToastKind::Error, failure.text),
                 }
+            }
+            Loaded::Connected { uri, open, path } => {
+                self.reload_places();
+                self.forget_connecting(&uri);
+                if let Some(waiting) = self.connecting(&uri, true)
+                    && let Dialog::Connect(connect) = self.dialogs.remove(waiting)
+                {
+                    self.keep_password(&connect);
+                    if connect.remember {
+                        self.remember_server(&connect);
+                    }
+                }
+                self.go(open, Location::Path(path));
             }
             Loaded::ConnectFailed { uri, failure } => self.connect_failed(uri, failure),
             Loaded::ServerShares { uri, shares } => {
@@ -530,17 +519,30 @@ impl App {
                 self.connect_dialog(uri).question = Some(question);
             }
             Loaded::Support(support) => self.sidebar.support = support,
-            Loaded::UnlockFailed(failure) => {
-                let mut told = false;
-                if let Some(Dialog::Password(password)) = self.dialogs.last_mut() {
-                    password.busy = false;
-                    password.wrong = failure.kind == FailureKind::WrongPassword;
-                    told = password.wrong;
-                    self.effects
-                        .push(Effect::SelectText(ids::dialog(), usize::MAX));
-                }
-                if !told {
-                    self.toast(ToastKind::Error, failure.text);
+            Loaded::Unlocked(node, result) => {
+                self.reload_places();
+                let waiting = self.unlocking(&node);
+                match result {
+                    Ok(path) => {
+                        if let Some(waiting) = waiting {
+                            self.dialogs.remove(waiting);
+                        }
+                        self.go(OpenIn::Here, Location::Path(path));
+                    }
+                    Err(failure) => {
+                        let wrong = failure.kind == FailureKind::WrongPassword;
+                        let dialog = waiting.and_then(|waiting| self.dialogs.get_mut(waiting));
+                        let told = wrong && dialog.is_some();
+                        if let Some(Dialog::Password(password)) = dialog {
+                            password.busy = false;
+                            password.wrong = wrong;
+                            self.effects
+                                .push(Effect::SelectText(ids::dialog(), usize::MAX));
+                        }
+                        if !told {
+                            self.toast(ToastKind::Error, failure.text);
+                        }
+                    }
                 }
             }
             Loaded::Created { pane, result, .. } => match result {
@@ -584,6 +586,7 @@ impl App {
                 self.toast(ToastKind::Info, text);
                 self.effects.push(Effect::LoadDevices);
             }
+            Loaded::NoDevices(problem) => self.no_devices(&problem),
             Loaded::Tagged { files, problems } => self.tagged(files, &problems),
         }
     }
@@ -615,17 +618,47 @@ impl App {
             .rposition(|dialog| matches!(dialog, Dialog::New(new) if new.busy))
     }
 
+    fn reload_places(&mut self) {
+        self.effects.push(Effect::LoadDevices);
+        self.effects.push(Effect::LoadShares);
+    }
+
+    fn unlocking(&self, node: &Path) -> Option<usize> {
+        self.dialogs.iter().rposition(|dialog| {
+            matches!(
+                dialog,
+                Dialog::Password(Password {
+                    purpose: PasswordFor::Unlock(device),
+                    busy: true,
+                    ..
+                }) if device.node == node
+            )
+        })
+    }
+
+    fn connecting(&self, uri: &str, busy: bool) -> Option<usize> {
+        self.dialogs.iter().rposition(|dialog| {
+            matches!(dialog, Dialog::Connect(connect)
+                if connect.leads_to(uri) && (connect.busy || !busy))
+        })
+    }
+
     fn connect_failed(&mut self, uri: String, failure: Failure) {
+        self.forget_connecting(&uri);
+        let waiting = self.connecting(&uri, true);
         if failure.kind == FailureKind::Cancelled {
-            self.forget_connecting();
+            if let Some(Dialog::Connect(connect)) =
+                waiting.and_then(|waiting| self.dialogs.get_mut(waiting))
+            {
+                connect.busy = false;
+            }
             return;
         }
         let asks = matches!(
             failure.kind,
             FailureKind::PasswordNeeded | FailureKind::WrongPassword
         );
-        if !asks && !matches!(self.dialogs.last(), Some(Dialog::Connect(_))) {
-            self.forget_connecting();
+        if !asks && waiting.is_none() {
             self.toast(ToastKind::Error, failure.text);
             return;
         }
@@ -647,20 +680,24 @@ impl App {
         }
     }
 
-    fn forget_connecting(&mut self) {
-        self.toasts
-            .retain(|toast| !toast.text.starts_with("Connecting to "));
+    fn forget_connecting(&mut self, uri: &str) {
+        let text = connecting_to(uri);
+        self.toasts.retain(|toast| toast.text != text);
     }
 
     pub(super) fn connect_dialog(&mut self, uri: String) -> &mut Connect {
-        self.forget_connecting();
-        let uri = zestfiles_core::network::normalise_uri(&uri).unwrap_or(uri);
-        if !matches!(self.dialogs.last(), Some(Dialog::Connect(_))) {
-            self.dialogs.push(Dialog::Connect(Connect {
-                uri,
+        self.forget_connecting(&uri);
+        let known = self
+            .connecting(&uri, true)
+            .or_else(|| self.connecting(&uri, false));
+        let dialog = match known {
+            Some(known) => self.dialogs.remove(known),
+            None => Dialog::Connect(Connect {
+                uri: zestfiles_core::network::normalise_uri(&uri).unwrap_or(uri),
                 ..Connect::default()
-            }));
-        }
+            }),
+        };
+        self.dialogs.push(dialog);
         match self.dialogs.last_mut() {
             Some(Dialog::Connect(connect)) => {
                 connect.busy = false;
@@ -669,4 +706,9 @@ impl App {
             _ => unreachable!("the connect dialog was just opened"),
         }
     }
+}
+
+pub(super) fn connecting_to(uri: &str) -> String {
+    let shown = zestfiles_core::network::normalise_uri(uri);
+    format!("Connecting to {}", shown.as_deref().unwrap_or(uri))
 }

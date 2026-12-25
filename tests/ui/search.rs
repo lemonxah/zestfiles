@@ -804,6 +804,7 @@ fn results_are_checked_when_the_window_is_focused_again() {
     screen.send(Message::Focused(true));
     assert_eq!(screen.names().len(), 3);
     assert_eq!(screen.app.pane().lines, lines);
+    screen.stop_watching();
     let deep = root(&screen.home()).join("disk/deep");
     std::fs::rename(&deep, deep.with_file_name("other")).unwrap();
     screen.send(Message::Focused(true));

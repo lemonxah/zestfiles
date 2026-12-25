@@ -381,8 +381,10 @@ fn bare_ipv6(host: &str) -> Option<&str> {
         .strip_prefix('[')
         .and_then(|host| host.strip_suffix(']'))
         .unwrap_or(host);
-    let address = host.split_once('%').map_or(host, |(address, _)| address);
-    address.parse::<Ipv6Addr>().is_ok().then_some(host)
+    let (address, zone) = host.split_once('%').unwrap_or((host, "lo"));
+    let named = |byte: u8| byte.is_ascii_alphanumeric() || b"-_.:".contains(&byte);
+    (address.parse::<Ipv6Addr>().is_ok() && !zone.is_empty() && zone.bytes().all(named))
+        .then_some(host)
 }
 
 fn split_host(server: &str, decode: &impl Fn(&str) -> String) -> Result<(String, Option<u16>)> {
@@ -601,6 +603,8 @@ mod tests {
             ("smb://[nonsense]/", "not a valid server name"),
             ("smb://[fe80::1/", "not a valid server name"),
             ("smb://[fe80::1]x/", "not a valid server name"),
+            ("smb://[fe80::1%25a%2Fb]/", "not a valid server name"),
+            ("smb://[fe80::1%25]/", "not a valid server name"),
             ("nas\nx", "not allowed"),
             ("smb://nas/a%2Fb", "not allowed"),
             ("smb://nas/a%00b", "not allowed"),
@@ -759,5 +763,69 @@ mod tests {
         ] {
             assert_eq!(protocol(name), expected, "{name}");
         }
+    }
+
+    #[test]
+    fn any_address_survives_being_written_and_read() {
+        const PARTS: [&str; 34] = [
+            "a",
+            "B",
+            "1",
+            ".",
+            "-",
+            "_",
+            ":",
+            "@",
+            "%",
+            "%40",
+            "%2F",
+            "%25",
+            "/",
+            "//",
+            "\\",
+            "[",
+            "]",
+            "::1",
+            "fe80::1%eth0",
+            " ",
+            "ü",
+            "日",
+            "?",
+            "#",
+            ";",
+            "=",
+            "&",
+            "+",
+            "~",
+            "smb://",
+            "sftp://",
+            "ftp://",
+            "dav://",
+            "nfs://",
+        ];
+        let mut state: u64 = 88_172_645_463_325_252;
+        let mut next = |limit: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % limit as u64) as usize
+        };
+        let mut read = 0;
+        for _ in 0..20_000 {
+            let count = 1 + next(8);
+            let text: String = (0..count).map(|_| PARTS[next(PARTS.len())]).collect();
+            let Ok(mut address) = Address::parse(&text) else {
+                continue;
+            };
+            read += 1;
+            let uri = address.to_uri();
+            address.password = None;
+            if address.user.is_empty() {
+                address.domain.clear();
+            }
+            assert_eq!(Address::parse(&uri).unwrap(), address, "{text}");
+            assert!(!uri.contains(char::is_whitespace), "{text}");
+        }
+        assert!(read > 1_000);
     }
 }

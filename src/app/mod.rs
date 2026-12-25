@@ -63,7 +63,7 @@ pub mod windows;
 use crate::ui::icons::Icons;
 use crate::ui::style::Style;
 use dialog::Dialog;
-use effect::{Effect, Env, JobSpec, next_id};
+use effect::{Edited, Effect, Env, JobSpec, next_id};
 use iced::keyboard::Modifiers;
 use iced::{Point, Size};
 use jobs::Job;
@@ -221,6 +221,7 @@ pub struct App {
     pub folder_icons: folder_icon::FolderIcons,
     dialog_control: Control,
     saving: Option<Config>,
+    stored: Config,
     pub lookups: Vec<Waiting>,
     pub window: Size,
     cleaning: cleaning::Cleaning,
@@ -271,6 +272,7 @@ impl App {
             zestfiles_core::theme::load_or_default(&config.appearance.theme, &env.themes);
         let (keymap, mut warnings) = Keymap::with_overrides(&config.keys);
         warnings.extend(warning);
+        warnings.extend(keymap.unusable(&config.actions));
         let mut app = Self {
             style: Style::new(&theme, &config),
             theme,
@@ -303,6 +305,7 @@ impl App {
             folder_icons: folder_icon::FolderIcons::default(),
             dialog_control: Control::default(),
             saving: None,
+            stored: config.clone(),
             lookups: Vec::new(),
             focused: true,
             modifiers: Modifiers::empty(),
@@ -638,9 +641,9 @@ impl App {
                 self.menu = None;
                 self.open_with_message(&app, paths);
             }
-            Message::RunAction(index) => {
+            Message::RunAction(action) => {
                 self.menu = None;
-                self.run_action(index);
+                self.run_action(action);
             }
             Message::NewFromTemplate(template) => {
                 self.menu = None;
@@ -872,6 +875,7 @@ impl App {
             self.effects
                 .push(Effect::LoadIcons(self.config.appearance.icon_theme.clone()));
         }
+        let known = self.keymap.unusable(&old.actions);
         if old.keys != self.config.keys {
             let (keymap, warnings) = Keymap::with_overrides(&self.config.keys);
             self.keymap = keymap;
@@ -879,6 +883,12 @@ impl App {
                 self.toast(ToastKind::Error, warning);
             }
         }
+        for warning in self.keymap.unusable(&self.config.actions) {
+            if !known.contains(&warning) {
+                self.toast(ToastKind::Error, warning);
+            }
+        }
+        self.follow_edited_rows(&old);
         self.style = Style::new(&self.theme, &self.config);
         let view_changed = old.view != self.config.view;
         let hidden_changed = old.view.show_hidden != self.config.view.show_hidden;
@@ -943,13 +953,36 @@ impl App {
         }
     }
 
+    fn follow_edited_rows(&mut self, old: &Config) {
+        fn follow<T: PartialEq>(index: &mut Option<usize>, old: &[T], new: &[T]) {
+            let row = index.and_then(|index| old.get(index));
+            if index.and_then(|index| new.get(index)) != row {
+                *index = row.and_then(|row| new.iter().position(|known| known == row));
+            }
+        }
+        for dialog in &mut self.dialogs {
+            let Dialog::Preferences(preferences) = dialog else {
+                continue;
+            };
+            if let Some((index, _)) = &mut preferences.action {
+                follow(index, &old.actions, &self.config.actions);
+            }
+            if let Some((index, _)) = &mut preferences.server {
+                follow(index, &old.servers, &self.config.servers);
+            }
+        }
+    }
+
     pub(super) fn save_config(&mut self) {
         if self.chooser.is_some() {
             return;
         }
         self.saving = Some(self.config.clone());
-        self.effects
-            .push(Effect::SaveConfig(Box::new(self.config.clone())));
+        let before = std::mem::replace(&mut self.stored, self.config.clone());
+        self.effects.push(Effect::SaveConfig(Box::new(Edited {
+            before,
+            config: self.config.clone(),
+        })));
     }
 
     pub fn change_config(&mut self, change: impl FnOnce(&mut Config)) {
@@ -986,12 +1019,14 @@ impl App {
         paths
     }
 
+    fn theme_file(&self) -> PathBuf {
+        zestfiles_core::theme::file(&self.config.appearance.theme, &self.env.themes)
+    }
+
     fn config_paths(&self) -> Vec<PathBuf> {
         let mut paths = vec![
             self.env.config_file.clone(),
-            self.env
-                .themes
-                .join(format!("{}.toml", self.config.appearance.theme)),
+            self.theme_file(),
             self.env.bookmarks_file.clone(),
             self.env.searches_file(),
             self.env.folder_icons.file(),

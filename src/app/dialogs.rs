@@ -1,10 +1,11 @@
 use super::dialog::{
-    ChooseFolder, ChooseFor, Confirm, Connect, Dialog, DialogMessage, NewKind, PasswordFor,
-    Preferences, Properties, PropertiesPage, RunChoice, conflict_name,
+    ChooseFolder, ChooseFor, Compress, Confirm, Connect, Dialog, DialogMessage, NewKind, Password,
+    PasswordFor, Preferences, Properties, PropertiesPage, RunChoice, conflict_name,
 };
 use super::effect::{Answer, Effect, JobSpec};
 use super::errands::Errand;
 use super::files::refresh_rename;
+use super::loaded::connecting_to;
 use super::lookups::{Lookup, Purpose, Reason};
 use super::message::{DropAction, JobId, JobMessage, Message, OpenIn};
 use super::questions::{asks_in_vain, belongs};
@@ -454,6 +455,15 @@ impl App {
                     new.problem = Some(format!("“{text}” already exists"));
                 }
                 new.name = text;
+            }
+            (
+                Dialog::Password(Password { shown, .. })
+                | Dialog::Connect(Connect { shown, .. })
+                | Dialog::Compress(Compress { shown, .. }),
+                DialogMessage::ShowPassword { on, field },
+            ) => {
+                *shown = on;
+                self.effects.extend(field.map(Effect::Focus));
             }
             (Dialog::BulkRename(rename), DialogMessage::Rename(form)) => {
                 if rename.form.mode != form.mode {
@@ -1040,16 +1050,12 @@ impl App {
     ) {
         let control = Control::default();
         match self.dialogs.last_mut() {
-            Some(Dialog::Connect(connect)) => {
+            Some(Dialog::Connect(connect)) if connect.leads_to(&uri) => {
                 connect.busy = true;
                 connect.problem = None;
                 self.dialog_control = control.clone();
             }
-            _ => {
-                let shown = zestfiles_core::network::normalise_uri(&uri);
-                let shown = shown.as_deref().unwrap_or(&uri);
-                self.toast(ToastKind::Info, format!("Connecting to {shown}"));
-            }
+            _ => self.toast(ToastKind::Info, connecting_to(&uri)),
         }
         self.effects.push(Effect::Connect {
             uri,

@@ -1,11 +1,12 @@
+use crate::app::dialog::DialogMessage;
 use crate::app::message::Message;
 use crate::app::{App, Thumb, ids};
 use crate::ui::area::area;
 use crate::ui::keyed::{Press, press};
 use crate::ui::kit::{self, Element, GAP};
 use crate::ui::style::Style;
-use iced::widget::{Id, TextInput, container, image, opaque, stack};
-use iced::{Border, ContentFit, Length};
+use iced::widget::{Id, TextInput, container, image, opaque, row, stack, tooltip};
+use iced::{Alignment, Border, ContentFit, Length};
 use std::path::Path;
 use zestfiles_core::Entry;
 
@@ -80,6 +81,47 @@ pub fn list<'a>(style: Style, content: impl Into<Element<'a>>, height: f32) -> E
         },
         ..kit::rounded(style.surface, style.radius)
     })
+    .into()
+}
+
+pub struct Secret<'a> {
+    pub id: Id,
+    pub button: Id,
+    pub hint: &'a str,
+    pub text: &'a str,
+    pub shown: bool,
+    pub busy: bool,
+}
+
+pub fn secret<'a>(
+    style: Style,
+    secret: Secret<'a>,
+    change: impl Fn(String) -> Message + 'a,
+) -> Element<'a> {
+    let Secret {
+        id,
+        button,
+        hint,
+        text,
+        shown,
+        busy,
+    } = secret;
+    let show = |field| Message::Dialog(DialogMessage::ShowPassword { on: !shown, field });
+    let (symbol, help) = if shown {
+        ("eye-off", "Hide the password")
+    } else {
+        ("eye", "Show the password")
+    };
+    let input = kit::input(style, id.clone(), hint, text, change).secure(!shown);
+    let toggle = kit::symbol_button(style, symbol, style.size, shown, Some(show(Some(id))))
+        .by_key(show(None))
+        .id(button);
+    row![
+        unless(busy, input),
+        kit::hint(style, toggle, help, tooltip::Position::Top),
+    ]
+    .spacing(GAP)
+    .align_y(Alignment::Center)
     .into()
 }
 

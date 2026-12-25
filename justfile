@@ -77,6 +77,7 @@ uninstall: uninstall-service uninstall-portal
     rm -f {{ share }}/icons/hicolor/scalable/apps/zestfiles.svg
     rm -f {{ share }}/bash-completion/completions/zestfiles
     rm -f {{ share }}/fish/vendor_completions.d/zestfiles.fish
-    rm -rf {{ share }}/zestfiles
+    rm -f {{ share }}/zestfiles/zestfiles.zsh
+    @rmdir {{ share }}/zestfiles 2> /dev/null || true
     @if test -z {{ quote(destdir) }} && command -v update-desktop-database > /dev/null && test -d {{ share }}/applications; then update-desktop-database -q {{ share }}/applications; fi
     @echo "Uninstalled {{ program }}"

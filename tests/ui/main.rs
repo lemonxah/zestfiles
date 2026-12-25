@@ -12,6 +12,7 @@ mod files;
 mod hostile;
 mod jobs;
 mod keys;
+mod live;
 mod menus;
 mod mouse;
 mod navigation;
