@@ -212,7 +212,10 @@ impl App {
             };
             let location = history.current().clone();
             let id = if ids.is_empty() {
-                self.add_tab(location.clone())
+                let Some(id) = self.add_tab(location.clone()) else {
+                    return;
+                };
+                id
             } else {
                 self.add_pane(location.clone());
                 self.pane().id
@@ -225,7 +228,7 @@ impl App {
                 shown.group = pane.group;
                 shown.zoom = pane.zoom.clamp(16, 256);
                 shown.filter = pane.filter;
-                shown.select_after = pane.selection;
+                shown.select_later(pane.selection);
                 shown.tree.open_all(pane.open);
                 shown
                     .positions

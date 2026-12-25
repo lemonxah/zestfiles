@@ -3,7 +3,7 @@ use super::dialog::{Connect, Dialog, DialogMessage, Password, PasswordFor};
 use super::effect::{DISKS, Effect, JobSpec, MOUNTS};
 use super::folder_icon;
 use super::jobs::Job;
-use super::message::{Failure, FailureKind, JobDone, Loaded, Message, OpenIn, PaneId};
+use super::message::{Failure, FailureKind, JobDone, Loaded, Message, PaneId};
 use super::pane::Pane;
 use super::{App, Thumb, ToastKind, again, ids};
 use crate::ui::icons::Icons;
@@ -14,7 +14,7 @@ use zestfiles_core::entry::display_name;
 use zestfiles_core::format::count;
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
-use zestfiles_core::undo::{Change, Record};
+use zestfiles_core::undo::{self, Change, Record};
 
 fn touched(changes: &[Change]) -> HashSet<PathBuf> {
     let mut folders = HashSet::new();
@@ -95,6 +95,7 @@ impl App {
         );
 
         self.icons_after_job(&job.spec, &done);
+        let moved = undo::moves(&done.changes, false);
         let trashed = done
             .changes
             .iter()
@@ -129,6 +130,7 @@ impl App {
                 self.record(label, done.changes);
             }
         }
+        self.leave_removed(&job.spec, &moved);
         if job.clears_clipboard && done.error.is_none() && !done.cancelled {
             self.clipboard = None;
             self.effects.push(Effect::ClearClipboard);
@@ -138,7 +140,13 @@ impl App {
             self.follow_tag(change);
         }
         let folders: Vec<PathBuf> = folders.into_iter().collect();
-        self.reload_showing(&folders, &done.targets);
+        let pane = self.pane();
+        let chose_others = match job.choices.get(&pane.id) {
+            Some(before) => *before != pane.selection.choices(),
+            None => pane.chose_others(),
+        };
+        let shown = if chose_others { &[] } else { &done.targets[..] };
+        self.reload_showing(&folders, shown);
         self.effects.push(Effect::LoadPlaces);
 
         let failures = done.failed.len();
@@ -369,10 +377,15 @@ impl App {
                     })
                     .collect();
                 let label = format!("rename {}", count(targets.len(), "item", "items"));
+                let selection = &self.pane().selection;
+                let still = selection.is_empty()
+                    || changes.iter().any(|change| {
+                        matches!(change, Change::Moved { from, .. } if selection.contains(from))
+                    });
                 self.results_changed(&changes, &[]);
                 self.follow_changes(&changes, false);
                 self.record(label, changes);
-                self.reload_showing(&folders, &targets);
+                self.reload_showing(&folders, if still { &targets } else { &[] });
             }
             Err(failure) => self.toast(ToastKind::Error, failure.text),
         }
@@ -443,8 +456,9 @@ impl App {
                 self.sidebar.discovering = false;
                 self.sidebar.discovered = true;
             }
-            Loaded::Tree(folder, children) => {
-                if self.sidebar.tree_open.contains(&folder) {
+            Loaded::Tree(folder, hidden, children) => {
+                let wanted = hidden == self.config.view.show_hidden;
+                if wanted && self.sidebar.tree_open.contains(&folder) {
                     self.sidebar.tree.insert(folder, children);
                 }
             }
@@ -474,10 +488,11 @@ impl App {
             }
             Loaded::Clipboard {
                 pane,
+                folder,
                 link,
                 contents,
             } => match contents {
-                Ok(contents) => self.pasted(pane, link, contents),
+                Ok(contents) => self.pasted_into(pane, folder.into(), link, contents),
                 Err(failure) => self.toast(ToastKind::Error, failure.text),
             },
             Loaded::ClipboardChanged => self.clipboard = None,
@@ -519,7 +534,7 @@ impl App {
                 self.connect_dialog(uri).question = Some(question);
             }
             Loaded::Support(support) => self.sidebar.support = support,
-            Loaded::Unlocked(node, result) => {
+            Loaded::Unlocked { node, open, result } => {
                 self.reload_places();
                 let waiting = self.unlocking(&node);
                 match result {
@@ -527,7 +542,7 @@ impl App {
                         if let Some(waiting) = waiting {
                             self.dialogs.remove(waiting);
                         }
-                        self.go(OpenIn::Here, Location::Path(path));
+                        self.go(open, Location::Path(path));
                     }
                     Err(failure) => {
                         let wrong = failure.kind == FailureKind::WrongPassword;
@@ -545,11 +560,15 @@ impl App {
                     }
                 }
             }
-            Loaded::Created { pane, result, .. } => match result {
+            Loaded::Created {
+                pane,
+                asked,
+                result,
+            } => match result {
                 Ok((path, change)) => {
                     self.results_changed(std::slice::from_ref(&change), &[]);
                     self.record(format!("create “{}”", display_name(&path)), vec![change]);
-                    if let Some(waiting) = self.waiting_new() {
+                    if let Some(waiting) = self.waiting_new(asked) {
                         self.dialogs.remove(waiting);
                         if let Some(Dialog::Choose(_)) =
                             waiting.checked_sub(1).and_then(|at| self.dialogs.get(at))
@@ -564,7 +583,7 @@ impl App {
                     self.show_new(pane, &path);
                 }
                 Err(failure) => {
-                    let waiting = self.waiting_new();
+                    let waiting = self.waiting_new(asked);
                     match waiting.and_then(|waiting| self.dialogs.get_mut(waiting)) {
                         Some(Dialog::New(new)) => {
                             new.busy = false;
@@ -604,7 +623,7 @@ impl App {
             return;
         }
         if let Some(pane) = self.find_pane_mut(pane) {
-            pane.select_after = vec![path.to_path_buf()];
+            pane.select_later(vec![path.to_path_buf()]);
         }
         self.load(pane);
         if let Some(parent) = path.parent() {
@@ -612,10 +631,10 @@ impl App {
         }
     }
 
-    fn waiting_new(&self) -> Option<usize> {
+    fn waiting_new(&self, asked: bool) -> Option<usize> {
         self.dialogs
             .iter()
-            .rposition(|dialog| matches!(dialog, Dialog::New(new) if new.busy))
+            .rposition(|dialog| asked && matches!(dialog, Dialog::New(new) if new.busy))
     }
 
     fn reload_places(&mut self) {

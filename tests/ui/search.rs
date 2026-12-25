@@ -6,8 +6,9 @@ use std::process::{Command as Process, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 use zestfiles::app::dialog::Dialog;
 use zestfiles::app::effect::Effect;
+use zestfiles::app::finder::FinderMessage;
 use zestfiles::app::ids;
-use zestfiles::app::message::{DropZone, Message, OpenIn, SidebarMessage};
+use zestfiles::app::message::{DropZone, Message, OpenIn, PaneMessage, SidebarMessage};
 use zestfiles::app::pane::{Period, SearchForm};
 use zestfiles_core::config::{Config, ViewMode};
 use zestfiles_core::keymap::Command;
@@ -245,6 +246,36 @@ fn everywhere_reads_the_disks_when_the_index_does_not_work() {
 }
 
 #[test]
+fn a_search_elsewhere_says_nothing_about_the_folder_behind_it() {
+    let mut screen = searched(machine, "report");
+    choose_scope(&mut screen, 2);
+    let pane = screen.app.pane();
+    let (id, generation) = (pane.id, pane.generation);
+    let place = FinderMessage::Place(generation, false);
+    screen.send(Message::Pane(id, PaneMessage::Finder(place)));
+    assert!(screen.app.pane().writable);
+}
+
+#[test]
+fn a_search_waits_for_the_next_letter_and_stops_the_one_before() {
+    let mut screen = searched(sample, "alph");
+    let last = |screen: &Screen| {
+        let mut effects = screen.performed.iter().rev();
+        effects.find_map(|effect| match effect {
+            Effect::Search { delay, control, .. } => Some((*delay, control.clone())),
+            _ => None,
+        })
+    };
+    let (delay, before) = last(&screen).expect("a search");
+    assert!(delay >= Duration::from_millis(100));
+    assert!(!before.is_cancelled());
+    screen.write("a");
+    assert!(before.is_cancelled());
+    assert!(!last(&screen).expect("a search").1.is_cancelled());
+    assert_eq!(found(&screen), ["alpha.txt"]);
+}
+
+#[test]
 fn closing_a_search_cancels_it() {
     let mut screen = searched(machine, "report");
     choose_scope(&mut screen, 2);
@@ -465,6 +496,23 @@ fn a_saved_search_for_everywhere_opens_from_any_place_and_goes_back() {
     screen.choose("Open in new tab");
     assert_eq!(screen.app.tabs.len(), 2);
     assert_eq!(found(&screen).len(), 3);
+}
+
+#[test]
+fn a_saved_search_keeps_the_choice_between_the_index_and_the_disks() {
+    for read in [false, true] {
+        let mut screen = searched(indexed, "report");
+        choose_scope(&mut screen, 2);
+        if read {
+            screen.click("Read the disks");
+        }
+        save_as(&mut screen, "Reports");
+        screen.key("escape");
+        screen.go(screen.path("Music"));
+        screen.click("Reports");
+        assert_eq!(found(&screen).len(), if read { 3 } else { 2 });
+        assert_eq!(screen.shows("The disks are read."), read);
+    }
 }
 
 #[test]

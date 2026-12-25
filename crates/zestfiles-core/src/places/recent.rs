@@ -290,6 +290,26 @@ mod tests {
     }
 
     #[test]
+    fn an_entry_that_another_program_adds_meanwhile_is_kept() {
+        let folder = tempdir().unwrap();
+        let file = list_in(folder.path());
+        let new = "<bookmark href=\"file:///data/new\" added=\"2020-01-01T00:00:00Z\"/>\n</xbel>";
+        let written = std::cell::Cell::new(false);
+        rewrite(&file, |text| {
+            if !written.replace(true) {
+                fs::write(&file, LIST.replace("</xbel>", new)).unwrap();
+            }
+            edit(text?, |item| match &item.path {
+                Some(path) if path == Path::new("/data/other") => Edit::Remove,
+                _ => Edit::Keep,
+            })
+        })
+        .unwrap();
+        let left = text(&file);
+        assert!(left.contains("file:///data/new") && !left.contains("file:///data/other"));
+    }
+
+    #[test]
     fn missing_and_empty_lists_stay_as_they_are() {
         let folder = tempdir().unwrap();
         let file = folder.path().join("recent.xbel");

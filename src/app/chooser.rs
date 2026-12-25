@@ -282,7 +282,7 @@ impl App {
     }
 
     pub(super) fn select_name(&mut self) {
-        if let Some(chooser) = &self.chooser {
+        if let Some(chooser) = self.chooser.as_ref().filter(|_| self.dialogs.is_empty()) {
             self.effects
                 .push(Effect::SelectText(ids::chooser("name"), chooser.stem()));
         }
@@ -620,7 +620,7 @@ impl App {
         if let Some(first) = paths.first() {
             self.show_containing(first);
             if several {
-                self.pane_mut().select_after = paths.to_vec();
+                self.pane_mut().select_later(paths.to_vec());
             }
             if let Some(chooser) = &mut self.chooser
                 && chooser.saves()

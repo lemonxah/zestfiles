@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
+use zestfiles::app::again::GoOn;
 use zestfiles::app::dialog::{Confirm, Dialog};
 use zestfiles::app::effect::{Effect, Env, JobSpec};
 use zestfiles::app::jobs::Job;
@@ -19,7 +20,7 @@ use zestfiles_core::clipboard::Files;
 use zestfiles_core::config::{Config, KeepAwake, OneAtATime};
 use zestfiles_core::devices::Usage;
 use zestfiles_core::drives::{Drives, Place};
-use zestfiles_core::ops::Question;
+use zestfiles_core::ops::{Again, Question};
 use zestfiles_core::session::Session;
 use zestfiles_core::trash::Trash;
 
@@ -983,6 +984,28 @@ fn a_move_that_goes_on_empties_the_clipboard_at_the_end() {
     assert_eq!(listing(screen.path("Music")), ["one", "two"]);
     assert!(!screen.path("Locked/two").exists());
     assert_eq!(screen.app.clipboard, None);
+}
+
+#[test]
+fn going_on_with_a_move_leaves_copied_files_in_the_clipboard() {
+    for cut in [false, true] {
+        let mut screen = Screen::new();
+        let source = screen.path("alpha.txt");
+        let files = Files {
+            paths: vec![source.clone()],
+            cut,
+        };
+        screen.app.clipboard = Some(files.clone());
+        let target = None;
+        let spec = JobSpec::GoOn {
+            action: DropAction::Move,
+            items: vec![Again { source, target }],
+            folder: screen.path("Music"),
+        };
+        screen.send(Message::GoOn(Box::new(GoOn { spec, cut: true })));
+        assert!(screen.path("Music/alpha.txt").exists());
+        assert_eq!(screen.app.clipboard, (!cut).then_some(files));
+    }
 }
 
 #[test]

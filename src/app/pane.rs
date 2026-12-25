@@ -153,7 +153,8 @@ pub struct Pane {
     pub press: Option<Press>,
     pub band: Option<Band>,
     pub select_after: Vec<PathBuf>,
-    partly: Vec<PathBuf>,
+    pub choices_before: u64,
+    pub selects_more: bool,
     pub positions: HashMap<Location, (f32, Option<PathBuf>)>,
     pub wanted: Option<Wanted>,
     typed: Option<(String, Instant)>,
@@ -198,27 +199,14 @@ impl Pane {
             press: None,
             band: None,
             select_after: Vec::new(),
-            partly: Vec::new(),
+            choices_before: 0,
+            selects_more: false,
             positions: HashMap::new(),
             wanted: None,
             typed: None,
         };
         pane.zoom = default_zoom(pane.mode, config);
         pane
-    }
-
-    pub(super) fn choose(&mut self, found: Vec<PathBuf>) {
-        let mut chosen = std::mem::take(&mut self.partly);
-        if chosen.len() != self.selection.len()
-            || chosen.iter().any(|path| !self.selection.contains(path))
-        {
-            chosen.clear();
-        }
-        chosen.extend(found);
-        if !self.select_after.is_empty() {
-            self.partly.clone_from(&chosen);
-        }
-        self.selection.set_many(chosen);
     }
 
     pub fn location(&self) -> &Location {
@@ -383,11 +371,39 @@ impl Pane {
         self.entries.iter().find(|entry| entry.path == path)
     }
 
+    pub(super) fn by_path(&self) -> HashMap<&Path, &Entry> {
+        self.entries
+            .iter()
+            .map(|entry| (entry.path.as_path(), entry))
+            .collect()
+    }
+
     pub fn index_of(&self, path: &Path) -> Option<usize> {
         self.arrangement
             .order
             .iter()
             .position(|index| self.entries[*index].path == path)
+    }
+
+    pub(super) fn select_later(&mut self, paths: Vec<PathBuf>) {
+        self.select_after = paths;
+        self.choices_before = self.selection.choices();
+    }
+
+    pub(super) fn chose_others(&self) -> bool {
+        self.selection.choices() != self.choices_before
+    }
+
+    pub(super) fn shown_of(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
+        if paths.is_empty() {
+            return Vec::new();
+        }
+        let shown: HashSet<&Path> = self.order().into_iter().collect();
+        paths
+            .iter()
+            .filter(|path| shown.contains(path.as_path()))
+            .cloned()
+            .collect()
     }
 
     pub fn order(&self) -> Vec<&Path> {

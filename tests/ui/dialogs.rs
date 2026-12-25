@@ -1017,6 +1017,22 @@ fn unlock_dialog() -> Screen {
     screen
 }
 
+fn unlocked(node: &str, result: Result<PathBuf, Failure>) -> Message {
+    Message::Loaded(Loaded::Unlocked {
+        node: node.into(),
+        open: OpenIn::Here,
+        result,
+    })
+}
+
+fn connected(uri: &str, path: PathBuf) -> Message {
+    Message::Loaded(Loaded::Connected {
+        uri: uri.into(),
+        open: OpenIn::Here,
+        path,
+    })
+}
+
 #[test]
 fn a_locked_drive_asks_for_its_password() {
     let mut screen = unlock_dialog();
@@ -1028,7 +1044,7 @@ fn a_locked_drive_asks_for_its_password() {
     assert!(!screen.did(|effect| matches!(effect, Effect::Unlock(..))));
     fill(&mut screen, ids::dialog(), "hunter");
     screen.key("enter");
-    assert!(screen.did(|effect| matches!(effect, Effect::Unlock(_, text) if text == "hunter")));
+    assert!(screen.did(|effect| matches!(effect, Effect::Unlock(_, text, _) if text == "hunter")));
     assert!(screen.shows("Unlocking") && !screen.shows("Unlock"));
     screen.write("more");
     screen.key("enter");
@@ -1039,24 +1055,42 @@ fn a_locked_drive_asks_for_its_password() {
         .count();
     assert_eq!(tries, 1);
 
-    let node = PathBuf::from("/dev/test1");
-    screen.send(Message::Loaded(Loaded::Unlocked(
-        node.clone(),
+    screen.send(unlocked(
+        "/dev/test1",
         Err(Failure {
             kind: FailureKind::WrongPassword,
             text: "wrong".into(),
         }),
-    )));
+    ));
     assert!(screen.shows("The password is wrong"));
     assert!(screen.toasts().is_empty());
     screen.write("right");
     assert!(!screen.shows("The password is wrong"));
     screen.click("Unlock");
-    assert!(screen.did(|effect| matches!(effect, Effect::Unlock(_, text) if text == "right")));
+    assert!(screen.did(|effect| matches!(effect, Effect::Unlock(_, text, _) if text == "right")));
     let folder = screen.path("Music");
-    screen.send(Message::Loaded(Loaded::Unlocked(node, Ok(folder.clone()))));
+    screen.send(unlocked("/dev/test1", Ok(folder.clone())));
     assert!(closed(&screen));
     assert_eq!(screen.app.pane().folder(), Some(folder.as_path()));
+}
+
+#[test]
+fn answers_of_another_drive_leave_the_unlock_dialog_open() {
+    let mut screen = unlock_dialog();
+    fill(&mut screen, ids::dialog(), "hunter");
+    screen.key("enter");
+    assert!(screen.shows("Unlocking"));
+    screen.send(unlocked(
+        "/dev/test2",
+        Err(Failure {
+            kind: FailureKind::WrongPassword,
+            text: "wrong".into(),
+        }),
+    ));
+    assert!(screen.shows("Unlocking") && !screen.shows("The password is wrong"));
+    let folder = screen.path("Music");
+    screen.send(unlocked("/dev/test2", Ok(folder)));
+    assert!(screen.shows("Unlocking"));
 }
 
 #[test]
@@ -1229,11 +1263,7 @@ fn a_server_is_connected_and_remembered_when_it_answers() {
     assert_eq!(connections(&screen).len(), 1);
 
     let path = screen.path("Music");
-    screen.send(Message::Loaded(Loaded::Connected {
-        uri: "smb://server/films".into(),
-        open: OpenIn::Here,
-        path,
-    }));
+    screen.send(connected("smb://server/films", path));
     assert!(closed(&screen));
     let server = &screen.app.config.servers[0];
     assert_eq!(server.name, "Film server");
@@ -1428,23 +1458,12 @@ fn only_its_own_server_ends_a_connection() {
         OpenIn::Here,
         Ok(Location::Path(path.clone())),
     )));
-    screen.send(Message::Loaded(Loaded::Connected {
-        uri: "sftp://other/".into(),
-        open: OpenIn::Here,
-        path: path.clone(),
-    }));
-    screen.send(Message::Loaded(Loaded::Unlocked(
-        "/dev/test1".into(),
-        Ok(path.clone()),
-    )));
+    screen.send(connected("sftp://other/", path.clone()));
+    screen.send(unlocked("/dev/test1", Ok(path.clone())));
     assert!(connect(&screen).busy);
     assert!(!saves_password(&screen));
     assert!(screen.app.config.servers.is_empty());
-    screen.send(Message::Loaded(Loaded::Connected {
-        uri: "smb://server/films".into(),
-        open: OpenIn::Here,
-        path,
-    }));
+    screen.send(connected("smb://server/films", path));
     assert!(closed(&screen));
     assert!(saves_password(&screen));
     assert_eq!(screen.app.config.servers[0].uri, "smb://server/films");
@@ -1462,11 +1481,7 @@ fn a_server_is_remembered_once() {
         server("Other", "sftp://other/"),
     ];
     let path = screen.path("Music");
-    screen.send(Message::Loaded(Loaded::Connected {
-        uri: "smb://server/films".into(),
-        open: OpenIn::Here,
-        path,
-    }));
+    screen.send(connected("smb://server/films", path));
     assert_eq!(
         screen.app.config.servers,
         [
@@ -1577,11 +1592,63 @@ fn the_password_of_a_drive_waits_for_its_own_drive() {
         OpenIn::Here,
         Ok(Location::Path(path.clone())),
     )));
-    screen.send(Message::Loaded(Loaded::Unlocked(
-        "/dev/test2".into(),
-        Ok(path),
-    )));
+    screen.send(unlocked("/dev/test2", Ok(path)));
     assert!(matches!(top(&screen), Dialog::Password(password) if password.busy));
+}
+
+#[test]
+fn answers_of_a_connection_reach_only_the_dialog_of_that_server() {
+    let mut screen = Screen::new();
+    screen.command(Command::ConnectServer);
+    screen.write("sftp://10.0.0.2/");
+    let before = connect(&screen).clone();
+
+    screen.send(Message::Loaded(Loaded::ConnectFailed {
+        uri: "sftp://10.0.0.1/".into(),
+        failure: Failure {
+            kind: FailureKind::Other,
+            text: "No route to 10.0.0.1".into(),
+        },
+    }));
+    assert_eq!(*connect(&screen), before);
+    assert_eq!(screen.toasts(), ["No route to 10.0.0.1"]);
+
+    screen.send(Message::Loaded(Loaded::UnknownHost {
+        uri: "sftp://10.0.0.1/".into(),
+        question: "The key of 10.0.0.1 is not known".into(),
+    }));
+    assert_eq!(connect(&screen).uri, "sftp://10.0.0.1/");
+    screen.key("escape");
+    assert_eq!(*connect(&screen), before);
+    screen.key("enter");
+    assert!(matches!(
+        connections(&screen)[..],
+        [Effect::Connect { uri, accept_host: false, .. }] if uri == "sftp://10.0.0.2/"
+    ));
+}
+
+#[test]
+fn only_the_awaited_server_closes_the_connect_dialog() {
+    let mut screen = Screen::new();
+    screen.command(Command::ConnectServer);
+    fill(&mut screen, ids::dialog(), "sftp://10.0.0.2/");
+    screen.click("Remember this server");
+    screen.key("enter");
+    assert!(connect(&screen).busy);
+    let folder = screen.path("Music");
+    let place = Location::Path(folder.clone());
+    for arrived in [
+        Message::Loaded(Loaded::Arrived(OpenIn::Here, Ok(place))),
+        unlocked("/dev/other", Ok(folder.clone())),
+        connected("sftp://10.0.0.1/", folder.clone()),
+    ] {
+        screen.send(arrived);
+        assert!(connect(&screen).busy);
+        assert!(screen.app.config.servers.is_empty());
+    }
+    screen.send(connected("sftp://10.0.0.2/", folder));
+    assert!(closed(&screen));
+    assert_eq!(screen.app.config.servers[0].uri, "sftp://10.0.0.2/");
 }
 
 fn install_apps(screen: &mut Screen) {

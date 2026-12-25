@@ -21,7 +21,7 @@ use crate::ui::pointer::Pointer;
 use iced::keyboard::{Key, Modifiers};
 use iced::{Point, Rectangle, Size};
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use zestfiles_core::actions::Action;
 use zestfiles_core::apps::Apps;
@@ -78,6 +78,7 @@ impl From<Error> for Failure {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpenIn {
     Here,
+    Pane(PaneId),
     NewTab,
     OtherPane,
     NewWindow,
@@ -400,7 +401,7 @@ pub enum Loaded {
     Shares(Vec<Share>),
     Settled(PathBuf),
     Hosts(Vec<Host>),
-    Tree(PathBuf, Vec<(PathBuf, String)>),
+    Tree(PathBuf, bool, Vec<(PathBuf, String)>),
     Thumbnail {
         path: PathBuf,
         thumbnail: Option<PathBuf>,
@@ -409,6 +410,7 @@ pub enum Loaded {
     PreviewPicture(PathBuf, iced::widget::image::Handle),
     Clipboard {
         pane: PaneId,
+        folder: Box<Path>,
         link: bool,
         contents: Result<Option<Contents>, Failure>,
     },
@@ -434,10 +436,14 @@ pub enum Loaded {
         question: String,
     },
     Support(Vec<Support>),
-    Unlocked(PathBuf, Result<PathBuf, Failure>),
+    Unlocked {
+        node: PathBuf,
+        open: OpenIn,
+        result: Result<PathBuf, Failure>,
+    },
     Created {
         pane: PaneId,
-        rename: bool,
+        asked: bool,
         result: Result<(PathBuf, Change), Failure>,
     },
     Renamed(PaneId, PathBuf, Result<(PathBuf, Change), Failure>),

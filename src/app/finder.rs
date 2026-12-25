@@ -262,7 +262,7 @@ impl App {
             open
         };
         let id = match open {
-            OpenIn::Here => {
+            OpenIn::Here | OpenIn::Pane(_) => {
                 let id = self.pane().id;
                 self.navigate(id, place.clone());
                 id
@@ -272,7 +272,12 @@ impl App {
                 self.go(open, place.clone());
                 other.unwrap_or_else(|| self.pane().id)
             }
-            OpenIn::NewTab | OpenIn::NewWindow => self.add_tab(place.clone()),
+            OpenIn::NewTab | OpenIn::NewWindow => {
+                let Some(id) = self.add_tab(place.clone()) else {
+                    return;
+                };
+                id
+            }
         };
         let search = SearchState {
             query: saved.query(SystemTime::now()),

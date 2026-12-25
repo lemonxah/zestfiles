@@ -262,11 +262,14 @@ fn tool_button(app: &App, tool: Tool, labelled: bool) -> Element<'_> {
                 .then(|| Reply::Stay(visited(stroke.bounds)))
         });
     }
+    let chooses = app.chooser.is_some();
     let content = anchor(face).on_press(move |pressed, _| {
         let target = behind.clone().filter(|_| pressed == Button::Middle)?;
-        Some(Message::Sidebar(SidebarMessage::OpenBehind(
-            SidebarItem::Place(target),
-        )))
+        Some(if chooses {
+            Message::Command(command)
+        } else {
+            Message::Sidebar(SidebarMessage::OpenBehind(SidebarItem::Place(target)))
+        })
     });
     let content: Element<'_> = if steps {
         hold(content, visited).when(places).into()

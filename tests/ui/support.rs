@@ -44,6 +44,9 @@ pub struct Screen {
     pub exited: bool,
     pub network: Arc<Network>,
     pub impatient: bool,
+    pub by_hand: bool,
+    pub holds: Option<fn(&Effect) -> bool>,
+    pub held: Vec<Effect>,
     pub runtime: Runtime,
     pub receiver: Receiver<Message>,
     renderer: iced::Renderer,
@@ -206,6 +209,9 @@ impl Screen {
             exited: false,
             network,
             impatient: false,
+            by_hand: false,
+            holds: None,
+            held: Vec::new(),
             runtime,
             receiver,
             renderer,
@@ -239,7 +245,7 @@ impl Screen {
         self.send(Message::Command(command));
     }
 
-    fn dispatch(&mut self, message: Message) {
+    pub fn dispatch(&mut self, message: Message) {
         self.app.now = Instant::now();
         self.app.handle(message);
         self.perform();
@@ -250,6 +256,9 @@ impl Screen {
         while let Some(effect) = waiting.pop_front() {
             self.performed.push(effect.clone());
             match effect {
+                effect if self.holds.is_some_and(|holds| holds(&effect)) => {
+                    self.held.push(effect);
+                }
                 Effect::Focus(id) => self.operate(operation::focusable::focus::<()>(id)),
                 Effect::FocusNext(forward) => {
                     let mut first = ui::focus::step::<()>(forward);
@@ -377,6 +386,10 @@ impl Screen {
     }
 
     pub fn settle(&mut self) {
+        if self.by_hand {
+            self.perform();
+            return;
+        }
         if self.impatient {
             self.pump();
             return;
@@ -408,6 +421,28 @@ impl Screen {
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
+    }
+
+    pub fn hold_back(&mut self, holds: fn(&Effect) -> bool) {
+        self.holds = Some(holds);
+    }
+
+    pub fn let_go(&mut self) {
+        self.holds = None;
+        for effect in std::mem::take(&mut self.held) {
+            self.runtime.run(effect);
+        }
+        self.settle();
+    }
+
+    pub fn let_go_of_the_last(&mut self) {
+        let effect = self.held.pop().expect("a held effect");
+        self.runtime.run(effect);
+        self.settle();
+    }
+
+    pub fn window(&self) -> Size {
+        self.size
     }
 
     pub fn pump(&mut self) {

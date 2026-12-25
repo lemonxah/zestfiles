@@ -5,6 +5,7 @@ use super::menu::Menu;
 use super::message::{Message, OpenIn, PaneId, PaneMessage};
 use super::pane::{LocationEdit, SearchForm, Status, default_zoom, zoom_step};
 use super::{App, Drag, ToastKind, ids};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use zestfiles_core::Control;
@@ -122,7 +123,7 @@ impl App {
             pane.slow = false;
             pane.status = Status::Loading;
             pane.apply_view(&session, &config);
-            pane.select_after = select.into_iter().collect();
+            pane.select_later(select.into_iter().collect());
         }
         self.session = session;
         self.scroll_stale = true;
@@ -133,17 +134,7 @@ impl App {
     }
 
     pub fn step_history(&mut self, id: PaneId, forward: bool) {
-        self.leave(id);
-        let moved = self.find_pane_mut(id).is_some_and(|pane| {
-            if forward {
-                pane.history.forward().is_some()
-            } else {
-                pane.history.back().is_some()
-            }
-        });
-        if moved {
-            self.arrive(id, None);
-        }
+        self.move_in_history(id, if forward { 1 } else { -1 });
     }
 
     pub fn go_up(&mut self, id: PaneId) {
@@ -178,11 +169,11 @@ impl App {
                 if let Some(parent) = path.parent() {
                     self.navigate(id, Location::Path(parent.to_path_buf()));
                     if let Some(pane) = self.find_pane_mut(id) {
-                        pane.select_after = vec![path];
+                        pane.select_later(vec![path]);
                     }
                 }
             }
-            Input::Remote(uri) => self.connect(uri, None, OpenIn::Here),
+            Input::Remote(uri) => self.connect(uri, None, OpenIn::Pane(id)),
             Input::Missing(path) => {
                 self.toast(
                     ToastKind::Error,
@@ -203,7 +194,7 @@ impl App {
         let id = self.pane().id;
         self.navigate(id, Location::Path(parent.to_path_buf()));
         if let Some(pane) = self.find_pane_mut(id) {
-            pane.select_after = vec![path.to_path_buf()];
+            pane.select_later(vec![path.to_path_buf()]);
         }
     }
 
@@ -233,7 +224,7 @@ impl App {
                     .cloned()
                     .collect();
                 if !here.is_empty() && id == current {
-                    pane.select_after = here;
+                    pane.select_later(here);
                 }
                 if pane.waits_for_renaming() {
                     continue;
@@ -691,6 +682,7 @@ impl App {
                 }
             }
             PaneMessage::SearchDone(generation, result) => {
+                let keeps = self.has_menu_on(id);
                 if let Some(pane) = self.current(id, generation) {
                     pane.status = Status::Ready;
                     pane.slow = false;
@@ -706,15 +698,13 @@ impl App {
                         }
                     }
                     pane.arrange(&config);
-                    let wanted: Vec<PathBuf> = pane
-                        .select_after
-                        .iter()
-                        .filter(|path| pane.selection.is_empty() && pane.index_of(path).is_some())
-                        .cloned()
-                        .collect();
-                    if !wanted.is_empty() {
-                        pane.select_after.retain(|path| !wanted.contains(path));
-                        pane.selection.set_many(wanted);
+                    if !keeps && pane.selection.is_empty() {
+                        let wanted = pane.shown_of(&pane.select_after);
+                        let known: HashSet<&PathBuf> = wanted.iter().collect();
+                        pane.select_after.retain(|path| !known.contains(path));
+                        if !wanted.is_empty() {
+                            pane.selection.show(wanted);
+                        }
                     }
                     self.load_tags(id);
                     self.recheck_waiting(id);
@@ -742,23 +732,22 @@ impl App {
 
     fn listed(&mut self, id: PaneId, first: bool) {
         let config = self.config.clone();
+        let keeps = !first && self.has_menu_on(id);
         let Some(pane) = self.find_pane_mut(id) else {
             return;
         };
-        let wanted = std::mem::take(&mut pane.select_after);
-        let present: Vec<PathBuf> = wanted
-            .iter()
-            .filter(|path| pane.index_of(path).is_some())
-            .cloned()
-            .collect();
-        pane.select_after = wanted
-            .iter()
-            .filter(|path| !present.contains(path))
-            .filter(|path| path.parent().is_some_and(|folder| pane.is_open(folder)))
-            .cloned()
-            .collect();
+        let mut wanted = std::mem::take(&mut pane.select_after);
+        let replaces = first || !pane.chose_others();
+        wanted.retain(|_| replaces && !keeps);
+        let present = pane.shown_of(&wanted);
+        let known: HashSet<&PathBuf> = present.iter().collect();
+        wanted.retain(|path| {
+            !known.contains(path) && path.parent().is_some_and(|folder| pane.is_open(folder))
+        });
+        pane.selects_more = !present.is_empty();
+        pane.select_after = wanted;
         if !present.is_empty() {
-            pane.choose(present);
+            pane.selection.show(present);
             self.scroll_to_cursor(id);
         } else if first
             && let Some((offset, cursor)) = pane.positions.get(pane.history.current()).cloned()
@@ -772,9 +761,10 @@ impl App {
             pane.offset = 0.0;
             self.effects.push(Effect::Scroll(id, 0.0));
         }
-        let Some(pane) = self.find_pane(id) else {
+        let Some(pane) = self.find_pane_mut(id) else {
             return;
         };
+        pane.choices_before = pane.selection.choices();
         let folders = folders(pane.roots());
         let in_archive = matches!(pane.location(), Location::Archive { .. });
         let repository = pane

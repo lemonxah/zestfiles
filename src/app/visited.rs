@@ -55,12 +55,20 @@ impl App {
 
     pub(super) fn jump_in_history(&mut self, id: PaneId, by: isize) {
         self.menu = None;
-        self.leave(id);
-        if self
-            .find_pane_mut(id)
-            .is_some_and(|pane| pane.history.jump(by))
+        self.move_in_history(id, by);
+    }
+
+    pub(super) fn move_in_history(&mut self, id: PaneId, by: isize) {
+        if !self
+            .find_pane(id)
+            .is_some_and(|pane| pane.history.reaches(by))
         {
-            self.arrive(id, None);
+            return;
         }
+        self.leave(id);
+        if let Some(pane) = self.find_pane_mut(id) {
+            pane.history.jump(by);
+        }
+        self.arrive(id, None);
     }
 }

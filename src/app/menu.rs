@@ -1,10 +1,13 @@
 use crate::app::App;
-use crate::app::message::Message;
+use crate::app::message::{Message, PaneId};
 use crate::app::wheel::Steps;
 use crate::ui::measure;
 use crate::ui::pointer::{Kind, Pointer};
 use iced::mouse::Button;
 use iced::{Point, Rectangle, Size};
+use std::path::PathBuf;
+use zestfiles_core::actions::Action;
+use zestfiles_core::nav::Location;
 
 pub const PADDING: f32 = 5.0;
 pub const MARGIN: f32 = 6.0;
@@ -54,6 +57,15 @@ impl MenuEntry {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Basis {
+    pub tabs: Vec<u64>,
+    pub pane: PaneId,
+    pub location: Location,
+    pub selected: Vec<PathBuf>,
+    pub actions: Vec<Action>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Menu {
     pub position: Point,
@@ -63,6 +75,7 @@ pub struct Menu {
     pub pointer: Point,
     pub moved: bool,
     pub check: Option<u64>,
+    pub basis: Option<Box<Basis>>,
     pub wheel: Steps,
 }
 
@@ -145,6 +158,7 @@ impl Menu {
             pointer: position,
             moved: false,
             check: None,
+            basis: None,
             wheel: Steps::default(),
         }
     }

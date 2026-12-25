@@ -99,6 +99,37 @@ fn a_missing_address_is_reported_and_stays() {
 }
 
 #[test]
+fn a_filter_ends_with_its_folder() {
+    let mut screen = Screen::new();
+    let id = screen.app.pane().id;
+    screen.command(Command::Filter);
+    screen.send(Message::Pane(id, PaneMessage::FilterChanged("alp".into())));
+    assert_eq!(screen.names(), ["alpha.txt"]);
+    screen.go(screen.path("Documents"));
+    assert_eq!(screen.names(), ["letter.txt", "notes.md"]);
+    screen.go(screen.home());
+    assert_eq!(screen.names().len(), 6);
+}
+
+#[test]
+fn views_of_folders_are_only_remembered_when_wanted() {
+    for wanted in [false, true] {
+        let mut config = plain();
+        config.behaviour.remember_folders = wanted;
+        let mut screen = Screen::with(config, sample);
+        let before = screen.app.pane().mode;
+        screen.go(screen.path("Music"));
+        screen.command(Command::CompactView);
+        assert_ne!(screen.app.pane().mode, before);
+        screen.go(screen.home());
+        screen.go(screen.path("Music"));
+        assert_eq!(screen.app.pane().mode != before, wanted);
+        let music = screen.path("Music");
+        assert_eq!(screen.app.session.folder(&music).is_some(), wanted);
+    }
+}
+
+#[test]
 fn a_deleted_folder_shows_an_error() {
     let mut screen = Screen::new();
     screen.go(screen.path("Music"));

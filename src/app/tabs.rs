@@ -34,12 +34,23 @@ impl App {
         pane
     }
 
-    pub fn add_tab(&mut self, location: Location) -> PaneId {
+    pub fn add_tab(&mut self, location: Location) -> Option<PaneId> {
         let pane = self.new_pane(location);
         self.insert_tab(pane)
     }
 
-    pub(super) fn insert_tab(&mut self, pane: Pane) -> PaneId {
+    fn has_all_tabs(&mut self) -> bool {
+        let full = self.tabs.len() >= TAB_LIMIT;
+        if full {
+            self.toast(ToastKind::Error, "Too many tabs are open");
+        }
+        full
+    }
+
+    pub(super) fn insert_tab(&mut self, pane: Pane) -> Option<PaneId> {
+        if self.has_all_tabs() {
+            return None;
+        }
         let id = pane.id;
         let tab = super::Tab {
             id: next_id(),
@@ -47,10 +58,6 @@ impl App {
             focused: 0,
             ratio: 0.5,
         };
-        if self.tabs.len() >= TAB_LIMIT {
-            self.toast(ToastKind::Error, "Too many tabs are open");
-            return self.pane().id;
-        }
         let at = if self.tabs.is_empty() {
             0
         } else {
@@ -60,7 +67,7 @@ impl App {
         self.active = at;
         self.load(id);
         self.tab_shown();
-        id
+        Some(id)
     }
 
     pub fn add_tab_showing(&mut self, paths: Vec<PathBuf>) {
@@ -69,8 +76,8 @@ impl App {
             return;
         };
         let id = self.add_tab(Location::Path(parent.to_path_buf()));
-        if let Some(pane) = self.find_pane_mut(id) {
-            pane.select_after = paths;
+        if let Some(pane) = id.and_then(|id| self.find_pane_mut(id)) {
+            pane.select_later(paths);
         }
     }
 
@@ -100,10 +107,12 @@ impl App {
             let tab = self.tab_mut();
             let closed = tab.panes.remove(other);
             closed.control.cancel();
+            let closed = closed.id;
             tab.focused = 0;
             for pane in &mut tab.panes {
                 pane.viewport.width *= 2.0;
             }
+            self.drop_lookups(closed);
         } else {
             let location = self.pane().location().clone();
             self.add_pane(location);
@@ -122,6 +131,7 @@ impl App {
         let tab = self.tabs.remove(index);
         for pane in &tab.panes {
             pane.control.cancel();
+            self.drop_lookups(pane.id);
         }
         self.closed.push((tab.panes[0].location().clone(), index));
         if self.closed.len() > 30 {
@@ -134,7 +144,10 @@ impl App {
     }
 
     pub fn reopen_tab(&mut self) {
-        if let Some((location, index)) = self.closed.pop() {
+        if !self.closed.is_empty()
+            && !self.has_all_tabs()
+            && let Some((location, index)) = self.closed.pop()
+        {
             self.active = index.saturating_sub(1).min(self.tabs.len() - 1);
             self.add_tab(location);
             let from = self.active;
@@ -209,6 +222,13 @@ impl App {
         }
     }
 
+    pub(super) fn asked_here(&self, open: OpenIn) -> OpenIn {
+        match open {
+            OpenIn::Here => OpenIn::Pane(self.pane().id),
+            open => open,
+        }
+    }
+
     pub fn go(&mut self, open: OpenIn, location: Location) {
         let location = self.settled(location);
         match open {
@@ -220,7 +240,8 @@ impl App {
                 let id = self.pane().id;
                 self.navigate(id, location);
             }
-            OpenIn::NewTab => {
+            OpenIn::Pane(id) if self.find_pane(id).is_some() => self.navigate(id, location),
+            OpenIn::Pane(_) | OpenIn::NewTab => {
                 self.add_tab(location);
             }
             OpenIn::OtherPane => match self.tab().other().map(|pane| pane.id) {

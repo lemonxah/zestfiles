@@ -134,15 +134,15 @@ pub fn unless(busy: bool, input: TextInput<'_, Message>) -> TextInput<'_, Messag
 }
 
 pub fn veil<'a>(style: Style, busy: bool, content: impl Into<Element<'a>>) -> Element<'a> {
-    let cover: Element<'a> = if busy {
-        opaque(
-            container(kit::nothing())
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .style(move |_| kit::filled(kit::fade(style.raised, 0.5))),
-        )
-    } else {
-        kit::nothing()
-    };
-    stack![area(Id::new("veil"), content).awake(!busy), cover].into()
+    let content = area(Id::new("veil"), content).awake(!busy);
+    if !busy {
+        return stack![content].into();
+    }
+    let cover = opaque(
+        container(kit::nothing())
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(move |_| kit::filled(kit::fade(style.raised, 0.5))),
+    );
+    stack![content, cover].into()
 }

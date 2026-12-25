@@ -512,7 +512,11 @@ impl App {
             return self.jobs.last().map_or(0, |job| job.id);
         };
         let id = next_id();
-        let (job, answers) = Job::new(id, spec.title(&self.env.home), spec.clone(), self.now);
+        let (mut job, answers) = Job::new(id, spec.title(&self.env.home), spec.clone(), self.now);
+        let panes = self.panes();
+        job.choices = panes
+            .map(|pane| (pane.id, pane.selection.choices()))
+            .collect();
         self.effects.push(Effect::Job {
             id,
             spec,
@@ -707,6 +711,9 @@ impl App {
             Message::Configure(config) => self.configure(*config, true),
             Message::Loaded(loaded) => self.loaded(loaded),
             Message::Chooser(message) => self.chooser_message(message),
+        }
+        if self.dialogs.len() > dialogs {
+            self.menu = None;
         }
         self.check_menu();
         self.refocus(dialogs);

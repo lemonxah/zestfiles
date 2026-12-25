@@ -26,6 +26,7 @@ pub struct Selection {
     selected: HashSet<PathBuf>,
     anchor: Option<PathBuf>,
     cursor: Option<PathBuf>,
+    choices: u64,
 }
 
 fn position(order: &[&Path], path: &Path) -> Option<usize> {
@@ -105,6 +106,10 @@ impl Selection {
         self.anchor.as_deref()
     }
 
+    pub fn choices(&self) -> u64 {
+        self.choices
+    }
+
     pub fn in_order<'a>(&self, order: &[&'a Path]) -> Vec<&'a Path> {
         if self.is_empty() {
             return Vec::new();
@@ -123,6 +128,7 @@ impl Selection {
     }
 
     fn put_both(&mut self, path: &Path) {
+        self.choices += 1;
         self.cursor = Some(path.to_path_buf());
         self.anchor.clone_from(&self.cursor);
     }
@@ -138,6 +144,11 @@ impl Selection {
     }
 
     pub fn set_many(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
+        self.choices += 1;
+        self.show(paths);
+    }
+
+    pub fn show(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
         let mut first = None;
         self.selected = paths
             .into_iter()
@@ -191,14 +202,17 @@ impl Selection {
         );
         self.anchor = Some(order[start].to_path_buf());
         self.cursor = Some(order[end].to_path_buf());
+        self.choices += 1;
     }
 
     pub fn select_all(&mut self, order: &[&Path]) {
+        self.choices += 1;
         self.selected = order.iter().map(|path| path.to_path_buf()).collect();
         self.settle(order.first().copied());
     }
 
     pub fn invert(&mut self, order: &[&Path]) {
+        self.choices += 1;
         self.selected = order
             .iter()
             .filter(|path| !self.contains(path))
@@ -216,7 +230,10 @@ impl Selection {
     }
 
     pub fn clear(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            choices: self.choices + 1,
+            ..Self::default()
+        };
     }
 
     pub fn retain_existing(&mut self, order: &[&Path]) {
@@ -300,6 +317,7 @@ impl Selection {
         layout: Layout,
     ) -> Option<usize> {
         let index = self.beyond(order, motion, layout)?;
+        self.choices += 1;
         self.cursor = Some(order[index].to_path_buf());
         self.anchor
             .get_or_insert_with(|| order[index].to_path_buf());
@@ -379,6 +397,35 @@ mod tests {
 
     fn order(paths: &[PathBuf]) -> Vec<&Path> {
         paths.iter().map(PathBuf::as_path).collect()
+    }
+
+    #[test]
+    fn only_choices_are_counted_and_not_changes_of_the_files() {
+        let paths = ["/a", "/b", "/c"].map(PathBuf::from);
+        let order: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+        let mut selection = Selection::default();
+        selection.show(paths[..2].to_vec());
+        selection.follow(|path| (path == paths[1]).then(|| paths[2].clone()));
+        selection.retain_existing(&order[1..]);
+        selection.refresh(&order, &order[2..]);
+        assert_eq!((selection.len(), selection.choices()), (1, 0));
+        let choices: [&dyn Fn(&mut Selection); 10] = [
+            &|selection| selection.set_only(&paths[0]),
+            &|selection| selection.set_only(&paths[0]),
+            &|selection| selection.toggle(&paths[1]),
+            &|selection| selection.extend_to(&order, &paths[2], false),
+            &|selection| selection.set_many([paths[1].clone()]),
+            &|selection| selection.invert(&order),
+            &|selection| selection.select_all(&order),
+            &|selection| assert_eq!(selection.type_ahead(&order, "c"), Some(2)),
+            &|selection| assert!(selection.step(&order, Motion::First, GRID, false).is_some()),
+            &|selection| selection.clear(),
+        ];
+        for (index, choice) in choices.iter().enumerate() {
+            let before = selection.choices();
+            choice(&mut selection);
+            assert!(selection.choices() > before, "{index}");
+        }
     }
 
     #[test]
@@ -592,7 +639,8 @@ mod tests {
         let mut selection = Selection::default();
         selection.set_only(order[2]);
         selection.clear();
-        assert_eq!(selection, Selection::default());
+        assert!(selection.is_empty());
+        assert_eq!((selection.cursor(), selection.anchor()), (None, None));
         assert_eq!(selection.step(&order, Motion::Down, LIST, false), Some(0));
     }
 

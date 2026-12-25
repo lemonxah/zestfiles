@@ -48,7 +48,7 @@ impl App {
             if let Some(pane) = self.find_pane_mut(id)
                 && !select.is_empty()
             {
-                pane.select_after = select.to_vec();
+                pane.select_later(select.to_vec());
             }
             self.load(id);
         }

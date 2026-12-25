@@ -1,8 +1,8 @@
 use crate::app::App;
 use crate::app::archives::Purpose;
 use crate::app::effect::{Answer, Answers, Effect, JobSpec};
-use crate::app::message::JobId;
-use std::collections::VecDeque;
+use crate::app::message::{JobId, PaneId};
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -22,6 +22,7 @@ pub struct Job {
     pub waiting: bool,
     pub queued: bool,
     pub clears_clipboard: bool,
+    pub choices: HashMap<PaneId, u64>,
     samples: VecDeque<(Instant, u64)>,
     answer: Sender<Answer>,
 }
@@ -44,6 +45,7 @@ impl Job {
                 waiting: false,
                 queued: false,
                 clears_clipboard: false,
+                choices: HashMap::new(),
                 samples: VecDeque::new(),
                 answer,
             },

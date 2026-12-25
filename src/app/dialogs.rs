@@ -420,8 +420,8 @@ impl App {
         let last = self.dialogs.len().checked_sub(1);
         let place = match &message {
             DialogMessage::Totals(..)
-            | DialogMessage::ChecksumProgress(_)
-            | DialogMessage::Checksums(_)
+            | DialogMessage::ChecksumProgress(..)
+            | DialogMessage::Checksums(..)
             | DialogMessage::Details(..) => self
                 .dialogs
                 .iter()
@@ -540,7 +540,7 @@ impl App {
                         self.dialog_message(DialogMessage::ComputeChecksums);
                     }
                 }
-                DialogMessage::Totals(totals, counting) => {
+                DialogMessage::Totals(path, totals, counting) if properties.shows(&path) => {
                     properties.totals = totals;
                     properties.counting = counting;
                 }
@@ -554,10 +554,10 @@ impl App {
                     properties.new_group = group.filter(|_| group != properties.group());
                 }
                 DialogMessage::GroupInside(inside) => properties.group_inside = inside,
-                DialogMessage::ChecksumProgress(progress) => {
+                DialogMessage::ChecksumProgress(path, progress) if properties.shows(&path) => {
                     properties.checksum_progress = Some(progress);
                 }
-                DialogMessage::Checksums(result) => {
+                DialogMessage::Checksums(path, result) if properties.shows(&path) => {
                     properties.checksum_progress = None;
                     match result {
                         Ok(checksums) => properties.checksums = Some(checksums),
@@ -565,9 +565,7 @@ impl App {
                     }
                 }
                 DialogMessage::Expected(expected) => properties.expected = expected,
-                DialogMessage::Details(path, details)
-                    if properties.entries.iter().any(|entry| entry.path == path) =>
-                {
+                DialogMessage::Details(path, details) if properties.shows(&path) => {
                     properties.details = details;
                 }
                 _ => {}
@@ -717,7 +715,12 @@ impl App {
                     Confirm::Trash(paths) => {
                         self.start_job(JobSpec::Trash(paths));
                     }
-                    Confirm::Delete(paths) => self.delete_now(paths),
+                    Confirm::Delete(paths) => {
+                        self.start_job(JobSpec::Delete(paths));
+                    }
+                    Confirm::Erase(items) => {
+                        self.start_job(JobSpec::Erase(items));
+                    }
                     Confirm::EmptyTrash => {
                         self.start_job(JobSpec::EmptyTrash);
                     }
@@ -819,7 +822,9 @@ impl App {
                         if let Some(Dialog::Password(open)) = self.dialogs.last_mut() {
                             open.busy = true;
                         }
-                        self.effects.push(Effect::Unlock(device, password.password));
+                        let open = self.asked_here(OpenIn::Here);
+                        self.effects
+                            .push(Effect::Unlock(device, password.password, open));
                     }
                     PasswordFor::Archive { file, waiting } => {
                         self.dialogs.pop();
@@ -1057,6 +1062,7 @@ impl App {
             }
             _ => self.toast(ToastKind::Info, connecting_to(&uri)),
         }
+        let open = self.asked_here(open);
         self.effects.push(Effect::Connect {
             uri,
             credentials,

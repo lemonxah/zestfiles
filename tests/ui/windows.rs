@@ -7,6 +7,7 @@ mod wheel;
 use crate::support::{Screen, plain, sample, test_env, write};
 use iced::futures::StreamExt;
 use iced::futures::executor::block_on;
+use iced::{Size, window};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -126,7 +127,7 @@ fn a_network_address_from_another_program_keeps_the_open_tab() {
     assert_eq!(
         places(&fresh),
         [
-            (nas(), OpenIn::Here),
+            (nas(), OpenIn::Pane(fresh.app.pane().id)),
             ("sftp://box/srv".into(), OpenIn::NewTab)
         ]
     );
@@ -293,6 +294,29 @@ fn the_only_tab_cannot_move_to_a_new_window() {
         _ => None,
     });
     assert_eq!(entry, Some(false));
+}
+
+#[test]
+fn messages_of_another_window_are_ignored() {
+    let root = tempfile::tempdir().unwrap();
+    let mut shell = Running::new(root.path(), "one", root.path()).shell;
+    let (own, other) = (window::Id::unique(), window::Id::unique());
+    let _ = shell.update(Message::Opened(own));
+    let resized =
+        |id, width| Message::From(id, Box::new(Message::Resized(Size::new(width, 500.0))));
+    let _ = shell.update(resized(own, 700.0));
+    let _ = shell.update(resized(other, 300.0));
+    assert_eq!(shell.app.window, Size::new(700.0, 500.0));
+}
+
+#[test]
+fn a_closing_window_takes_no_more_folders() {
+    let mut screen = Screen::new();
+    asked(&mut screen, &starts(&["Music"]));
+    let tabs = screen.app.tabs.len();
+    screen.app.closing = true;
+    asked(&mut screen, &starts(&["Documents"]));
+    assert_eq!(screen.app.tabs.len(), tabs);
 }
 
 #[test]

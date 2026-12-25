@@ -874,7 +874,7 @@ fn a_remote_bookmark_connects() {
     click(&mut screen, "srv on box");
     assert!(screen.did(|effect| matches!(
         effect,
-        Effect::Connect { uri, open: OpenIn::Here, .. } if uri == "sftp://me@box/srv"
+        Effect::Connect { uri, open: OpenIn::Pane(_), .. } if uri == "sftp://me@box/srv"
     )));
 }
 
@@ -1027,7 +1027,7 @@ fn an_unmounted_device_is_mounted_and_shows_that_it_is_busy() {
     click(&mut screen, "Backup");
     assert!(screen.did(|effect| matches!(
         effect,
-        Effect::Mount(device, OpenIn::Here) if device.node == node
+        Effect::Mount(device, OpenIn::Pane(_)) if device.node == node
     )));
     let mark = screen.bounds(action.clone());
     let accent = screen.app.style.accent;
@@ -1171,7 +1171,7 @@ fn a_share_opens_or_is_mounted_first() {
     click(&mut screen, "archive");
     assert_eq!(location(&screen), Location::Path(screen.path("shared")));
     assert!(screen.did(
-        |effect| matches!(effect, Effect::MountShare(share, OpenIn::Here) if share.label == "archive")
+        |effect| matches!(effect, Effect::MountShare(share, OpenIn::Pane(_)) if share.label == "archive")
     ));
     let mark = ids::action(&screen.path("archive"));
     assert!(screen.is_shown(&mark));
@@ -1627,6 +1627,29 @@ fn the_tree_opens_and_closes_folders() {
 }
 
 #[test]
+fn the_tree_shows_no_hidden_folders_from_an_older_answer() {
+    let mut screen = tree(|home| {
+        sample(home);
+        std::fs::create_dir(home.join(".cache")).unwrap();
+    });
+    assert!(!shows(&mut screen, ".cache"));
+    screen.hold_back(|effect| matches!(effect, Effect::Tree(..)));
+    screen.command(Command::ToggleHidden);
+    screen.command(Command::ToggleHidden);
+    screen.settle();
+    assert_eq!(screen.held.len(), 2);
+    while let Some(newest) = screen.held.pop() {
+        screen.runtime.run(newest);
+        screen.settle();
+    }
+    assert!(!shows(&mut screen, ".cache"));
+    screen.let_go();
+    screen.command(Command::ToggleHidden);
+    screen.settle();
+    assert!(shows(&mut screen, ".cache"));
+}
+
+#[test]
 fn a_folder_without_folders_loses_its_expander() {
     let mut screen = tree(deep);
     let pictures = screen.path("Pictures");
@@ -1646,7 +1669,7 @@ fn a_late_answer_does_not_fill_a_folder_that_was_closed() {
     let mut screen = Screen::new();
     let folder = screen.path("Music");
     let inside = vec![(folder.join("Old"), "Old".to_string())];
-    let answer = Message::Loaded(Loaded::Tree(folder.clone(), inside));
+    let answer = Message::Loaded(Loaded::Tree(folder.clone(), false, inside));
     screen.send(answer.clone());
     assert!(screen.app.sidebar.tree.is_empty());
     screen.app.sidebar.tree_open.insert(folder.clone());

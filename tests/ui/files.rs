@@ -562,6 +562,8 @@ fn a_header_sorts_and_reverses() {
 
     screen.click_id(ids::column(id, Column::Name));
     assert_eq!(order(&screen), ["alpha.txt", "beta.txt", "gamma.md"]);
+    screen.click_id(ids::column(id, Column::Name));
+    assert_eq!(order(&screen), ["gamma.md", "beta.txt", "alpha.txt"]);
     let before = screen.app.pane().sort;
     screen.click_id(ids::column(id, Column::Location));
     assert_eq!(screen.app.pane().sort, before);

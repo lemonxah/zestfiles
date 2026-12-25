@@ -287,6 +287,7 @@ pub enum Effect {
     CopyText(String),
     ReadClipboard {
         pane: PaneId,
+        folder: PathBuf,
         link: bool,
     },
     ClearClipboard,
@@ -308,7 +309,7 @@ pub enum Effect {
     Mount(Box<Device>, OpenIn),
     Unmount(Box<Device>),
     Eject(Box<Device>),
-    Unlock(Box<Device>, String),
+    Unlock(Box<Device>, String, OpenIn),
     Connect {
         uri: String,
         credentials: Option<Credentials>,
@@ -317,7 +318,7 @@ pub enum Effect {
         control: Control,
     },
     CountTrash,
-    MountImage(PathBuf),
+    MountImage(PathBuf, OpenIn),
     OldTrash {
         days: u64,
         erase: bool,
@@ -1619,7 +1620,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             env.outside.visit(&parent);
             loaded(Loaded::Created {
                 pane,
-                rename: false,
+                asked: true,
                 result: ops::create_folder(&parent, &name).map_err(Failure::from),
             });
         }
@@ -1631,7 +1632,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             contents,
         } => loaded(Loaded::Created {
             pane,
-            rename: false,
+            asked: contents.is_none() && template.is_none(),
             result: match contents {
                 Some(contents) => {
                     env.outside.visit(&parent);
@@ -1788,7 +1789,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
                 *lock(&env.clipboard) = Some(Contents::Text(text));
             }
         }
-        Effect::ReadClipboard { pane, link } => {
+        Effect::ReadClipboard { pane, folder, link } => {
             let contents = if env.system {
                 clipboard::read().map_err(Failure::from)
             } else {
@@ -1796,6 +1797,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             };
             loaded(Loaded::Clipboard {
                 pane,
+                folder: folder.into(),
                 link,
                 contents,
             });
@@ -1871,7 +1873,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
         Effect::Tree(folder, hidden) => {
             env.outside.visit(&folder);
             let folders = subfolders(&folder, hidden).unwrap_or_default();
-            loaded(Loaded::Tree(folder, folders));
+            loaded(Loaded::Tree(folder, hidden, folders));
         }
         Effect::Mount(device, open) => {
             if env.system {
@@ -1906,10 +1908,14 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
                 emit(Message::Drives(ejected));
             }
         }
-        Effect::Unlock(device, passphrase) => {
+        Effect::Unlock(device, passphrase, open) => {
             if env.system {
                 let result = devices::unlock(&device, &passphrase, &Control::default());
-                loaded(Loaded::Unlocked(device.node, result.map_err(Failure::from)));
+                loaded(Loaded::Unlocked {
+                    node: device.node,
+                    open,
+                    result: result.map_err(Failure::from),
+                });
             }
         }
         Effect::Connect {
@@ -1940,12 +1946,12 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
                 loaded(Loaded::TrashCounted(items.len()));
             }
         }
-        Effect::MountImage(file) => {
+        Effect::MountImage(file, open) => {
             if env.system {
                 let result = devices::mount_image(&file, &Control::default());
                 loaded(Loaded::Settled(file));
                 loaded(Loaded::Arrived(
-                    OpenIn::Here,
+                    open,
                     result.map(Location::Path).map_err(Failure::from),
                 ));
             }
@@ -2006,14 +2012,26 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             )));
         }
         Effect::Totals(paths, control) => {
+            let Some(first) = paths.first() else {
+                return;
+            };
+            let report = |totals, counting| {
+                if !control.is_cancelled() {
+                    emit(Message::Dialog(DialogMessage::Totals(
+                        first.clone(),
+                        totals,
+                        counting,
+                    )));
+                }
+            };
             if let Some(totals) = archives::totals(&paths, env) {
-                emit(Message::Dialog(DialogMessage::Totals(totals, false)));
+                report(totals, false);
                 return;
             }
             paths.iter().for_each(|path| env.outside.visit(path));
-            let report = |totals| emit(Message::Dialog(DialogMessage::Totals(totals, true)));
-            if let Ok(totals) = properties::totals(&paths, &control, &report) {
-                emit(Message::Dialog(DialogMessage::Totals(totals, false)));
+            if let Ok(totals) = properties::totals(&paths, &control, &|totals| report(totals, true))
+            {
+                report(totals, false);
             }
         }
         Effect::Details(entry, control) => {
@@ -2037,14 +2055,19 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             }
         }
         Effect::Checksums(path, control) => {
-            let report =
-                |fraction| emit(Message::Dialog(DialogMessage::ChecksumProgress(fraction)));
+            let report = |fraction| {
+                emit(Message::Dialog(DialogMessage::ChecksumProgress(
+                    path.clone(),
+                    fraction,
+                )));
+            };
             let result = match archives::copy_of(&path, env, &control) {
                 Some(copy) => copy.and_then(|copy| properties::checksums(&copy, &control, &report)),
                 None => properties::checksums(&path, &control, &report),
             };
             if !control.is_cancelled() {
                 emit(Message::Dialog(DialogMessage::Checksums(
+                    path.clone(),
                     result.map_err(Failure::from),
                 )));
             }

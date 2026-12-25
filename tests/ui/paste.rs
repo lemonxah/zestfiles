@@ -518,6 +518,43 @@ fn commands_in_recent_depend_on_the_selected_files() {
 }
 
 #[test]
+fn recent_files_that_vanish_during_renaming_go_when_it_ends() {
+    let mut screen = recent_screen(plain());
+    let letter = screen.path("Documents/letter.txt");
+    let rows = screen.app.pane().len();
+    screen.select(&["beta.txt"]);
+    screen.key("f2");
+    screen.key("tab");
+    assert!(screen.app.pane().rename.is_some() && screen.app.pane().hold.is_some());
+    screen.app.start_job(JobSpec::Delete(vec![letter.clone()]));
+    screen.pump();
+    screen.settle();
+    assert!(!letter.exists());
+    assert_eq!(screen.app.pane().len(), rows);
+    screen.key("escape");
+    assert_eq!(screen.app.pane().len(), rows - 1);
+    unlock(&screen.path("locked"));
+}
+
+#[test]
+fn an_older_answer_about_read_only_folders_is_ignored() {
+    let mut screen = recent_screen(plain());
+    let (pane, generation) = (screen.app.pane().id, screen.app.pane().generation);
+    let home = screen.home();
+    screen.command(Command::Reload);
+    screen.send(Message::Loaded(Loaded::Errand(Report::ParentsChecked {
+        pane,
+        generation,
+        folders: vec![home.clone()],
+        read_only: HashSet::from([home]),
+    })));
+    screen.menu_on("alpha.txt");
+    assert_eq!(enabled(&screen, "Move to trash"), Some(true));
+    screen.key("escape");
+    unlock(&screen.path("locked"));
+}
+
+#[test]
 fn files_are_renamed_trashed_and_compressed_from_recent() {
     let mut screen = recent_screen(plain());
     unlock(&screen.path("locked"));
@@ -621,7 +658,15 @@ fn copies_go_to_the_last_targets_bookmarks_and_drives() {
     let bookmarks = ["Documents", ""].map(|name| Bookmark::for_path(&screen.path(name)));
     places::write_bookmarks(&screen.app.env.bookmarks_file, &bookmarks).unwrap();
     screen.send(Message::Sidebar(SidebarMessage::Refresh));
-    screen.app.sidebar.devices = vec![(drive("Stick", &stick), None)];
+    let mut system = drive("Disk", &screen.path("Pictures"));
+    system.system = true;
+    screen.app.sidebar.devices = vec![(drive("Stick", &stick), None), (system, None)];
+    let gone = screen.path("Documents");
+    screen.app.sidebar.missing.insert(gone.clone());
+    screen.menu_on("alpha.txt");
+    assert!(!labels_in(&screen, "Copy to").contains(&"Documents".to_string()));
+    screen.key("escape");
+    screen.app.sidebar.missing.remove(&gone);
     screen.menu_on("alpha.txt");
     assert_eq!(
         labels_in(&screen, "Copy to"),
@@ -646,6 +691,29 @@ fn copies_go_to_the_last_targets_bookmarks_and_drives() {
         labels.iter().filter(|label| *label == "Documents").count(),
         1
     );
+}
+
+#[test]
+fn files_of_a_read_only_folder_are_only_copied_to_known_targets() {
+    let mut screen = Screen::new();
+    screen.app.session.remember_target(screen.path("Music"));
+    let to_music = |screen: &Screen, submenu: &str| match entry(screen, submenu) {
+        Some(MenuEntry::Submenu { entries, .. }) => entries
+            .iter()
+            .find_map(|entry| match entry {
+                MenuEntry::Item { label, enabled, .. } if label == "Music" => Some(*enabled),
+                _ => None,
+            })
+            .expect("the target"),
+        other => panic!("{submenu}: {other:?}"),
+    };
+    screen.menu_on("alpha.txt");
+    assert!(to_music(&screen, "Copy to") && to_music(&screen, "Move to"));
+    screen.key("escape");
+    screen.app.pane_mut().writable = false;
+    screen.menu_on("alpha.txt");
+    assert!(to_music(&screen, "Copy to"));
+    assert!(!to_music(&screen, "Move to"));
 }
 
 #[test]

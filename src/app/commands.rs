@@ -337,13 +337,13 @@ impl App {
 
     fn send_to_other(&mut self, action: DropAction) {
         let sources = self.pane().selected_paths();
-        let Some(folder) = self
-            .tab()
-            .other()
-            .and_then(|pane| pane.folder())
-            .map(Path::to_path_buf)
-        else {
+        let Some(other) = self.tab().other() else {
             self.toast(ToastKind::Info, "Split the view first");
+            return;
+        };
+        let folder = other.folder().filter(|_| !other.searches_elsewhere());
+        let Some(folder) = folder.map(Path::to_path_buf) else {
+            self.toast(ToastKind::Error, "Files cannot be added to the other pane");
             return;
         };
         if !sources.is_empty() {

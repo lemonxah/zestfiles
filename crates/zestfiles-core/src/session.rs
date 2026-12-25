@@ -186,12 +186,12 @@ mod tests {
     #[test]
     fn the_newest_targets_are_kept_once() {
         let mut session = Session::default();
-        for name in ["/a", "/b", "/c", "/d", "/a", "/e", "/f"] {
+        for name in ["/a", "/b", "/c", "/d", "/a", "/e", "/f", "/e"] {
             session.remember_target(name.into());
         }
         assert_eq!(
             session.targets,
-            ["/f", "/e", "/a", "/d", "/c"].map(PathBuf::from)
+            ["/e", "/f", "/a", "/d", "/c"].map(PathBuf::from)
         );
         session.remember_target(OsStr::from_bytes(b"/\xff").into());
         let folder = tempdir().unwrap();
@@ -199,7 +199,7 @@ mod tests {
         save(&file, &session).unwrap();
         assert_eq!(
             load(&file).targets,
-            ["/f", "/e", "/a", "/d"].map(PathBuf::from)
+            ["/e", "/f", "/a", "/d"].map(PathBuf::from)
         );
     }
 

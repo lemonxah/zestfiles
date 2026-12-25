@@ -468,6 +468,25 @@ fn a_list_of_tagged_files_follows_the_menu() {
 }
 
 #[test]
+fn a_list_of_tagged_files_gets_the_files_tagged_in_the_other_pane() {
+    let Some(mut screen) = tagged(own(), &[("alpha.txt", b"red")]) else {
+        return;
+    };
+    screen.click("Red");
+    screen.command(Command::SplitView);
+    screen.go(screen.home());
+    screen.menu_on("gamma.md");
+    screen.choose("Red");
+    let [list, folder] = screen.app.tab().panes.as_slice() else {
+        panic!("no split");
+    };
+    assert_eq!(folder.folder(), Some(screen.home().as_path()));
+    let mut names: Vec<&str> = list.entries.iter().map(|entry| &*entry.name).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["alpha.txt", "gamma.md"]);
+}
+
+#[test]
 fn trashed_files_are_not_listed_with_a_tag() {
     let Some(screen) = tagged(own(), &[("alpha.txt", b"red")]) else {
         return;

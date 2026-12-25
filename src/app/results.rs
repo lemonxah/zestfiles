@@ -1,6 +1,6 @@
 use super::App;
 use super::effect::{Effect, JobSpec};
-use super::folders::moved_path;
+use super::folders::Moves;
 use super::message::{Generation, JobDone, PaneId};
 use super::pane::Pane;
 use std::collections::{HashMap, HashSet};
@@ -42,7 +42,7 @@ struct Look {
     folders: Vec<PathBuf>,
 }
 
-fn mentioned(changes: &[Change]) -> (HashSet<PathBuf>, Vec<(PathBuf, PathBuf)>) {
+pub(super) fn mentioned(changes: &[Change]) -> (HashSet<PathBuf>, Vec<(PathBuf, PathBuf)>) {
     let mut paths = HashSet::new();
     let mut moves = Vec::new();
     for change in changes {
@@ -72,7 +72,7 @@ fn mentioned(changes: &[Change]) -> (HashSet<PathBuf>, Vec<(PathBuf, PathBuf)>) 
     (paths, moves)
 }
 
-fn is_under(path: &Path, folders: &HashSet<PathBuf>) -> bool {
+pub(super) fn is_under(path: &Path, folders: &HashSet<PathBuf>) -> bool {
     path.ancestors().any(|folder| folders.contains(folder))
 }
 
@@ -108,6 +108,7 @@ impl App {
         if paths.is_empty() {
             return;
         }
+        let moves = Moves::new(&moves);
         for id in self.searching_panes() {
             let Some(pane) = self.find_pane_mut(id) else {
                 continue;
@@ -120,16 +121,7 @@ impl App {
                     continue;
                 }
                 shown.push(entry.path.clone());
-                let targets: Vec<PathBuf> = moves
-                    .iter()
-                    .flat_map(|(from, to)| {
-                        [
-                            moved_path(&entry.path, from, to),
-                            moved_path(&entry.path, to, from),
-                        ]
-                    })
-                    .flatten()
-                    .collect();
+                let targets = moves.others(&entry.path);
                 if pane.selection.contains(&entry.path) {
                     chosen.extend(targets.iter().cloned());
                 }
@@ -139,7 +131,7 @@ impl App {
                 fresh.remove(path);
             }
             if !chosen.is_empty() && pane.hold.is_none() {
-                pane.select_after = chosen;
+                pane.select_later(chosen);
             }
             let look = Look {
                 shown,
@@ -311,10 +303,7 @@ impl App {
         let known: HashMap<&Path, &Entry> = if changed {
             HashMap::new()
         } else {
-            pane.entries
-                .iter()
-                .map(|entry| (entry.path.as_path(), entry))
-                .collect()
+            pane.by_path()
         };
         let fresh: Vec<Entry> = entries
             .into_iter()
@@ -329,6 +318,7 @@ impl App {
     }
 
     fn apply_check(&mut self, id: PaneId, asked: Vec<PathBuf>, hits: Vec<Hit>, config: &Config) {
+        let keeps = self.has_menu_on(id);
         let Some(pane) = self.find_pane_mut(id) else {
             return;
         };
@@ -365,7 +355,7 @@ impl App {
             && let ([gone], 1) = (gone.as_slice(), hits.len())
             && pane.selection.contains(gone)
         {
-            pane.select_after = hits.keys().cloned().collect();
+            pane.select_later(hits.keys().cloned().collect());
         }
         for (path, hit) in hits {
             if let Some(line) = hit.line {
@@ -378,12 +368,14 @@ impl App {
             search.found = found;
         }
         pane.arrange(config);
-        let wanted: Vec<PathBuf> = std::mem::take(&mut pane.select_after)
-            .into_iter()
-            .filter(|path| pane.index_of(path).is_some())
-            .collect();
+        let after = std::mem::take(&mut pane.select_after);
+        let wanted = if keeps || pane.chose_others() {
+            Vec::new()
+        } else {
+            pane.shown_of(&after)
+        };
         if !wanted.is_empty() {
-            pane.selection.set_many(wanted);
+            pane.selection.show(wanted);
             self.scroll_to_cursor(id);
         }
         self.thumbs_stale = true;
