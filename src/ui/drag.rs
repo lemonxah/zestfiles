@@ -62,7 +62,7 @@ pub fn view<'a>(app: &'a App, drag: &'a Drag) -> Element<'a> {
     };
     Element::new(Near {
         point: drag.point,
-        picture: if drag.native && drag.own {
+        picture: if drag.native {
             PICTURE
         } else {
             0.0
