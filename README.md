@@ -237,7 +237,7 @@ When the setting is empty, these are tried in order until one works: `zesthue se
 
 ### Trash
 
-The trash starts with the newest deletion first. In the details view it has its own columns, among them the original folder and the time of deletion. Items that were deleted on another drive are in a trash folder on that drive, and are listed while it is mounted. Items in another subvolume of the btrfs file system of the home folder go to the trash of the home folder. They are copied there without using space for their contents, and then removed from their folder.
+The trash starts with the newest deletion first. In the details view it has its own columns, among them the original folder and the time of deletion. Items that were deleted on another drive are in a trash folder on that drive, and are listed while it is mounted. Items in another subvolume of the btrfs file system of the home folder go to the trash of the home folder. They are copied there, on btrfs without using more space for their contents, and then removed from their folder.
 
 An item that is being restored or moved to the trash is left alone by "Empty trash". An item whose original folder is now a link to a place outside its drive is not restored. A trash folder of a drive that contains links in place of its own folders is not used.
 

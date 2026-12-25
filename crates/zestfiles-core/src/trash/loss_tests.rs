@@ -1,9 +1,9 @@
 use super::*;
 use crate::Progress;
 use crate::drives::Place;
-use crate::ops::{Conflict, Decision, Observer, OnFailure, hold};
-use crate::undo::{Change, Record, undo_with};
-use std::cell::Cell;
+use crate::ops::{Conflict, Decision, Observer, OnFailure, hold, restore_with, trash_with};
+use crate::undo::{Change, Record, redo_with, undo_with};
+use std::cell::{Cell, RefCell};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
 use tempfile::{TempDir, tempdir};
@@ -262,6 +262,43 @@ fn an_item_of_another_subvolume_goes_to_the_home_trash() {
     assert_eq!(trash.list().unwrap()[0].item, item);
     assert_eq!(trash.restore(&item).unwrap(), folder);
     assert_eq!(text(&file), "text");
+}
+
+#[test]
+fn a_copy_into_the_home_trash_shows_progress_and_can_be_undone() {
+    let (world, trash) = joined("btrfs");
+    let Ok(other) = tempfile::tempdir_in("/dev/shm") else {
+        return;
+    };
+    if device_of(other.path()).unwrap() == device_of(&world.base).unwrap() {
+        return;
+    }
+    let folder = other.path().canonicalize().unwrap().join("folder");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("file"), "x".repeat(5000)).unwrap();
+    let last = RefCell::new(Progress::default());
+    let observer = Meanwhile(|progress: &Progress| *last.borrow_mut() = progress.clone());
+    let control = Control::new();
+    let paths = std::slice::from_ref(&folder);
+    let outcome = trash_with(&trash, paths, &control, &observer).unwrap();
+    assert!(!exists(&folder));
+    let shown = last.borrow().clone();
+    assert_eq!((shown.done_bytes, shown.total_bytes), (5000, 5000));
+    assert_eq!((shown.done_items, shown.total_items), (2, 2));
+    let record = Record {
+        label: "trash".into(),
+        changes: outcome.changes,
+    };
+    assert_eq!(record.changes.len(), 1);
+    let undone = undo_with(&trash, record, &control).unwrap();
+    assert!(undone.failed.is_empty());
+    assert_eq!(text(folder.join("file")).len(), 5000);
+    let redone = redo_with(&trash, undone.record, &control).unwrap();
+    assert!(redone.failed.is_empty() && !exists(&folder));
+    let item = trash.list().unwrap().remove(0).item;
+    restore_with(&trash, &[item], &control, &observer).unwrap();
+    assert_eq!(last.borrow().total_bytes, 5000);
+    assert!(exists(&folder.join("file")));
 }
 
 #[test]

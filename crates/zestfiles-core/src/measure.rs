@@ -70,6 +70,22 @@ mod tests {
     }
 
     #[test]
+    fn other_file_systems_inside_are_not_counted() {
+        let Ok(other) = tempfile::tempdir_in("/dev/shm") else {
+            return;
+        };
+        let dev = |path: &Path| fs::metadata(path).unwrap().dev();
+        if dev(other.path()) == dev(Path::new("/dev")) {
+            return;
+        }
+        let large = fs::File::create(other.path().join("large")).unwrap();
+        large.set_len(1 << 40).unwrap();
+        let size = super::folder(Path::new("/dev"), &Control::new()).unwrap();
+        assert!(size < 1 << 40, "{size}");
+        assert!(super::folder(other.path(), &Control::new()).unwrap() >= 1 << 40);
+    }
+
+    #[test]
     fn links_are_not_followed() {
         let folder = tempdir().unwrap();
         let (top, other) = (folder.path().join("top"), folder.path().join("other"));

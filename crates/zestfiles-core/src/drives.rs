@@ -323,6 +323,20 @@ mod tests {
     }
 
     #[test]
+    fn subvolumes_belong_to_one_file_system() {
+        let sys = Sys::new();
+        let find = |device: &str, source: &str| {
+            let table = format!("1 0 {device} / / rw - btrfs {source} rw\n");
+            place(table.as_bytes(), sys.path(), Path::new("/")).unwrap()
+        };
+        let (one, two) = (find("0:41", "/dev/null"), find("0:42", "/dev/null"));
+        assert_eq!(one.id, "1:3");
+        assert!(one.is_same(&two) && one.clones_from(&two));
+        assert!(!one.is_same(&find("0:41", "/dev/zero")));
+        assert_eq!(find("0:41", "nothing").id, "0:41");
+    }
+
+    #[test]
     fn sticks_cards_and_drives_on_usb_are_removable() {
         let sys = Sys::new();
         sys.block("8:0", "pci/usb3/3-1/block/sda", &[("removable", "0\n")])
