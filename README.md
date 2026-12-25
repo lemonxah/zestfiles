@@ -14,7 +14,7 @@ A file browser for Wayland, written in Rust with iced. The interface is small, s
 - Archives: look inside, extract, and create zip, 7z and tar files
 - Search by name or contents, with regular expressions and filters for type, size and date
 - Renaming many files at once: replace text, insert, remove, number, date, change case and templates
-- Drag and drop, and a clipboard shared with other programs
+- Drag and drop, also of links and pictures from web browsers, and a clipboard shared with other programs
 - Drives: mount, unmount, eject and unlock encrypted disks
 - Network: SMB, SFTP, NFS, FTP, FTPS and WebDAV servers, and phones with MTP
 - Properties with permissions, owner and checksums (MD5, SHA-1, SHA-256, BLAKE3)
@@ -67,6 +67,7 @@ zestfiles starts other programs for some tasks. Without them only that task is m
 | `ffprobe` | ffmpeg | ffmpeg | Details of audio and video |
 | `git` | git | git | Git status |
 | `zesthue`, `swww`, `awww` or `hyprctl` | swww, hyprland | not packaged | Setting the wallpaper |
+| `curl` | curl | curl | Saving the file behind a dropped link |
 | `avahi-browse` | avahi | avahi-utils | Finding servers on the local network |
 | `notify-send` | libnotify | libnotify-bin | Notifications for long jobs |
 | `gsettings` | glib2 | libglib2.0-bin | Name of the system icon theme |
@@ -104,10 +105,37 @@ The location bar takes the same locations. `Ctrl+L` starts editing it, and it co
 | Right click | Context menu |
 | Drag on empty space | Select items inside the frame |
 | `Ctrl` click, `Shift` click | Add one item, add everything up to the item |
-| `Ctrl` and wheel | Zoom |
+| `Ctrl` and wheel, `Ctrl` and touchpad scrolling | Zoom |
+| Wheel or touchpad scrolling on the tabs | Scroll the tabs when they do not fit |
 | Back and forward buttons | Back and forward |
 
 Dropping files moves them on the same disk and copies them to another disk or the network. Hold `Shift` to move, `Ctrl` to copy, and `Ctrl+Shift` or `Alt` to link. With `ask-on-drop = true`, a menu asks when no key is held.
+
+### Links and pictures from a browser
+
+A link that is dropped on a folder opens a question:
+
+| Answer | Result |
+| --- | --- |
+| Save the file | `curl` downloads the address into the folder. Progress, pause and cancel are at the bottom of the window. Only offered when `curl` is installed |
+| Save a link | Writes a `.url` file with the address. Opening it in zestfiles opens the address in the default browser |
+| Cancel | Nothing is written |
+
+A picture that the browser sends as data is written to the folder without a question. Dropped text is written to `Dropped text.txt`.
+
+Only `http` and `https` addresses are taken, also after a redirect. The name of the file comes from the server or the address, without folders, control characters and leading dots. A file that exists is not replaced, the new one gets a number. Saved files are not opened and not made executable. `curl` runs without the cookies of the browser and without its own settings file, so a file behind a login cannot be saved this way.
+
+### Views
+
+The "View" menu sets the view of the open folder, which is remembered for that folder with `remember-folders = true`. The last entries work on more than one folder:
+
+| Entry | Result |
+| --- | --- |
+| Use as default view | Folders without a view of their own use this view |
+| Use this view for all folders | The same, and the remembered views of all folders are removed |
+| Forget the views of all folders | The remembered views are removed, and all folders use the default view |
+
+The message that appears after the last two has an "Undo" button.
 
 ### Shortcuts
 
@@ -550,6 +578,7 @@ just test
 - Tags need a file system with extended attributes
 - Undo does not bring back files that were deleted permanently
 - A window has at most 100 tabs
+- Remembered views are stored when a view changes or a window closes. Of several open windows, the last one that stores them wins
 - A tab that moves to a new window keeps its folder, history, view, filter and selection. A running search does not move
 - The activation token of other programs is passed on. A window that gets new tabs uses it to ask for the focus, new windows do not use it. The compositor decides about the focus
 

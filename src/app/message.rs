@@ -3,6 +3,7 @@ use crate::app::folder_icon::FolderIconMessage;
 use crate::app::menu::MenuMessage;
 use crate::app::pane::SearchForm;
 use crate::app::quick_look::QuickLookMessage;
+use crate::app::views::ViewsMessage;
 use crate::app::web_drop::WebDropMessage;
 use crate::app::windows::WindowMessage;
 use crate::ui::pointer::Pointer;
@@ -109,6 +110,7 @@ pub enum Message {
     QuickLook(QuickLookMessage),
     FolderIcon(FolderIconMessage),
     WebDrop(WebDropMessage),
+    Views(ViewsMessage),
     Sidebar(SidebarMessage),
     Dialog(DialogMessage),
     Menu(MenuMessage),

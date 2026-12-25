@@ -3,6 +3,7 @@ use super::menu::MenuEntry;
 use super::message::{
     DragMessage, DropAction, Message, OpenIn, PaneMessage, SidebarItem, SidebarMessage, TabMessage,
 };
+use super::views::ViewsMessage;
 use super::windows::WindowMessage;
 use std::path::{Path, PathBuf};
 use zestfiles_core::Entry;
@@ -551,6 +552,17 @@ impl App {
                 toggle(Command::ToggleStatusBar, config.interface.status_bar),
                 MenuEntry::Separator,
                 item("Use as default view", "", Message::SetViewDefault),
+                item(
+                    "Use this view for all folders",
+                    "",
+                    Message::Views(ViewsMessage::UseForAll),
+                ),
+                item(
+                    "Forget the views of all folders",
+                    "",
+                    Message::Views(ViewsMessage::ForgetAll),
+                )
+                .when(!self.session.folders.is_empty()),
             ],
         }
     }

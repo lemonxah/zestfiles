@@ -1,5 +1,6 @@
 mod folder_icon;
 mod quick_look;
+mod views;
 mod web_drop;
 mod wheel;
 

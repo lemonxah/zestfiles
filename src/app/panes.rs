@@ -228,6 +228,11 @@ impl App {
     }
 
     pub fn set_view_default(&mut self) {
+        self.use_as_default();
+        self.toast(ToastKind::Success, "This view is now the default");
+    }
+
+    pub(super) fn use_as_default(&mut self) {
         let pane = self.pane();
         let (mode, sort, group, zoom) = (pane.mode, pane.sort, pane.group, pane.zoom);
         self.change_config(|config| {
@@ -240,7 +245,6 @@ impl App {
                 ViewMode::Details => config.view.details_icon_size = zoom,
             }
         });
-        self.toast(ToastKind::Success, "This view is now the default");
     }
 
     fn change_view(&mut self, id: PaneId, change: impl FnOnce(&mut super::pane::Pane)) {

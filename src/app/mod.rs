@@ -20,6 +20,7 @@ pub mod quick_look;
 mod sidebar;
 mod tabs;
 pub mod toolbar;
+pub mod views;
 pub mod web_drop;
 pub mod wheel;
 pub mod windows;
@@ -591,6 +592,7 @@ impl App {
             Message::QuickLook(message) => self.quick_look_message(message),
             Message::FolderIcon(message) => self.folder_icon_message(message),
             Message::WebDrop(message) => self.web_drop_message(message),
+            Message::Views(message) => self.views_message(message),
             Message::Sidebar(message) => self.sidebar_message(message),
             Message::Dialog(message) => self.dialog_message(message),
             Message::Menu(message) => self.menu_message(message),
