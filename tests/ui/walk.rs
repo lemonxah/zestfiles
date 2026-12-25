@@ -527,6 +527,7 @@ impl Walk {
         let mut known = std::mem::take(&mut self.watched);
         self.watched = paths
             .into_iter()
+            .filter(|path| self.fence.holds(path))
             .map(|path| {
                 let seen = known.remove(&path).unwrap_or_else(|| trace(&path));
                 (path, seen)

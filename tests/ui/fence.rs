@@ -312,9 +312,13 @@ impl Fence {
     }
 
     pub fn verdict(&self, effect: &Effect) -> Verdict {
-        if let Effect::Totals(paths, _) = effect
-            && !paths.iter().all(|path| self.holds(path))
-        {
+        let read: Vec<&Path> = match effect {
+            Effect::Totals(paths, _) => paths.iter().map(PathBuf::as_path).collect(),
+            Effect::Tree(folder, _) | Effect::ListFolders(folder, _) => vec![folder],
+            Effect::Complete { text, .. } if text.starts_with('/') => vec![Path::new(text)],
+            _ => Vec::new(),
+        };
+        if !read.iter().all(|path| self.holds(path)) {
             return Verdict::Skip;
         }
         match rule(effect) {
