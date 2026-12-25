@@ -256,6 +256,58 @@ fn files_from_another_program_are_copied() {
 }
 
 #[test]
+fn listed_files_from_another_program_follow_the_same_rules_as_our_own() {
+    let mut screen = Screen::new();
+    let outside = screen.folder.path().join("outside.txt");
+    write(&outside, "from elsewhere");
+    let point = screen.empty_point();
+    let action = |screen: &Screen| screen.app.drag.as_ref().and_then(|drag| drag.action);
+
+    screen.send(Message::Drag(DragMessage::Motion(point)));
+    assert_eq!(action(&screen), Some(DropAction::Copy));
+    screen.send(Message::Drag(DragMessage::Files {
+        paths: vec![outside.clone()],
+        copy_only: false,
+    }));
+    assert_eq!(action(&screen), Some(DropAction::Move));
+    assert!(screen.did(|effect| matches!(effect, Effect::AcceptDrop(Some(DropAction::Move)))));
+
+    screen.send(Message::Drag(DragMessage::Files {
+        paths: vec![outside.clone()],
+        copy_only: true,
+    }));
+    assert_eq!(action(&screen), Some(DropAction::Copy));
+
+    let own = screen.path("alpha.txt");
+    screen.send(Message::Drag(DragMessage::Files {
+        paths: vec![own.clone()],
+        copy_only: false,
+    }));
+    assert_eq!(action(&screen), None);
+
+    let music = screen.file_point("Music");
+    screen.send(Message::Drag(DragMessage::Motion(music)));
+    assert_eq!(action(&screen), Some(DropAction::Move));
+    screen.send(Message::Drag(DragMessage::Drop {
+        point: music,
+        paths: vec![own.clone()],
+        action: DropAction::Move,
+    }));
+    assert!(!own.exists());
+    assert!(screen.path("Music/alpha.txt").is_file());
+}
+
+#[test]
+fn a_file_list_without_a_drag_is_ignored() {
+    let mut screen = Screen::new();
+    screen.send(Message::Drag(DragMessage::Files {
+        paths: vec!["/a".into()],
+        copy_only: false,
+    }));
+    assert!(screen.app.drag.is_none());
+}
+
+#[test]
 fn text_from_another_program_becomes_a_file() {
     let mut screen = Screen::new();
     let point = screen.empty_point();

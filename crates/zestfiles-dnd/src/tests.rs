@@ -89,8 +89,17 @@ struct Handler {
 }
 
 impl Handler {
-    fn next(&self) -> Event {
+    fn any(&self) -> Event {
         self.events.recv_timeout(DEADLINE).unwrap()
+    }
+
+    fn next(&self) -> Event {
+        loop {
+            let event = self.any();
+            if !matches!(event, Event::Files { .. }) {
+                return event;
+            }
+        }
     }
 
     fn skip_motion(&self) -> Event {
@@ -103,8 +112,11 @@ impl Handler {
     }
 
     fn assert_silent(&self) {
-        let event = self.events.try_recv();
-        assert!(event.is_err(), "unexpected event {event:?}");
+        let event = self
+            .events
+            .try_iter()
+            .find(|event| !matches!(event, Event::Files { .. }));
+        assert!(event.is_none(), "unexpected event {event:?}");
     }
 }
 
@@ -699,8 +711,9 @@ fn a_position_the_compositor_made_up_is_not_reported() {
         rig.sync();
         dnd.set_target(Some(Action::Move));
         assert_eq!(dnd.incoming(), None);
-        assert!(!rig.drop_drag());
+        rig.drop_drag();
         wait_for("the cancellation", || source.has("cancelled"));
+        assert!(!source.has("finished"));
         rig.sync();
         handler.assert_silent();
 
@@ -811,6 +824,7 @@ fn a_target_that_accepts_nothing_gets_no_drop() {
             let source = External::files(b"file:///a\r\n", ANY);
             rig.drag_in(&source);
             handler.next();
+            wait_for("the request", || source.has("send:text/uri-list"));
             if accept_first {
                 dnd.set_target(Some(Action::Move));
                 rig.wait_accepted(Some("text/uri-list"));
@@ -819,10 +833,10 @@ fn a_target_that_accepts_nothing_gets_no_drop() {
             } else {
                 dnd.set_target(None);
             }
-            assert!(!rig.drop_drag());
+            assert_eq!(rig.drop_drag(), style == Style::Hyprland);
             assert_eq!(handler.next(), Event::Leave);
-            assert!(source.has("cancelled"));
-            assert!(!source.log().iter().any(|line| line.starts_with("send")));
+            wait_for("the cancellation", || source.has("cancelled"));
+            assert!(!source.has("finished"));
             rig.sync();
             handler.assert_silent();
         }
@@ -1068,8 +1082,10 @@ fn a_link_is_refused_when_the_source_only_moves() {
         rig.wait_accepted(Some("text/uri-list"));
         dnd.set_target(Some(Action::Link));
         rig.wait_accepted(None);
-        assert!(!rig.drop_drag());
+        assert_eq!(rig.drop_drag(), style == Style::Hyprland);
         assert_eq!(handler.next(), Event::Leave);
+        wait_for("the cancellation", || source.has("cancelled"));
+        assert!(!source.has("finished"));
         rig.sync();
     }
 }
@@ -1872,4 +1888,99 @@ fn clipboard_works_without_a_primary_selection() {
     wait_for("the text", || {
         clipboard.load().ok().as_deref() == Some("text")
     });
+}
+
+#[test]
+fn the_files_are_listed_while_they_hover() {
+    for style in BOTH_STYLES {
+        for (actions, expected) in [
+            (ANY, vec![Action::Copy, Action::Move]),
+            (DndAction::Copy, vec![Action::Copy]),
+        ] {
+            let Some(mut rig) = Rig::new(style) else {
+                return;
+            };
+            let (dnd, handler) = rig.attach(0);
+            rig.drag_in(&External::files(b"file:///a%20b\r\nfile:///c\r\n", actions));
+            assert!(matches!(handler.any(), Event::Enter { .. }));
+            assert_eq!(
+                handler.any(),
+                Event::Files {
+                    paths: vec!["/a b".into(), "/c".into()],
+                    actions: expected,
+                }
+            );
+            dnd.set_target(Some(Action::Copy));
+            rig.wait_accepted(Some("text/uri-list"));
+            assert!(rig.drop_drag());
+            assert!(matches!(handler.any(), Event::Drop { .. }));
+            rig.sync();
+        }
+    }
+}
+
+#[test]
+fn files_are_listed_after_the_position_is_known() {
+    let Some(mut rig) = Rig::new(Style::Hyprland) else {
+        return;
+    };
+    let (_dnd, handler) = rig.attach(0);
+    let source = External::files(b"file:///a\r\n", ANY);
+    rig.server.run({
+        let source = source.clone();
+        move |state| {
+            state.drag_from_outside(&source);
+            state.enter(0, 1.0, 1.0);
+        }
+    });
+    wait_for("the request", || source.has("send:text/uri-list"));
+    thread::sleep(Duration::from_millis(30));
+    rig.sync();
+    assert!(handler.events.try_recv().is_err());
+    rig.server.run(|state| state.motion(2.0, 3.0));
+    assert_eq!(handler.any(), Event::Enter { x: 2.0, y: 3.0 });
+    assert!(matches!(handler.any(), Event::Files { .. }));
+}
+
+#[test]
+fn a_list_that_comes_after_the_drag_left_is_ignored() {
+    let Some(mut rig) = Rig::new(Style::Strict) else {
+        return;
+    };
+    let (_dnd, handler) = rig.attach(0);
+    let source = External::new(&[("text/uri-list", Reply::Silence)], Some(ANY));
+    rig.drag_in(&source);
+    assert!(matches!(handler.any(), Event::Enter { .. }));
+    wait_for("the request", || source.has("send:text/uri-list"));
+    rig.server.run(|state| state.unhover());
+    assert_eq!(handler.any(), Event::Leave);
+    source.answer_late(b"file:///a\r\n");
+    thread::sleep(Duration::from_millis(30));
+    rig.sync();
+    assert!(handler.events.try_recv().is_err());
+}
+
+#[test]
+fn our_own_files_are_not_listed_again() {
+    for style in BOTH_STYLES {
+        let Some(mut rig) = Rig::new(style) else {
+            return;
+        };
+        let (dnd, handler) = rig.attach(0);
+        rig.press(0);
+        dnd.start(&["/a".into()], &[Action::Copy, Action::Move], None)
+            .unwrap();
+        rig.server
+            .wait_until("the drag", |state| state.drag.is_some());
+        rig.server.run(|state| state.hover(0, 10.0, 20.0));
+        assert!(matches!(handler.any(), Event::Enter { .. }));
+        thread::sleep(Duration::from_millis(30));
+        rig.sync();
+        assert!(
+            !handler
+                .events
+                .try_iter()
+                .any(|event| matches!(event, Event::Files { .. }))
+        );
+    }
 }

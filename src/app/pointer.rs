@@ -303,6 +303,7 @@ impl App {
         self.menu = None;
         self.drag = Some(Drag {
             paths: paths.clone(),
+            copy_only: false,
             own: true,
             native: self.native_drag,
             point,
@@ -393,6 +394,7 @@ impl App {
                 if self.drag.is_none() {
                     self.drag = Some(Drag {
                         paths: Vec::new(),
+                        copy_only: false,
                         own: false,
                         native: true,
                         point,
@@ -410,6 +412,13 @@ impl App {
                     zones: self.zones(),
                     dropped: None,
                 });
+            }
+            DragMessage::Files { paths, copy_only } => {
+                if let Some(drag) = self.drag.as_mut().filter(|drag| !drag.own) {
+                    drag.paths = paths;
+                    drag.copy_only = copy_only;
+                    self.refresh_drop_action();
+                }
             }
             DragMessage::Leave => match &mut self.drag {
                 Some(drag) if drag.own => {
@@ -577,7 +586,10 @@ impl App {
                 if drag.paths.iter().any(|path| folder.starts_with(path)) {
                     return None;
                 }
-                let action = choose_action(modifiers, &drag.paths, folder);
+                let action = match choose_action(modifiers, &drag.paths, folder) {
+                    DropAction::Move if drag.copy_only => DropAction::Copy,
+                    action => action,
+                };
                 let stays = action == DropAction::Move
                     && !drag.paths.is_empty()
                     && drag.paths.iter().all(|path| path.parent() == Some(folder));
@@ -663,11 +675,13 @@ pub fn choose_action(modifiers: Modifiers, sources: &[PathBuf], folder: &Path) -
     }
     let device = |path: &Path| std::fs::symlink_metadata(path).ok().map(|data| data.dev());
     let target = device(folder);
+    let mut parents: Vec<&Path> = sources.iter().filter_map(|path| path.parent()).collect();
+    parents.dedup();
     let same = target.is_some()
-        && !sources.is_empty()
-        && sources
-            .iter()
-            .all(|path| path.parent().and_then(device) == target);
+        && !parents.is_empty()
+        && parents
+            .into_iter()
+            .all(|parent| !zestfiles_core::network::is_remote(parent) && device(parent) == target);
     if same {
         DropAction::Move
     } else {

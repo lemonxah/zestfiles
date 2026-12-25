@@ -33,6 +33,10 @@ pub fn translate(event: Event, scale: f32) -> DragMessage {
     let point = |x: f64, y: f64| Point::new(x as f32 / scale, y as f32 / scale);
     match event {
         Event::Enter { x, y } | Event::Motion { x, y } => DragMessage::Motion(point(x, y)),
+        Event::Files { paths, actions } => DragMessage::Files {
+            paths,
+            copy_only: !actions.contains(&Action::Move),
+        },
         Event::Leave => DragMessage::Leave,
         Event::Drop {
             x,
@@ -141,6 +145,26 @@ mod tests {
                 assert_eq!(action, DropAction::Link);
             }
             other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_source_that_only_copies_is_marked() {
+        for (actions, expected) in [
+            (vec![Action::Copy, Action::Move], false),
+            (vec![Action::Copy], true),
+        ] {
+            let event = Event::Files {
+                paths: vec!["/a".into()],
+                actions,
+            };
+            match translate(event, 1.0) {
+                DragMessage::Files { paths, copy_only } => {
+                    assert_eq!(paths, [PathBuf::from("/a")]);
+                    assert_eq!(copy_only, expected);
+                }
+                other => panic!("{other:?}"),
+            }
         }
     }
 

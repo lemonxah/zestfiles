@@ -78,6 +78,7 @@ pub struct Press {
 
 pub enum Purpose {
     Drop(Dropped),
+    List(WlDataOffer),
     Clipboard {
         mime: String,
         reply: Sender<io::Result<String>>,
@@ -323,6 +324,7 @@ impl State {
     fn finish_read(&mut self, purpose: Purpose, data: io::Result<Vec<u8>>) {
         match purpose {
             Purpose::Drop(dropped) => self.finish_drop(dropped, data.ok()),
+            Purpose::List(offer) => self.finish_list(&offer, &data.unwrap_or_default()),
             Purpose::Clipboard { mime, reply } => {
                 let _ = reply.send(data.map(|data| text_from(&mime, &data)));
             }

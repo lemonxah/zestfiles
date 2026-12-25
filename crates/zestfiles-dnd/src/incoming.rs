@@ -1,4 +1,5 @@
 use std::os::fd::AsFd;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use wayland_client::protocol::wl_data_device::{self, WlDataDevice};
@@ -27,6 +28,7 @@ pub struct Drag {
     motion_sent: Option<Instant>,
     motion_waiting: bool,
     incoming: Incoming,
+    listed: Vec<PathBuf>,
     entered: bool,
 }
 
@@ -122,6 +124,15 @@ fn offer_data(offer: &WlDataOffer) -> Option<&OfferData> {
     offer.data()
 }
 
+fn offered_actions(source: Option<DndAction>) -> Vec<Action> {
+    [Action::Copy, Action::Move]
+        .into_iter()
+        .zip([DndAction::Copy, DndAction::Move])
+        .filter(|(_, bit)| source.is_none_or(|source| source.contains(*bit)))
+        .map(|(action, _)| action)
+        .collect()
+}
+
 fn any_action() -> DndAction {
     DndAction::Copy | DndAction::Move
 }
@@ -206,6 +217,47 @@ impl State {
         let incoming = drag.incoming.clone();
         self.set_incoming(window, Some(incoming));
         self.emit(window, Event::Enter { x, y });
+        self.report_files(seat);
+    }
+
+    fn report_files(&self, seat: u32) {
+        let drag = self
+            .seats
+            .iter()
+            .find(|entry| entry.name == seat)
+            .and_then(|seat| seat.drag.as_ref())
+            .filter(|drag| drag.entered && !drag.listed.is_empty());
+        if let Some(drag) = drag {
+            let source = offer_data(&drag.offer).and_then(|data| data.lock().source_actions);
+            self.emit(
+                drag.window,
+                Event::Files {
+                    paths: drag.listed.clone(),
+                    actions: offered_actions(source),
+                },
+            );
+        }
+    }
+
+    fn list_files(&mut self, offer: &WlDataOffer, mime: String) {
+        if let Ok((reader, write)) = Reader::open() {
+            offer.receive(mime, write.as_fd());
+            self.readers.push((reader, Purpose::List(offer.clone())));
+        }
+    }
+
+    pub fn finish_list(&mut self, offer: &WlDataOffer, data: &[u8]) {
+        let host = rustix::system::uname();
+        let paths = uri::decode(data, host.nodename().to_bytes());
+        let found = self.seats.iter_mut().find_map(|seat| {
+            let name = seat.name;
+            let drag = seat.drag.as_mut()?;
+            (drag.offer == *offer).then_some((name, drag))
+        });
+        if let Some((seat, drag)) = found {
+            drag.listed = paths;
+            self.report_files(seat);
+        }
     }
 
     fn hover(
@@ -234,15 +286,13 @@ impl State {
         let window = window.filter(|_| files.is_some() || text.is_some());
         let incoming = Incoming {
             files: files.is_some(),
-            actions: [Action::Copy, Action::Move]
-                .into_iter()
-                .zip([DndAction::Copy, DndAction::Move])
-                .filter(|(_, bit)| source.is_some_and(|source| source.contains(*bit)))
-                .map(|(action, _)| action)
-                .collect(),
+            actions: offered_actions(source),
         };
         let position_known = offer.version() < 3
             || offer_data(&offer).is_some_and(|data| !data.lock().is_unilateral());
+        if let Some(mime) = files.clone().filter(|_| window.is_some() && !own) {
+            self.list_files(&offer, mime);
+        }
         let Some(state) = self.seat(seat) else {
             return;
         };
@@ -262,6 +312,7 @@ impl State {
             motion_sent: None,
             motion_waiting: false,
             incoming,
+            listed: Vec::new(),
             entered: false,
         });
         if position_known {

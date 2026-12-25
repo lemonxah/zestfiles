@@ -261,6 +261,7 @@ fn menu_labels(screen: &Screen) -> Vec<String> {
 fn drag_over(screen: &mut Screen, paths: &[PathBuf], point: Point) {
     screen.app.drag = Some(Drag {
         paths: paths.to_vec(),
+        copy_only: false,
         own: true,
         native: true,
         point,

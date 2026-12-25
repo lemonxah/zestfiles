@@ -49,6 +49,10 @@ pub enum Event {
         x: f64,
         y: f64,
     },
+    Files {
+        paths: Vec<PathBuf>,
+        actions: Vec<Action>,
+    },
     Leave,
     Drop {
         x: f64,

@@ -1287,6 +1287,7 @@ fn the_preview_stays_in_order_in_every_window() {
 fn start_drag(screen: &mut Screen, names: &[&str], point: Point) {
     screen.app.drag = Some(Drag {
         paths: names.iter().map(|name| screen.path(name)).collect(),
+        copy_only: false,
         own: true,
         native: false,
         point,
@@ -1419,6 +1420,7 @@ fn the_drag_label_stays_inside_the_window_and_lets_clicks_through() {
                     let point = Point::new(area.width * x, area.height * y);
                     screen.app.drag = Some(Drag {
                         paths: vec![path.clone()],
+                        copy_only: false,
                         own: true,
                         native: false,
                         point,

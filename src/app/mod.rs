@@ -94,6 +94,7 @@ pub enum Thumb {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Drag {
     pub paths: Vec<PathBuf>,
+    pub copy_only: bool,
     pub own: bool,
     pub native: bool,
     pub point: Point,

@@ -330,12 +330,14 @@ impl External {
         self.0.lock().unwrap()
     }
 
-    pub fn log(&self) -> Vec<String> {
-        self.state().log.clone()
-    }
-
     pub fn has(&self, entry: &str) -> bool {
         self.state().log.iter().any(|line| line == entry)
+    }
+
+    pub fn answer_late(&self, bytes: &[u8]) {
+        for pipe in self.state().kept.drain(..) {
+            let _ = rustix::io::write(&pipe, bytes);
+        }
     }
 
     pub fn silent_pipes_are_closed(&self) -> bool {

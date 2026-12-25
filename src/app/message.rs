@@ -260,6 +260,10 @@ pub enum DragMessage {
     Ready,
     Refused,
     Motion(Point),
+    Files {
+        paths: Vec<PathBuf>,
+        copy_only: bool,
+    },
     Leave,
     Drop {
         point: Point,
