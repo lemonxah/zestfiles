@@ -155,7 +155,12 @@ impl App {
             }
             (_, Some(_)) => self.toast(ToastKind::Info, format!("{} was cancelled", job.title)),
             _ if done.cancelled => {
-                let text = format!("{} was cancelled", job.title);
+                let mut text = format!("{} was cancelled", job.title);
+                if done.unwritten {
+                    text.push_str(
+                        ". The drive may still be writing, eject it before you remove it",
+                    );
+                }
                 self.toast_offer(ToastKind::Info, text, again);
             }
             _ if failures > 0 => {

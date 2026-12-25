@@ -735,6 +735,10 @@ fn a_failure_keeps_the_small_window_until_it_is_read() {
 }
 
 fn album(files: usize) -> Screen {
+    album_on(files, |_| {})
+}
+
+fn album_on(files: usize, change: impl FnOnce(&mut Env)) -> Screen {
     on(
         plain(),
         |home| {
@@ -744,7 +748,7 @@ fn album(files: usize) -> Screen {
             }
             drop(UnixListener::bind(home.join("Album/last")).unwrap());
         },
-        |_| {},
+        change,
     )
 }
 
@@ -789,6 +793,25 @@ fn a_stopped_folder_copy_goes_on_where_it_stopped() {
     assert_eq!(listing(screen.path("Music/Album")).len(), 120);
     screen.key("ctrl+z");
     assert!(!screen.path("Music/Album").exists());
+}
+
+#[test]
+fn a_stopped_copy_to_a_stick_says_that_the_drive_may_still_write() {
+    let gate = Gate::new();
+    let mut screen = album_on(120, |env| {
+        env.drives = gate.drives(mounted(vec![(env.home.join("Music"), usb("ext4"))]));
+    });
+    paste(&mut screen, &["Album"], "ctrl+c");
+    screen.key("escape");
+    screen.click("Keep");
+    screen.wait("the end", |app| app.jobs.is_empty());
+    assert_eq!(gate.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        screen.toasts(),
+        [
+            "Copy “Album” to Music was cancelled. The drive may still be writing, eject it before you remove it"
+        ]
+    );
 }
 
 #[test]

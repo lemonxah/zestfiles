@@ -38,7 +38,11 @@ impl Engine<'_> {
     }
 
     pub(super) fn finish_writing(&mut self, folder: &Path) {
-        if self.outcome.cancelled || self.outcome.changes.is_empty() || !self.checks.is_slow() {
+        if self.outcome.changes.is_empty() || !self.checks.is_slow() {
+            return;
+        }
+        if self.outcome.cancelled {
+            self.outcome.unwritten = true;
             return;
         }
         let Ok(disk) = File::open(folder) else {
