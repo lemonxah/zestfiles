@@ -453,6 +453,8 @@ fn installing_leaves_the_default_file_browser_alone() {
     just(prefix, &["install-portal"]);
     let other = prefix.join("share/applications/other.desktop");
     std::fs::write(&other, "[Desktop Entry]\n").unwrap();
+    let icons = "share/zestfiles/folder-icons.json";
+    std::fs::write(prefix.join(icons), "{}").unwrap();
     output(
         Command::new("just")
             .arg(format!("prefix={}", prefix.display()))
@@ -460,7 +462,7 @@ fn installing_leaves_the_default_file_browser_alone() {
             .env_remove("DESTDIR")
             .current_dir(env!("CARGO_MANIFEST_DIR")),
     );
-    assert_eq!(files(prefix), ["share/applications/other.desktop"]);
+    assert_eq!(files(prefix), ["share/applications/other.desktop", icons]);
 }
 
 #[test]

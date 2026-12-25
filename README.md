@@ -49,7 +49,7 @@ This builds the program and installs it into `~/.local`. It adds the program, th
 | `just prefix=/usr destdir=pkg install` | Put the files into the folder `pkg` to make a package |
 | `just install-service` | Answer other programs that ask to show a file |
 | `just install-portal` | Show the [file dialogs of other programs](#file-dialogs-of-other-programs) |
-| `just uninstall` | Remove the installed files. Settings are kept |
+| `just uninstall` | Remove the installed files. Settings and folder icons are kept |
 
 Use the same `prefix` for all of them. `PREFIX` and `DESTDIR` in the environment do the same.
 
