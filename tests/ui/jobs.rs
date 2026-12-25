@@ -312,6 +312,9 @@ fn a_copy_to_a_stick_ends_when_the_drive_has_written_it() {
     });
     assert!(screen.path("Music/alpha.txt").exists());
     assert_eq!(screen.app.jobs[0].id, id);
+    pump(&mut screen, "the write", |_| {
+        gate.calls.load(Ordering::SeqCst) == 1
+    });
     let other = start_copy(&mut screen, "beta.txt", "Documents");
     pump(&mut screen, "the other job", |screen| {
         !screen.app.jobs.iter().any(|job| job.id == other)

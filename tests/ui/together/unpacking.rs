@@ -256,7 +256,6 @@ fn an_item_that_is_being_copied_stays_out_of_the_small_window() {
     pump(&mut screen, "the end of the program", |screen| {
         screen.exited
     });
-    screen.runtime.finish();
     assert!(cached(&screen).is_empty());
 }
 

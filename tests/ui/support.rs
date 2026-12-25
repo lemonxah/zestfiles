@@ -311,7 +311,10 @@ impl Screen {
                     self.cache = None;
                     self.dispatch(Message::Resized(size));
                 }
-                Effect::Exit => self.exited = true,
+                Effect::Exit => {
+                    self.runtime.finish();
+                    self.exited = true;
+                }
                 effect => self.runtime.run(effect),
             }
             waiting.extend(self.app.take_effects());

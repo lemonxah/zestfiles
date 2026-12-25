@@ -27,7 +27,9 @@ fn visit(screen: &mut Screen, name: &str) {
 }
 
 fn saved(screen: &Screen) -> Session {
-    screen.runtime.finish();
+    if !screen.exited {
+        screen.runtime.finish();
+    }
     session::load(&screen.app.env.session_file)
 }
 
