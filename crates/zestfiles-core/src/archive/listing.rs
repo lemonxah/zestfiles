@@ -594,4 +594,22 @@ mod tests {
         assert_eq!(unescape("a\\999"), "a\\999");
         assert_eq!(unescape("é\\040é"), "é é");
     }
+
+    #[test]
+    fn damaged_lists_are_read_without_a_crash() {
+        let mtree = "#mtree\n. type=dir\n/set type=file\n\
+                     ./a\\040b/c time=-1.5 type=file size=12\n./\\377 size=x time=1.\n";
+        let seven_zip = "Path = a.7z\n----------\nPath = a/b\nFolder = -\nSize = 5\n\
+                         Modified = 2024-01-02 03:04:05.123\nEncrypted = +\n\nPath = [BOOT]/x\n\
+                         Attributes = D\n";
+        let unrar = "        Name: a b\n        Type: File\n        Size: 12\n\
+                     mtime: 2024-01-02 03:04:05,000\n       Flags: encrypted\n";
+        crate::damage::damaged_text(&[mtree, seven_zip, unrar], 5000, |text| {
+            for item in parse_mtree(text) {
+                assert!(!item.path.is_empty());
+            }
+            parse_seven_zip(text).total();
+            parse_unrar(text).total();
+        });
+    }
 }

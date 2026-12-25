@@ -1766,4 +1766,55 @@ mod tests {
         assert_eq!(image.dimensions(), (64, 128));
         assert_eq!(image.get_pixel(30, 60).0, [255, 255, 255]);
     }
+
+    #[test]
+    fn damaged_pictures_and_settings_are_read_without_a_crash() {
+        let image = DynamicImage::from(RgbaImage::from_fn(9, 7, |x, y| {
+            image::Rgba([x as u8 * 20, y as u8 * 30, 5, 200])
+        }));
+        let plain = png(&image);
+        let text = |kind: &[u8; 4], data: &[u8]| {
+            let mut chunk = (data.len() as u32).to_be_bytes().to_vec();
+            chunk.extend(kind);
+            chunk.extend(data);
+            chunk.extend([0; 4]);
+            chunk
+        };
+        let mut marked = plain[..33].to_vec();
+        marked.extend(text(b"tEXt", b"Thumb::URI\0file:///a"));
+        marked.extend(text(b"iTXt", b"Thumb::MTime\0\x01\0de\0x\012"));
+        marked.extend(text(b"zTXt", b"Thumb::MTime\0\0x"));
+        marked.extend(&plain[33..]);
+        let encoded = |format: ImageFormat| {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            image.to_rgb8().write_to(&mut bytes, format).unwrap();
+            bytes.into_inner()
+        };
+        let samples = [
+            plain.clone(),
+            marked,
+            encoded(ImageFormat::Jpeg),
+            encoded(ImageFormat::Gif),
+            encoded(ImageFormat::Bmp),
+            encoded(ImageFormat::Tiff),
+        ];
+        let samples: Vec<&[u8]> = samples.iter().map(Vec::as_slice).collect();
+        crate::damage::damaged(&samples, 2500, |bytes| {
+            read_stamp(bytes);
+            let source = std::io::Cursor::new(bytes);
+            if let Ok(picture) = decode(source, None, 8, &Control::default()) {
+                let longest = picture.image.width().max(picture.image.height());
+                assert!((1..=8).contains(&longest));
+            }
+        });
+        let program =
+            "[Thumbnailer Entry]\nTryExec=a\nExec=a -s %s %u %o '%i'\nMimeType=image/*;\n";
+        crate::damage::damaged_text(&[program], 3000, |text| {
+            if let Some(program) = parse_thumbnailer(text, &|_| true) {
+                for word in split_words(&program.exec).unwrap() {
+                    fill_word(&word, Path::new("/a"), "file:///a", Path::new("/b"), 8);
+                }
+            }
+        });
+    }
 }

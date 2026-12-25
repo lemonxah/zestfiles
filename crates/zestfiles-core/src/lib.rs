@@ -6,6 +6,8 @@ pub mod chooser;
 pub mod clipboard;
 pub mod common;
 pub mod config;
+#[cfg(test)]
+mod damage;
 pub mod devices;
 pub mod drives;
 pub mod entry;

@@ -467,4 +467,24 @@ mod tests {
         session::save(&file, &stored).unwrap();
         assert_eq!(load_session(&file), stored);
     }
+
+    #[test]
+    fn odd_patterns_and_answers_do_not_crash() {
+        crate::damage::damaged_text(
+            &["*.[jJ][pP][gG]", "*.{a,b}", "\\[x\\]*", "**/?", "[!a-z]"],
+            4000,
+            |text| {
+                if let Some(glob) = glob(text) {
+                    glob.is_match("a.jpg");
+                }
+            },
+        );
+        crate::damage::damaged_text(
+            &["{\"uris\":[\"file:///a\"],\"choices\":[[\"a\",\"b\"]],\"filter\":1}"],
+            2000,
+            |text| {
+                let _ = Answer::from_line(text);
+            },
+        );
+    }
 }

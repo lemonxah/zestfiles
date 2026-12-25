@@ -715,4 +715,20 @@ mod tests {
         assert_eq!(fs::read(&index).unwrap(), before);
         assert!(!fixture.root.join(".git/index.lock").exists());
     }
+
+    #[test]
+    fn any_answer_of_git_is_read_without_a_crash() {
+        let samples: Vec<&[u8]> = vec![
+            b"# branch.oid 1234567890\0# branch.head main\0# branch.ab +1 -2\0",
+            b"1 .M N... 100644 100644 100644 a b a/b c\0? new/\0! old\0",
+            b"2 R. N... 100644 100644 100644 a b R100 to\0from\0",
+            b"u UU N... 1 2 3 4 a b c \xff\0",
+        ];
+        crate::damage::damaged(&samples, 5000, |bytes| {
+            let repository = parse(Path::new("/repo"), bytes);
+            for path in repository.statuses.keys() {
+                assert!(path.starts_with("/repo") || path.is_absolute(), "{path:?}");
+            }
+        });
+    }
 }

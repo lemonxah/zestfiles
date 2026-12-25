@@ -562,4 +562,29 @@ pub(super) mod tests {
         assert_eq!(dos_time(0x5752, 0xffff), None);
         assert_eq!(windows_time(0), None);
     }
+
+    #[test]
+    fn damaged_archives_are_read_without_a_crash() {
+        let mut extra = vec![0x55, 0x54, 5, 0, 1, 0, 0, 0, 0, 1, 0, 8, 0];
+        extra.extend([0xff; 8]);
+        extra.extend([0x0a, 0, 32, 0, 0, 0, 0, 0, 1, 0, 24, 0]);
+        extra.extend([0xff; 24]);
+        extra.extend([0x75, 0x70, 6, 0, 1, 0, 0, 0, 0, b'x']);
+        let zip = build(&[
+            Sample::file(b"dir/", b""),
+            Sample {
+                extra: &extra,
+                ..Sample::file(b"dir/\x93\xfa.txt", b"abc")
+            },
+        ]);
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.zip");
+        crate::damage::damaged(&[&zip, &build(&[])], 3000, |bytes| {
+            fs::write(&path, bytes).unwrap();
+            if let Some(entries) = read(&path) {
+                assert!(entries.len() <= bytes.len() / 46);
+                let _ = suits_bsdtar(&entries);
+            }
+        });
+    }
 }

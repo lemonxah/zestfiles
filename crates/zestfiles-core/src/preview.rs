@@ -1408,4 +1408,44 @@ mod tests {
         let failed = ask("false", &[], Path::new("/x"), &Control::new());
         assert_eq!(failed.unwrap(), None);
     }
+
+    #[test]
+    fn damaged_files_are_described_without_a_crash() {
+        let exif = sample_exif();
+        crate::damage::damaged(&[&exif], 3000, |bytes| {
+            let reader = exif::Reader::new();
+            if let Ok(exif) = reader.read_raw(bytes.to_vec()) {
+                describe_exif(&exif);
+            }
+        });
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.svg");
+        let svg = "<?xml version=\"1.0\"?><!DOCTYPE svg [<!ENTITY a \"9\">]>\
+                   <svg width=\"1e3mm\" height=\"50%\" viewBox=\"0,0 &a;0 -20\"/>";
+        crate::damage::damaged_text(
+            &[svg, "<svg viewBox='0 0 1e-300 1e300' width='1in'/>"],
+            3000,
+            |text| {
+                fs::write(&path, text).unwrap();
+                if let Some((width, height)) = svg_size(&path) {
+                    assert!(width > 0 && height > 0);
+                }
+                pdf_details(text);
+                for limit in [0, 1, 7, 4096] {
+                    for expected in [true, false] {
+                        read_text(text.as_bytes(), limit, expected);
+                    }
+                }
+            },
+        );
+        let probe = r#"{"streams":[{"codec_type":"video","codec_name":"h264","width":-1,"height":1e9,
+            "sample_aspect_ratio":"0:0","side_data_list":[{"rotation":-90}],"disposition":{"attached_pic":1}},
+            {"codec_type":"audio","tags":{"TITLE":"x"}}],"format":{"duration":"1e300","bit_rate":"NaN"}}"#;
+        crate::damage::damaged_text(&[probe], 3000, |text| {
+            if let Ok(probe) = serde_json::from_str(text) {
+                media_details(&probe, false);
+                media_details(&probe, true);
+            }
+        });
+    }
 }
