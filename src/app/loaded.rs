@@ -503,6 +503,7 @@ impl App {
             Loaded::Errand(report) => self.errand_done(report),
             Loaded::Settled(path) => {
                 self.sidebar.busy.remove(&path);
+                self.effects.push(Effect::LoadShares);
             }
             Loaded::OldTrash(days, found) => self.old_trash(days, found),
             Loaded::TrashCounted(items) => self.sidebar.trash_items = Some(items),

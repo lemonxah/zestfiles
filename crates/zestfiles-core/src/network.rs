@@ -17,7 +17,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub(crate) use address::escape_path;
 pub use reach::{PATIENCE, Reach, usage, within};
@@ -1647,12 +1647,25 @@ fn disconnect_failure(share: &Share, message: &str, timed_out: bool) -> Result<(
     }))
 }
 
+fn wait_until_gone(path: &Path) {
+    let (Some(root), Some(name)) = (path.parent(), path.file_name()) else {
+        return;
+    };
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(3)
+        && folder_names(root).iter().any(|other| other == name)
+    {
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn disconnect_gvfs(gio: &Program, share: &Share, control: &Control) -> Result<()> {
     for target in [OsStr::new(&share.source), share.path.as_os_str()] {
         let mut command = gio.command();
         command.args(["mount", "-u", "--"]).arg(target);
         let transcript = converse(&mut command, UNMOUNT_LIMIT, control, None)?;
         if transcript.success {
+            wait_until_gone(&share.path);
             return Ok(());
         }
         let message = gio_message(&transcript.stderr);
@@ -2822,6 +2835,16 @@ read -r choice || { echo; echo "gio: $3: Login dialog cancelled" >&2; exit 2; }
         let error =
             disconnect_gvfs(&fake.program(), &gvfs_share(&fake), &fake.control).unwrap_err();
         assert_eq!(error.to_string(), "h is in use");
+    }
+
+    #[test]
+    fn a_disconnected_server_is_gone_from_the_list() {
+        let fake =
+            Fake::new("(sleep 0.2; rmdir \"$root/ftp:host=h\") < /dev/null > /dev/null 2>&1 &");
+        let share = gvfs_share(&fake);
+        fs::create_dir(&share.path).unwrap();
+        disconnect_gvfs(&fake.program(), &share, &fake.control).unwrap();
+        assert!(!share.path.exists());
     }
 
     #[test]

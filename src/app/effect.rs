@@ -30,7 +30,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Command as Process;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
@@ -625,6 +625,8 @@ pub struct Runtime {
     turns: Arc<Turns>,
     awake: Arc<Awake>,
     last: Arc<(Mutex<usize>, Condvar)>,
+    devices: Arc<Newest>,
+    shares: Arc<Newest>,
     pub save_delay: Duration,
 }
 
@@ -644,6 +646,26 @@ const LAST: Duration = Duration::from_secs(3);
 const WINDOW_LIMIT: Duration = Duration::from_secs(10);
 pub const MOUNTS: &str = "/proc/self/mountinfo";
 pub const DISKS: &str = "/dev/disk/by-uuid";
+
+#[derive(Default)]
+struct Newest {
+    asked: AtomicU64,
+    shown: Mutex<u64>,
+}
+
+impl Newest {
+    fn ticket(&self) -> u64 {
+        self.asked.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    fn pass(&self, ticket: u64, show: impl FnOnce()) {
+        let mut shown = lock(&self.shown);
+        if ticket >= *shown {
+            *shown = ticket;
+            show();
+        }
+    }
+}
 
 impl Runtime {
     pub fn new(env: Arc<Env>, emit: Emit) -> Self {
@@ -684,6 +706,8 @@ impl Runtime {
             turns: Arc::default(),
             awake: Arc::default(),
             last: Arc::default(),
+            devices: Arc::default(),
+            shares: Arc::default(),
         }
     }
 
@@ -822,6 +846,20 @@ impl Runtime {
                 let (awake, env) = (self.awake.clone(), self.env.clone());
                 awake.want(what);
                 self.background(move || awake.apply(&env.buses.system));
+            }
+            effect @ (Effect::LoadDevices | Effect::LoadShares) => {
+                let newest = match effect {
+                    Effect::LoadDevices => self.devices.clone(),
+                    _ => self.shares.clone(),
+                };
+                let ticket = newest.ticket();
+                let (env, emit) = (self.env.clone(), self.emit.clone());
+                self.background(move || {
+                    let gate: Emit = Arc::new(move |message| {
+                        newest.pass(ticket, || emit(message));
+                    });
+                    work(effect, &env, &gate);
+                });
             }
             Effect::SaveConfig(edited) => self.save_config(*edited),
             Effect::LoadConfig => {
@@ -2043,7 +2081,6 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
                     Ok(()) => loaded(Loaded::Notice(format!("{} was disconnected", share.label))),
                     Err(error) => launched(Err(error)),
                 }
-                loaded(Loaded::Shares(network::shares()));
             }
         }
         Effect::ListFolders(folder, hidden) => {
@@ -2232,6 +2269,17 @@ pub fn next_id() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_older_reading_never_replaces_a_newer_one() {
+        let newest = Newest::default();
+        let [first, second, third] = [(); 3].map(|()| newest.ticket());
+        let mut seen = Vec::new();
+        for ticket in [first, third, second, third, first] {
+            newest.pass(ticket, || seen.push(ticket));
+        }
+        assert_eq!(seen, [first, third, third]);
+    }
 
     #[test]
     fn a_used_up_watch_limit_is_told_once() {
