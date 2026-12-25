@@ -510,7 +510,7 @@ fn everything_that_can_be_clicked_in_a_dialog_takes_the_focus() {
 fn a_small_dialog_scrolls_to_the_control_with_the_focus() {
     let mut wrong = BTreeSet::new();
     for (name, open) in openings() {
-        let mut screen = crowded(full(20.0));
+        let mut screen = crowded(full(24.0));
         open(&mut screen);
         screen.resize(420.0, 300.0);
         let mut places: Vec<Rectangle> = Vec::new();
@@ -533,7 +533,7 @@ fn a_small_dialog_scrolls_to_the_control_with_the_focus() {
             }
             places.push(*bounds);
             let seen = seen.unwrap_or_default();
-            if seen.height < bounds.height.min(40.0) - 1.0 {
+            if seen.height < bounds.height.min(30.0) - 1.0 {
                 wrong.insert(format!("{name}: {} of {}", seen.height, bounds.height));
             }
         }

@@ -17,6 +17,7 @@ const RING: f32 = 4.0;
 const AROUND: f32 = 24.0;
 const AROUND_SMALL: f32 = 8.0;
 const SMALL_WINDOW: f32 = 400.0;
+const LOW: f32 = 18.0;
 
 pub struct Frame<'a> {
     title: String,
@@ -32,6 +33,10 @@ pub fn margin(app: &App) -> f32 {
     } else {
         AROUND
     }
+}
+
+fn is_low(app: &App) -> bool {
+    app.window.height < app.style.size * LOW
 }
 
 pub fn title_letters(app: &App) -> usize {
@@ -167,21 +172,29 @@ impl<'a> Frame<'a> {
             .wrap()
             .vertical_spacing(GAP)
             .align_x(Horizontal::Right);
+        let title = |below: f32| {
+            container(title).width(Length::Fill).padding(Padding {
+                top: 16.0,
+                right: EDGE,
+                bottom: below,
+                left: EDGE,
+            })
+        };
+        let (fixed, scrolled): (Element<'a>, Element<'a>) = if is_low(app) {
+            (nothing(), title(12.0).into())
+        } else {
+            (title(12.0 - RING).into(), nothing())
+        };
         let sheet = Sheet {
             width: self.width,
             parts: [
-                container(title)
-                    .width(Length::Fill)
-                    .padding(Padding {
-                        top: 16.0,
-                        right: EDGE,
-                        bottom: 12.0 - RING,
-                        left: EDGE,
-                    })
-                    .into(),
+                fixed,
                 kit::scroll(
                     style,
-                    container(column(self.parts).width(Length::Fill)).padding([RING, EDGE]),
+                    column![
+                        scrolled,
+                        container(column(self.parts).width(Length::Fill)).padding([RING, EDGE])
+                    ],
                 )
                 .id(ids::dialog_body())
                 .width(Length::Fill)
