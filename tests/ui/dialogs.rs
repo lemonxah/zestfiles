@@ -223,6 +223,20 @@ fn a_conflict_can_be_solved_with_another_name() {
 }
 
 #[test]
+fn another_name_answers_only_one_conflict() {
+    let mut screen = clash();
+    screen.send(Message::Dialog(DialogMessage::ForAll(true)));
+    fill(&mut screen, ids::dialog_part("name"), "copy.txt");
+    screen.click("Rename");
+    assert!(screen.shows("“beta.txt” already exists"));
+    assert!(read(&screen, "Music/copy.txt") == "alpha\n");
+    screen.send(Message::Dialog(DialogMessage::ForAll(true)));
+    screen.click("Skip");
+    assert!(closed(&screen));
+    assert_eq!(read(&screen, "Music/beta.txt"), "old");
+}
+
+#[test]
 fn a_conflict_refuses_names_that_do_not_work() {
     let mut screen = single_clash();
     for (name, problem) in [

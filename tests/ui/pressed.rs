@@ -346,6 +346,54 @@ fn tabs_columns_and_borders_are_let_go_when_the_pointer_is_taken_away() {
 }
 
 #[test]
+fn borders_are_moved_within_limits_and_their_places_are_saved() {
+    let mut config = plain();
+    config.interface.preview = true;
+    let mut screen = Screen::with(config, sample);
+    screen.resize(1800.0, 800.0);
+    let middle = screen.app.pane().area().center_y();
+    let saves = |screen: &Screen| {
+        let saves = screen.performed.iter().filter_map(|effect| match effect {
+            Effect::SaveConfig(config) => Some((
+                config.interface.sidebar_width,
+                config.interface.preview_width,
+            )),
+            _ => None,
+        });
+        saves.collect::<Vec<_>>()
+    };
+    let drag = |screen: &mut Screen, from: f32, to: f32| {
+        screen.move_to(Point::new(from, middle));
+        screen.press(Button::Left);
+        screen.move_to(Point::new(to, middle));
+        screen.release(Button::Left);
+    };
+    for (to, wanted) in [(1700.0, 480.0), (2.0, 120.0), (300.0, 300.0)] {
+        let edge = screen.app.panels().sidebar + 2.0;
+        drag(&mut screen, edge, to);
+        let width = screen.app.config.interface.sidebar_width;
+        assert!((width - wanted).abs() < 5.0, "{to}: {width}");
+        assert_eq!(saves(&screen).last().unwrap().0, width);
+    }
+    for (to, wanted) in [(2.0, 700.0), (1798.0, 180.0), (1500.0, 300.0)] {
+        let edge = 1800.0 - screen.app.panels().preview - 2.0;
+        drag(&mut screen, edge, to);
+        let width = screen.app.config.interface.preview_width;
+        assert!((width - wanted).abs() < 5.0, "{to}: {width}");
+        assert_eq!(saves(&screen).last().unwrap().1, width);
+    }
+
+    screen.command(Command::SplitView);
+    let ratio = |screen: &Screen| screen.app.tabs[0].ratio;
+    for (to, wanted) in [(1.0, 0.15), (1799.0, 0.85)] {
+        let edge = screen.app.tabs[0].panes[0].area();
+        let edge = edge.x + edge.width + 2.0;
+        drag(&mut screen, edge, to);
+        assert!((ratio(&screen) - wanted).abs() < 0.001, "{to}");
+    }
+}
+
+#[test]
 fn a_double_click_opens_only_the_file_that_was_clicked_twice() {
     let mut screen = Screen::new();
     let point = screen.file_point("alpha.txt");

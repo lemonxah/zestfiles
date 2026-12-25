@@ -1156,8 +1156,16 @@ fn only_devices_that_can_be_removed_have_an_eject_button() {
     };
     let mut devices = screen.app.sidebar.devices.clone();
     devices.push((home, None));
+    let system = Device {
+        system: true,
+        ejectable: true,
+        mount: Some("/mnt/system".into()),
+        ..device("sdg1", DeviceKind::Internal)
+    };
+    devices.push((system, None));
     screen.send(Message::Loaded(Loaded::Devices(devices)));
     for (name, wanted) in [
+        ("sdg1", false),
         ("nvme0n1p2", false),
         ("sda1", true),
         ("sdb1", true),

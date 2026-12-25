@@ -389,6 +389,21 @@ fn the_open_folder_can_go_to_the_trash() {
 }
 
 #[test]
+fn the_open_folder_goes_to_the_trash_after_a_question_when_it_is_wanted() {
+    let mut config = plain();
+    config.behaviour.confirm_trash = true;
+    let mut screen = Screen::with(config, sample);
+    let folder = screen.path("Documents");
+    screen.go(&folder);
+    path_menu(&mut screen, &folder);
+    screen.choose("Move to trash");
+    assert!(screen.shows("Move “Documents” to the trash?"));
+    assert!(folder.is_dir());
+    screen.click("Move to trash");
+    assert!(!folder.exists());
+}
+
+#[test]
 fn home_and_the_file_system_are_not_renamed_or_trashed() {
     let mut screen = Screen::new();
     let home = screen.home();
