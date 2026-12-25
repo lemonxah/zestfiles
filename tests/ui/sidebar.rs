@@ -58,6 +58,40 @@ fn usage(total: u64, free: u64) -> Option<Usage> {
     })
 }
 
+#[test]
+fn the_free_space_of_the_folder_follows_the_drive() {
+    let mut screen = Screen::new();
+    let home = screen.home();
+    let on = |name: &str, mount: &Path| Device {
+        mount: Some(mount.into()),
+        ..device(name, DeviceKind::Removable)
+    };
+    let outer = on("outer", Path::new("/"));
+    let inner = on("inner", &home);
+    let shown = |screen: &Screen| screen.app.pane().usage;
+    let mut load = |before: Option<Usage>, devices: Vec<(Device, Option<Usage>)>| {
+        screen.app.pane_mut().usage = before;
+        screen.send(Message::Loaded(Loaded::Devices(devices)));
+        shown(&screen)
+    };
+    let before = usage(500 * GB, 310 * GB);
+    let after = usage(500 * GB, 120 * GB);
+    let other = usage(500 * GB, 7 * GB);
+    assert_eq!(load(before, vec![(outer.clone(), after)]), after);
+    assert_eq!(
+        load(before, vec![(inner.clone(), after), (outer.clone(), other)]),
+        after
+    );
+    assert_eq!(
+        load(before, vec![(outer.clone(), usage(80 * GB, GB))]),
+        before
+    );
+    assert_eq!(load(before, vec![(outer.clone(), None)]), before);
+    assert_eq!(load(None, vec![(outer, after)]), None);
+    let elsewhere = on("elsewhere", &home.join("Music"));
+    assert_eq!(load(before, vec![(elsewhere, after)]), before);
+}
+
 fn share(label: &str, path: &Path, origin: Origin, mounted: bool) -> Share {
     Share {
         label: label.into(),
