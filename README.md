@@ -227,7 +227,7 @@ The choice belongs to the path. It is kept when zestfiles renames or moves the f
 
 ### Wallpaper
 
-"Set as wallpaper" in the menu of a picture runs `wallpaper-command`. `{file}` in it is replaced by the path of the picture. Without `{file}` the path is added at the end. The command is not run by a shell, so quotes group words but `|` and `$` have no meaning.
+"Set as wallpaper" in the menu of a picture runs `wallpaper-command`. `{file}` in it is replaced by the path of the picture. Without `{file}` the path is added at the end. The command is not run by a shell, so quotes group words but `|` and `$` have no meaning. With `sh -c '…'` they have, and `{file}` in it is quoted for the shell.
 
 When the setting is empty, these are tried in order until one works: `zesthue set`, `swww img`, `awww img`, and hyprpaper through `hyprctl` for every monitor. hyprpaper must be version 0.8 or newer. A picture in an archive or in the trash has to be extracted or restored first.
 

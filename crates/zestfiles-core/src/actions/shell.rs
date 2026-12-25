@@ -526,6 +526,11 @@ impl Expansion<'_> {
             return Ok(false);
         };
         if code == '%' {
+            if (self.values)('%').is_some() {
+                self.note('%');
+                self.copy(1);
+                return Ok(true);
+            }
             self.note('%');
             self.out.push('%');
             self.at += 2;
