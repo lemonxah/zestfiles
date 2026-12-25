@@ -1233,6 +1233,32 @@ fn an_unknown_server_is_trusted_only_on_request() {
 }
 
 #[test]
+fn a_question_about_a_server_ends_when_the_address_changes() {
+    let mut screen = Screen::new();
+    screen.command(Command::ConnectServer);
+    screen.write("sftp://server/");
+    screen.key("enter");
+    screen.send(Message::Loaded(Loaded::UnknownHost {
+        uri: "sftp://server/".into(),
+        question: "The fingerprint is SHA256:abc".into(),
+    }));
+    assert!(screen.shows("Trust and connect"));
+    screen.click_id(ids::dialog());
+    screen.write("other");
+    assert!(connect(&screen).question.is_none());
+    assert!(!screen.shows("Trust and connect"));
+    screen.key("enter");
+    assert!(connections(&screen).iter().all(|effect| matches!(
+        effect,
+        Effect::Connect {
+            accept_host: false,
+            ..
+        }
+    )));
+    assert_eq!(connections(&screen).len(), 2);
+}
+
+#[test]
 fn the_shares_of_a_server_can_be_opened() {
     let mut screen = Screen::new();
     screen.command(Command::ConnectServer);

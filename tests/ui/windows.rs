@@ -220,6 +220,21 @@ fn a_larger_scale_makes_the_smallest_window_larger() {
     assert!(sizes(running.shell.update(Message::Nothing)).is_empty());
 }
 
+#[test]
+fn events_of_a_window_that_was_replaced_are_ignored() {
+    let root = tempfile::tempdir().unwrap();
+    let meeting = instance::folder_in(root.path(), OsStr::new("wayland-1"));
+    let mut running = Running::new(root.path(), "one", &meeting);
+    let [old, new] = [(); 2].map(|()| iced::window::Id::unique());
+    let _ = running.shell.update(Message::Opened(old));
+    let _ = running.shell.update(Message::Opened(new));
+    let press = || Box::new(Message::Command(Command::NewTab));
+    let _ = running.shell.update(Message::From(old, press()));
+    assert_eq!(running.shell.app.tabs.len(), 1);
+    let _ = running.shell.update(Message::From(new, press()));
+    assert_eq!(running.shell.app.tabs.len(), 2);
+}
+
 pub fn moved(screen: &Screen) -> MovedTab {
     let found = screen
         .performed

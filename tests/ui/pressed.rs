@@ -11,7 +11,7 @@ use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use zestfiles::app::dialog::{Dialog, DialogMessage, PreferencesPage};
+use zestfiles::app::dialog::{Confirm, Dialog, DialogMessage, PreferencesPage};
 use zestfiles::app::effect::Effect;
 use zestfiles::app::message::{DragMessage, DropAction, DropZone, Message};
 use zestfiles::app::questions::READ_AFTER;
@@ -202,6 +202,35 @@ fn the_middle_button_opens_folders_only() {
     screen.press(Button::Middle);
     screen.release(Button::Middle);
     assert_eq!(screen.app.tabs.len(), 2);
+}
+
+#[test]
+fn control_is_let_go_when_the_window_loses_the_focus() {
+    let mut screen = Screen::new();
+    screen.click_file("alpha.txt");
+    screen.hold(Modifiers::CTRL);
+    screen.send(Message::Focused(false));
+    screen.send(Message::Focused(true));
+    screen.click_file("beta.txt");
+    assert_eq!(screen.selected(), ["beta.txt"]);
+}
+
+#[test]
+fn keys_of_a_dialog_do_not_reach_the_sidebar() {
+    let mut screen = Screen::new();
+    screen.key("f8");
+    let folder = screen.app.pane().location().clone();
+    screen
+        .app
+        .dialogs
+        .push(Dialog::Confirm(Confirm::EmptyTrash));
+    for key in ["shift+f10", "right", "down"] {
+        screen.key(key);
+        assert_eq!(screen.app.dialogs.len(), 1, "{key}");
+        assert_eq!(screen.app.pane().location(), &folder, "{key}");
+        assert_eq!(screen.app.tabs.len(), 1, "{key}");
+        assert!(screen.app.menu.is_none(), "{key}");
+    }
 }
 
 #[test]

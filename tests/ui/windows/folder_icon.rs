@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use zestfiles::app::dialog::Dialog;
 use zestfiles::app::effect::Effect;
-use zestfiles::app::folder_icon::Task;
+use zestfiles::app::folder_icon::{FolderIconMessage, Shelf, Task};
 use zestfiles::app::ids;
 use zestfiles::app::message::{Loaded, Message};
 use zestfiles::ui::icons::Icons;
@@ -39,6 +39,33 @@ fn themed() -> Screen {
     let mut screen = Screen::new();
     theme(&mut screen);
     screen
+}
+
+#[test]
+fn pictures_of_a_folder_that_was_left_are_not_listed() {
+    let mut screen = themed();
+    change(&mut screen, "Music");
+    let (first, second) = (screen.path("Documents"), screen.path("Pictures"));
+    for folder in [&first, &second] {
+        screen.send(Message::FolderIcon(FolderIconMessage::Browse(
+            folder.clone(),
+        )));
+    }
+    let picture = first.join("old.png");
+    let old = Shelf {
+        folders: Vec::new(),
+        pictures: vec![(picture.clone(), "old.png".into())],
+    };
+    screen.send(Message::FolderIcon(FolderIconMessage::Listed(
+        first,
+        Ok(old),
+    )));
+    let Some(Dialog::ChangeIcon(state)) = screen.app.dialogs.last() else {
+        panic!("no dialog");
+    };
+    assert_eq!(state.place, second);
+    let shelf = state.shelf.as_ref().unwrap().as_ref().unwrap();
+    assert!(shelf.pictures.iter().all(|(path, _)| *path != picture));
 }
 
 pub fn change(screen: &mut Screen, name: &str) {

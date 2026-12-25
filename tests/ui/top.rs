@@ -1138,6 +1138,39 @@ fn tabs_are_opened_chosen_and_closed_with_the_mouse() {
 }
 
 #[test]
+fn closing_other_tabs_keeps_the_shown_one() {
+    let mut screen = with_tabs(&["Documents", "Music", "Pictures"]);
+    let second = screen.zone(&DropZone::Tab(1)).center();
+    screen.click_at(second, Button::Left);
+    screen.click_id(ids::close_tab(0));
+    assert_eq!(titles(&screen), ["Music", "Pictures"]);
+    assert_eq!(here(&screen), screen.path("Music"));
+    screen.click_id(ids::close_tab(1));
+    assert_eq!(here(&screen), screen.path("Music"));
+
+    for keep in 0..3 {
+        let names = ["Documents", "Music", "Pictures"];
+        let mut screen = with_tabs(&names);
+        let point = screen.zone(&DropZone::Tab(keep)).center();
+        screen.click_at(point, Button::Right);
+        screen.choose("Close other tabs");
+        assert_eq!(titles(&screen), [names[keep]]);
+    }
+}
+
+#[test]
+fn a_click_at_the_edge_of_a_tab_does_not_move_it() {
+    let mut screen = with_tabs(&["Documents", "Music", "Pictures"]);
+    let first = screen.zone(&DropZone::Tab(0));
+    let edge = Point::new(first.x + first.width - 1.0, first.center_y());
+    screen.move_to(edge);
+    screen.press(Button::Left);
+    screen.move_to(Point::new(edge.x + 4.0, edge.y));
+    screen.release(Button::Left);
+    assert_eq!(titles(&screen), ["Documents", "Music", "Pictures"]);
+}
+
+#[test]
 fn the_chosen_tab_stands_out() {
     for theme in ["dark", "light"] {
         let look = (theme, 14.0, 1200.0, 800.0);

@@ -954,6 +954,11 @@ fn shortcuts_are_recorded_reset_and_removed() {
     assert_eq!(keys_of(&screen, Command::Reload), ["Ctrl+T"]);
     assert!(!screen.shows("Press the new shortcut"));
     assert_eq!(keys_of(&screen, Command::NewTab), Vec::<String>::new());
+    assert_eq!(
+        screen.app.config.keys["new-tab"],
+        Vec::<String>::new(),
+        "the shortcut stays removed when the other command gets a new one"
+    );
     input(&mut screen, "filter", "New tab");
     click(&mut screen, "keys.new-tab:reset");
     assert!(screen.shows("Ctrl+T is used by “Reload”"));
@@ -1096,6 +1101,9 @@ fn an_action_needs_a_name_and_a_command() {
     screen.write("Only a name");
     show_text(&mut screen, "Add action");
     screen.click("Add action");
+    assert_eq!(screen.app.config.actions, []);
+    assert!(state(&screen).action.is_some());
+    screen.send(Message::Dialog(DialogMessage::ActionSaved));
     assert_eq!(screen.app.config.actions, []);
     assert!(state(&screen).action.is_some());
     show_text(&mut screen, "Cancel");
@@ -1547,6 +1555,24 @@ fn permissions_are_typed_as_a_number() {
     screen.key("enter");
     assert!(screen.app.dialogs.is_empty());
     assert_eq!(mode_of(screen.path("alpha.txt")), 0o2600);
+}
+
+#[test]
+fn locked_permissions_are_not_changed() {
+    let mut screen = inspect(sample, &["alpha.txt"]);
+    let before = mode_of(screen.path("alpha.txt"));
+    if let Some(Dialog::Properties(properties)) = screen.app.dialogs.last_mut() {
+        properties.locked = Some("Only the owner can change this".into());
+    }
+    for message in [
+        DialogMessage::PropertiesPage(zestfiles::app::dialog::PropertiesPage::Permissions),
+        DialogMessage::Permission(0o002, true),
+        DialogMessage::Submit,
+    ] {
+        screen.send(Message::Dialog(message));
+    }
+    assert!(!screen.did(|effect| matches!(effect, Effect::Job { .. })));
+    assert_eq!(mode_of(screen.path("alpha.txt")), before);
 }
 
 #[test]
