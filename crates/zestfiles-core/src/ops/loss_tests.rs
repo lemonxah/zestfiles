@@ -329,3 +329,41 @@ fn a_copy_that_a_server_refuses_at_the_end_is_not_taken_for_complete() {
         assert_eq!(text(&source), "a");
     }
 }
+
+fn acl(entries: &[(u16, u16, u32)]) -> Vec<u8> {
+    let mut acl = 2u32.to_le_bytes().to_vec();
+    for (tag, rights, id) in entries {
+        acl.extend(tag.to_le_bytes());
+        acl.extend(rights.to_le_bytes());
+        acl.extend(id.to_le_bytes());
+    }
+    acl
+}
+
+#[test]
+fn rights_of_single_users_do_not_go_to_the_whole_group() {
+    const NOBODY: u32 = u32::MAX;
+    let world = world();
+    let source = world.file("from/a", "a");
+    let list = acl(&[
+        (0x01, 6, NOBODY),
+        (0x02, 6, 12345),
+        (0x04, 4, NOBODY),
+        (0x10, 6, NOBODY),
+        (0x20, 0, NOBODY),
+    ]);
+    if xattr::set(&source, "system.posix_acl_access", &list).is_err() {
+        return;
+    }
+    let metadata = fs::metadata(&source).unwrap();
+    assert_eq!(metadata.mode() & 0o777, 0o660);
+    let target = world.file("to/a", "a");
+    let link = world.to.join("link");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    files::copy_attributes(&source, &metadata, &link, false);
+    assert_eq!(fs::metadata(&target).unwrap().mode() & 0o777, 0o640);
+    files::copy_attributes(&source, &metadata, &target, false);
+    assert_eq!(fs::metadata(&target).unwrap().mode() & 0o777, 0o660);
+    let kept = xattr::get(&target, "system.posix_acl_access").unwrap();
+    assert_eq!(kept, Some(list));
+}

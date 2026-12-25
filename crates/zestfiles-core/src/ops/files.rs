@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 pub(crate) const PART: &str = ".zestfiles-part";
 pub(crate) const OLD: &str = ".zestfiles-old";
+const ACCESS_LIST: &str = "system.posix_acl_access";
 pub(crate) const RENAMED: &str = ".zestfiles-renamed";
 const SPAN: u64 = 4 * 1024 * 1024;
 const BUFFER: u64 = 1024 * 1024;
@@ -395,6 +396,17 @@ pub(crate) fn open_source(source: &Path) -> Result<(File, Metadata)> {
     Ok((input, metadata))
 }
 
+fn without_access_list(mode: u32, list: &[u8]) -> u32 {
+    const GROUP: [u8; 2] = 4u16.to_le_bytes();
+    let rights = list
+        .get(4..)
+        .unwrap_or_default()
+        .chunks_exact(8)
+        .find(|entry| entry[..2] == GROUP)
+        .map(|entry| u32::from(entry[2]) << 3);
+    rights.map_or(mode, |rights| mode & (rights | !0o070))
+}
+
 pub(crate) fn copy_attributes(source: &Path, metadata: &Metadata, target: &Path, owner: bool) {
     if owner {
         let (uid, gid) = (metadata.uid(), metadata.gid());
@@ -403,13 +415,16 @@ pub(crate) fn copy_attributes(source: &Path, metadata: &Metadata, target: &Path,
         }
     }
     if !metadata.is_symlink() {
+        let mut mode = metadata.mode() & 0o7777;
         for name in xattr::list(source).into_iter().flatten() {
-            if let Ok(Some(value)) = xattr::get(source, &name) {
-                let _ = xattr::set(target, &name, &value);
+            if let Ok(Some(value)) = xattr::get(source, &name)
+                && xattr::set(target, &name, &value).is_err()
+                && name == ACCESS_LIST
+            {
+                mode = without_access_list(mode, &value);
             }
         }
         if let Ok(current) = lstat(target) {
-            let mut mode = metadata.mode() & 0o7777;
             if metadata.is_dir() {
                 mode |= current.mode() & 0o2000;
             } else if current.uid() != metadata.uid() || current.gid() != metadata.gid() {
