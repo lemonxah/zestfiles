@@ -2,7 +2,7 @@ use super::App;
 use super::dialog::Dialog;
 use super::effect::Answer;
 use super::jobs::Job;
-use super::message::JobId;
+use super::message::{JobId, JobMessage};
 use zestfiles_core::ops::{self, Answered, Question, Reply};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -41,12 +41,30 @@ impl Asking {
         }
     }
 
+    pub(super) fn escape(&self) -> Reply {
+        match self.question {
+            Question::Partial { .. } => Reply::Keep,
+            _ => Reply::Cancel,
+        }
+    }
+
     fn enter(&self) -> Option<Reply> {
         match &self.question {
             Question::Name { .. } => self.new_name().ok().map(Reply::Rename),
             Question::TooLarge { .. } => Some(Reply::Skip),
+            Question::Partial { .. } => Some(Reply::Keep),
             Question::Room { .. } | Question::NoTrash { .. } => None,
         }
+    }
+}
+
+pub(super) fn asks_in_vain(message: &JobMessage, closing: bool) -> bool {
+    match message {
+        JobMessage::Conflict(_) | JobMessage::Failed { .. } => true,
+        JobMessage::Question(question) => {
+            closing || !matches!(**question, Question::Partial { .. })
+        }
+        _ => false,
     }
 }
 

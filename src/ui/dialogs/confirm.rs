@@ -67,6 +67,29 @@ pub fn view<'a>(app: &'a App, confirm: &'a Confirm) -> Element<'a> {
         .mark("warning", style.danger)
         .cancel(app)
         .button(app, "Empty trash", Look::Danger, submit),
+        Confirm::Leftovers(paths) => {
+            let mut names: Vec<Element<'a>> = paths
+                .iter()
+                .take(JOBS_SHOWN)
+                .map(|path| {
+                    let name = display_name(path);
+                    shortened(style, &name, style.size, style.muted, Length::Fill)
+                })
+                .collect();
+            if paths.len() > JOBS_SHOWN {
+                let more = format!("{} more", paths.len() - JOBS_SHOWN);
+                names.push(kit::muted(style, more).into());
+            }
+            question(
+                app,
+                format!("Remove {}?", count(paths.len(), "leftover", "leftovers")),
+                "A task that was stopped from outside left unfinished copies or replaced versions here. They are deleted for good.".into(),
+            )
+            .mark("warning", style.danger)
+            .part(Column::with_children(names).spacing(4))
+            .cancel(app)
+            .button(app, "Remove", Look::Danger, submit)
+        }
         Confirm::Close { .. } => {
             let running = app.jobs.len();
             let mut titles: Vec<Element<'a>> = app

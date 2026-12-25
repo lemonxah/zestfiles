@@ -1,4 +1,5 @@
 use crate::app::dialog::{DialogMessage, Facts, Folders, ModeChange};
+use crate::app::leftovers;
 use crate::app::message::{
     DropAction, DropZone, Dropped, Failure, Generation, JobDone, JobId, JobMessage, Listing,
     Loaded, Message, OpenIn, PaneId, PaneMessage,
@@ -48,6 +49,12 @@ pub enum JobSpec {
         sources: Vec<PathBuf>,
         folder: PathBuf,
     },
+    GoOn {
+        action: DropAction,
+        items: Vec<ops::Again>,
+        folder: PathBuf,
+    },
+    Leftovers(Vec<PathBuf>),
     Duplicate(Vec<PathBuf>),
     Trash(Vec<PathBuf>),
     Delete(Vec<PathBuf>),
@@ -185,6 +192,7 @@ pub enum Effect {
         template: Option<PathBuf>,
         contents: Option<Vec<u8>>,
     },
+    PutBack(Vec<PathBuf>),
     Rename {
         pane: PaneId,
         path: PathBuf,
@@ -746,6 +754,7 @@ fn empty_done() -> JobDone {
         remaining: None,
         touched: Vec::new(),
         unwritten: false,
+        again: Vec::new(),
     }
 }
 
@@ -762,6 +771,7 @@ fn finish(result: Result<ops::Outcome, Error>) -> JobDone {
                 .collect(),
             cancelled: outcome.cancelled,
             unwritten: outcome.unwritten,
+            again: outcome.again,
             ..empty_done()
         },
         Err(error) => failed(error),
@@ -826,6 +836,14 @@ fn revert(result: Result<undo::Reverted, Error>) -> JobDone {
     }
 }
 
+fn kind(action: DropAction) -> Transfer {
+    match action {
+        DropAction::Copy => Transfer::Copy,
+        DropAction::Move => Transfer::Move,
+        DropAction::Link => Transfer::Link,
+    }
+}
+
 fn job(
     id: JobId,
     spec: JobSpec,
@@ -847,21 +865,27 @@ fn job(
             action,
             sources,
             folder,
-        } => {
-            let kind = match action {
-                DropAction::Copy => Transfer::Copy,
-                DropAction::Move => Transfer::Move,
-                DropAction::Link => Transfer::Link,
-            };
-            finish(ops::transfer_on(
-                &env.drives,
-                kind,
-                &sources,
-                &folder,
-                control,
-                &observer,
-            ))
-        }
+        } => finish(ops::transfer_on(
+            &env.drives,
+            kind(action),
+            &sources,
+            &folder,
+            control,
+            &observer,
+        )),
+        JobSpec::GoOn {
+            action,
+            items,
+            folder,
+        } => finish(ops::go_on(
+            &env.drives,
+            kind(action),
+            &items,
+            &folder,
+            control,
+            &observer,
+        )),
+        JobSpec::Leftovers(paths) => finish(ops::clear_leftovers(&paths, control, &observer)),
         JobSpec::Duplicate(sources) => {
             finish(ops::duplicate_on(&env.drives, &sources, control, &observer))
         }
@@ -1046,11 +1070,18 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         } => {
             watch(watcher, &watched);
             let result = list(&location, &control, env);
+            let named = match (&location, &result) {
+                (Location::Path(folder), Ok(listing)) => leftovers::named(folder, &listing.entries),
+                _ => None,
+            };
             if !control.is_cancelled() {
                 emit(Message::Pane(
                     pane,
                     PaneMessage::Listed(generation, result.map(Box::new).map_err(Failure::from)),
                 ));
+                if let Some(found) = named.and_then(leftovers::check) {
+                    emit(Message::Leftovers(found));
+                }
             }
         }
         Effect::Repository {
@@ -1189,6 +1220,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
             }
             .map_err(Failure::from),
         }),
+        Effect::PutBack(paths) => emit(Message::Leftovers(leftovers::put_back(&paths))),
         Effect::Rename { pane, path, name } => loaded(Loaded::Renamed(
             pane,
             ops::rename(&path, &name).map_err(Failure::from),

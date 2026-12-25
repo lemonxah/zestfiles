@@ -1,3 +1,4 @@
+pub mod again;
 pub mod closing;
 pub mod commands;
 pub mod dialog;
@@ -8,6 +9,7 @@ pub mod ids;
 pub mod jobs;
 pub mod keys;
 pub mod layout;
+pub mod leftovers;
 mod loaded;
 pub mod menu;
 pub mod menus;
@@ -176,6 +178,7 @@ pub struct App {
     session_stale: bool,
     pub closing: bool,
     pub leaving: closing::Closing,
+    leftovers: HashSet<PathBuf>,
     awake: KeepAwake,
     effects: Vec<Effect>,
 }
@@ -236,6 +239,7 @@ impl App {
             session_stale: false,
             closing: false,
             leaving: closing::Closing::default(),
+            leftovers: HashSet::new(),
             awake: KeepAwake::No,
             effects: Vec::new(),
             env,
@@ -579,6 +583,8 @@ impl App {
                     self.handle(message);
                 }
             }
+            Message::GoOn(wanted) => self.go_on(*wanted),
+            Message::Leftovers(message) => self.leftover_message(message),
             Message::Configure(config) => self.configure(*config, true),
             Message::Loaded(loaded) => self.loaded(loaded),
         }

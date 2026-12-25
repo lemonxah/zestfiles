@@ -1,6 +1,9 @@
 use crate::bus::{Bus, Note};
 use crate::dialogs::{Opening, awkward, dialogs_fit, show};
 use crate::support::{PATIENCE, Screen, plain, sample, write};
+use std::fs::{File, Permissions};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -12,6 +15,7 @@ use zestfiles::app::message::{DropAction, JobMessage, Message};
 use zestfiles::app::questions::Asking;
 use zestfiles::app::{Start, ids};
 use zestfiles::ui::{jobs, toasts};
+use zestfiles_core::clipboard::Files;
 use zestfiles_core::config::{Config, KeepAwake, OneAtATime};
 use zestfiles_core::devices::Usage;
 use zestfiles_core::drives::{Drives, Place};
@@ -730,6 +734,207 @@ fn a_failure_keeps_the_small_window_until_it_is_read() {
     assert!(screen.exited);
 }
 
+fn album(files: usize) -> Screen {
+    on(
+        plain(),
+        |home| {
+            sample(home);
+            for number in 0..files {
+                write(home.join(format!("Album/{number:03}")), "picture");
+            }
+            drop(UnixListener::bind(home.join("Album/last")).unwrap());
+        },
+        |_| {},
+    )
+}
+
+fn stopped_copy(files: usize) -> Screen {
+    let mut screen = album(files);
+    paste(&mut screen, &["Album"], "ctrl+c");
+    assert!(matches!(
+        screen.app.dialogs.last(),
+        Some(Dialog::Failure { .. })
+    ));
+    screen.key("escape");
+    screen
+}
+
+fn now_a_file(screen: &Screen) {
+    std::fs::remove_file(screen.path("Album/last")).unwrap();
+    write(screen.path("Album/last"), "last");
+}
+
+fn number_of(path: PathBuf) -> u64 {
+    std::fs::metadata(path).unwrap().ino()
+}
+
+#[test]
+fn a_stopped_folder_copy_goes_on_where_it_stopped() {
+    let mut screen = stopped_copy(120);
+    assert!(screen.shows("Keep the unfinished copy of “Album”?"));
+    assert!(screen.shows("120 of 122 items were copied, 840 B."));
+    screen.key("enter");
+    assert_eq!(screen.toasts(), ["Copy “Album” to Music was cancelled"]);
+    assert_eq!(listing(screen.path("Music")), ["Album"]);
+    assert_eq!(listing(screen.path("Music/Album")).len(), 120);
+    let first = number_of(screen.path("Music/Album/000"));
+    now_a_file(&screen);
+    screen.click("Continue");
+    screen.wait("the rest", |app| app.jobs.is_empty());
+    assert!(screen.app.dialogs.is_empty() && screen.toasts().is_empty());
+    assert_eq!(listing(screen.path("Music")), ["Album"]);
+    assert_eq!(text(screen.path("Music/Album/last")), "last");
+    assert_eq!(number_of(screen.path("Music/Album/000")), first);
+    screen.key("ctrl+z");
+    assert_eq!(listing(screen.path("Music/Album")).len(), 120);
+    screen.key("ctrl+z");
+    assert!(!screen.path("Music/Album").exists());
+}
+
+#[test]
+fn copying_again_and_merging_goes_on_too() {
+    let mut screen = stopped_copy(120);
+    screen.key("escape");
+    now_a_file(&screen);
+    screen.key("ctrl+v");
+    screen.click("Merge");
+    screen.wait("the rest", |app| app.jobs.is_empty());
+    assert!(screen.app.dialogs.is_empty());
+    assert_eq!(listing(screen.path("Music/Album")).len(), 121);
+}
+
+#[test]
+fn a_stopped_folder_copy_can_be_thrown_away() {
+    let mut screen = stopped_copy(120);
+    screen.click("Remove");
+    screen.wait("the end", |app| app.jobs.is_empty());
+    assert_eq!(listing(screen.path("Music")), [""; 0]);
+    assert!(!screen.shows("Continue"));
+    let mut screen = stopped_copy(3);
+    screen.wait("the end", |app| app.jobs.is_empty());
+    assert!(screen.app.dialogs.is_empty());
+    assert_eq!(listing(screen.path("Music")), [""; 0]);
+}
+
+#[test]
+fn closing_never_asks_about_unfinished_copies() {
+    let mut screen = album(120);
+    screen.impatient = true;
+    start_copy(&mut screen, "Album", "Music");
+    pump(&mut screen, "the failure", |screen| {
+        !screen.app.dialogs.is_empty()
+    });
+    screen.send(Message::CloseRequested);
+    screen.click("Stop and close");
+    pump(&mut screen, "the end of the program", |screen| {
+        screen.exited
+    });
+    assert_eq!(listing(screen.path("Music")), [""; 0]);
+}
+
+#[test]
+fn failed_items_can_be_tried_again() {
+    let mut screen = album(3);
+    paste(&mut screen, &["Album"], "ctrl+c");
+    screen.click("Skip");
+    screen.wait("the end", |app| app.jobs.is_empty());
+    now_a_file(&screen);
+    screen.click("Retry");
+    screen.wait("the retry", |app| app.jobs.is_empty());
+    assert!(screen.app.dialogs.is_empty() && screen.toasts().is_empty());
+    assert_eq!(listing(screen.path("Music")), ["Album"]);
+    assert_eq!(text(screen.path("Music/Album/last")), "last");
+}
+
+#[test]
+fn a_move_that_goes_on_empties_the_clipboard_at_the_end() {
+    let mut screen = Screen::with(plain(), |home| {
+        sample(home);
+        write(home.join("Free/one"), "one");
+        write(home.join("Locked/two"), "two");
+    });
+    let mode = |screen: &Screen, mode| {
+        std::fs::set_permissions(screen.path("Locked"), Permissions::from_mode(mode)).unwrap();
+    };
+    let cut = Files {
+        paths: vec![screen.path("Free/one"), screen.path("Locked/two")],
+        cut: true,
+    };
+    screen.app.clipboard = Some(cut.clone());
+    mode(&screen, 0o555);
+    let id = screen.app.start_job(JobSpec::Transfer {
+        action: DropAction::Move,
+        sources: cut.paths.clone(),
+        folder: screen.path("Music"),
+    });
+    screen.app.jobs.last_mut().unwrap().clears_clipboard = true;
+    screen.pump();
+    screen.settle();
+    assert!(running(&screen, id) && !screen.app.dialogs.is_empty());
+    screen.key("escape");
+    screen.wait("the end", |app| app.jobs.is_empty());
+    assert_eq!(listing(screen.path("Music")), ["one"]);
+    assert_eq!(screen.app.clipboard, Some(cut));
+    mode(&screen, 0o755);
+    screen.click("Continue");
+    screen.wait("the rest", |app| app.jobs.is_empty());
+    assert_eq!(listing(screen.path("Music")), ["one", "two"]);
+    assert!(!screen.path("Locked/two").exists());
+    assert_eq!(screen.app.clipboard, None);
+}
+
+#[test]
+fn leftovers_of_a_killed_program_are_offered_for_removal() {
+    let part = "Music/.Album.zestfiles-part";
+    let mut screen = Screen::with(plain(), |home| {
+        sample(home);
+        write(home.join(part).join("in/file"), "half");
+        write(home.join("Music/.mine.part"), "mine");
+        write(home.join("Music/.used.zestfiles-part"), "in use");
+    });
+    let used = File::open(screen.path("Music/.used.zestfiles-part")).unwrap();
+    used.try_lock().unwrap();
+    screen.go(screen.path("Music"));
+    assert_eq!(
+        screen.toasts(),
+        ["A stopped task left 1 hidden item in “Music”"]
+    );
+    screen.click("Remove…");
+    assert!(screen.shows("Remove 1 leftover?") && screen.shows(".Album.zestfiles-part"));
+    assert!(!screen.shows(".used.zestfiles-part"));
+    screen.click("Remove");
+    screen.wait("the end", |app| app.jobs.is_empty());
+    assert_eq!(
+        listing(screen.path("Music")),
+        [".mine.part", ".used.zestfiles-part"]
+    );
+    drop(used);
+    screen.key("f5");
+    assert!(screen.shows("Remove…"));
+    screen.click("Remove…");
+    screen.key("escape");
+    screen.key("f5");
+    assert!(screen.toasts().is_empty(), "it is offered once");
+    assert!(screen.path("Music/.used.zestfiles-part").exists());
+}
+
+#[test]
+fn a_replaced_folder_without_its_replacement_comes_back() {
+    let mut screen = Screen::with(plain(), |home| {
+        sample(home);
+        write(home.join("Music/.Album.zestfiles-old/song"), "only copy");
+    });
+    screen.go(screen.path("Music"));
+    assert_eq!(
+        screen.toasts(),
+        ["“Album” is missing, a task that replaced it was stopped"]
+    );
+    screen.click("Restore");
+    assert_eq!(text(screen.path("Music/Album/song")), "only copy");
+    assert_eq!(listing(screen.path("Music")), ["Album"]);
+    assert_eq!(screen.selected(), ["Album"]);
+}
+
 fn asked(question: Question) -> Dialog {
     Dialog::Question(Box::new(Asking::new(1, question)))
 }
@@ -743,7 +948,25 @@ fn show_all(screen: &mut Screen, question: Question) {
     show(screen, Dialog::Question(asking));
 }
 
-const QUESTIONS: [Opening; 6] = [
+const QUESTIONS: [Opening; 8] = [
+    ("partial", |screen| {
+        show(
+            screen,
+            asked(Question::Partial {
+                path: PathBuf::from("/x").join(awkward()),
+                target: PathBuf::from("/y").join(awkward()),
+                items: 120_340,
+                total: 1_200_340,
+                bytes: 40 << 30,
+            }),
+        );
+    }),
+    ("leftovers", |screen| {
+        let paths = (0..9)
+            .map(|number| PathBuf::from(format!("/x/.{number}{}", awkward())))
+            .collect();
+        show(screen, Dialog::Confirm(Confirm::Leftovers(paths)));
+    }),
     ("room", |screen| {
         show(
             screen,
@@ -920,5 +1143,37 @@ fn small_window_pictures() {
         start_copy(&mut screen, "alpha.txt", "Music");
         screen.settle();
         screen.picture(file("question"));
+    }
+}
+
+#[test]
+#[ignore = "writes pictures to target/pictures"]
+fn toast_pictures() {
+    for (theme, size, width, height) in [
+        ("dark", 14.0, 1000.0, 600.0),
+        ("light", 24.0, 900.0, 700.0),
+        ("light", 11.0, 420.0, 300.0),
+    ] {
+        let mut config = plain();
+        config.appearance.theme = theme.into();
+        config.appearance.font_size = size;
+        let mut screen = Screen::with(config, |home| {
+            sample(home);
+            write(home.join("Music/.Holidays.zestfiles-old/song"), "only copy");
+            write(home.join("Music/.Film.mkv.zestfiles-part"), "half");
+            for number in 0..120 {
+                write(home.join(format!("Album/{number:03}")), "picture");
+            }
+            drop(UnixListener::bind(home.join("Album/last")).unwrap());
+        });
+        screen.system_icons();
+        paste(&mut screen, &["Album"], "ctrl+c");
+        screen.key("escape");
+        screen.key("enter");
+        screen.resize(width, height);
+        screen.picture(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("target/pictures/toasts-{theme}-{size}.png")),
+        );
     }
 }

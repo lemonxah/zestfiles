@@ -14,7 +14,7 @@ pub(crate) use files::{
     explain, found, lstat, names_in, protect, relocate, relocated, rename_entry,
 };
 pub(crate) use leftovers::hold;
-pub use leftovers::{Leftover, clear_leftovers, leftover, put_back};
+pub use leftovers::{Leftover, clear_leftovers, is_leftover_name, leftover, put_back};
 pub use question::{Answered, Question, Reply};
 
 pub(crate) use names::{Numbered, exists, fit, free, label, name_of, tidy};

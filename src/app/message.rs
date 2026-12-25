@@ -1,4 +1,6 @@
+use crate::app::again::GoOn;
 use crate::app::dialog::DialogMessage;
+use crate::app::leftovers::LeftoverMessage;
 use crate::app::menu::MenuMessage;
 use crate::app::pane::SearchForm;
 use crate::ui::pointer::Pointer;
@@ -15,7 +17,7 @@ use zestfiles_core::icons::IconTheme;
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
 use zestfiles_core::network::{Host, Share, Support};
-use zestfiles_core::ops::{Conflict, Decision, OnFailure, Question};
+use zestfiles_core::ops::{Again, Conflict, Decision, OnFailure, Question};
 use zestfiles_core::places::Bookmark;
 use zestfiles_core::preview::Preview;
 use zestfiles_core::search::{Hit, Query};
@@ -111,6 +113,8 @@ pub enum Message {
     Drag(DragMessage),
     CloseToast(u64),
     ToastAction(u64),
+    GoOn(Box<GoOn>),
+    Leftovers(LeftoverMessage),
     Configure(Box<Config>),
     Loaded(Loaded),
 }
@@ -226,6 +230,7 @@ pub struct JobDone {
     pub remaining: Option<Box<Record>>,
     pub touched: Vec<PathBuf>,
     pub unwritten: bool,
+    pub again: Vec<Again>,
 }
 
 #[derive(Clone, Debug)]

@@ -131,7 +131,20 @@ impl JobSpec {
             many => zestfiles_core::format::count(many.len(), "item", "items"),
         };
         let name = |path: &Path| zestfiles_core::entry::display_name(path);
+        if let (Self::GoOn { action, .. }, Some((sources, folder))) = (self, self.copied()) {
+            return Self::Transfer {
+                action: *action,
+                sources: sources.into_iter().map(Path::to_path_buf).collect(),
+                folder: folder.to_path_buf(),
+            }
+            .title(home);
+        }
         match self {
+            Self::GoOn { folder, .. } => name(folder),
+            Self::Leftovers(paths) => format!(
+                "Remove {} of stopped tasks",
+                zestfiles_core::format::count(paths.len(), "leftover", "leftovers")
+            ),
             Self::Transfer {
                 action,
                 sources,

@@ -105,14 +105,23 @@ fn parent(path: &Path) -> &Path {
     path.parent().unwrap_or(Path::new("/"))
 }
 
-fn written(spec: &JobSpec) -> Option<(&[PathBuf], &Path, bool)> {
+fn written(spec: &JobSpec) -> Option<(Vec<&Path>, &Path, bool)> {
+    if let Some((sources, folder)) = spec.copied() {
+        return match spec {
+            JobSpec::Transfer { action, .. } | JobSpec::GoOn { action, .. }
+                if *action != DropAction::Link =>
+            {
+                Some((sources, folder, *action == DropAction::Move))
+            }
+            _ => None,
+        };
+    }
     Some(match spec {
-        JobSpec::Transfer {
-            action,
-            sources,
-            folder,
-        } if *action != DropAction::Link => (sources, folder, *action == DropAction::Move),
-        JobSpec::Duplicate(sources) => (sources, parent(sources.first()?), false),
+        JobSpec::Duplicate(sources) => (
+            sources.iter().map(PathBuf::as_path).collect(),
+            parent(sources.first()?),
+            false,
+        ),
         JobSpec::Extract {
             archive,
             destination,
@@ -122,9 +131,9 @@ fn written(spec: &JobSpec) -> Option<(&[PathBuf], &Path, bool)> {
                 Destination::Folder(folder) => folder,
                 Destination::Here | Destination::OwnFolder => parent(archive),
             };
-            (&[], folder, false)
+            (Vec::new(), folder, false)
         }
-        JobSpec::Compress { target, .. } => (&[], parent(target), false),
+        JobSpec::Compress { target, .. } => (Vec::new(), parent(target), false),
         _ => return None,
     })
 }

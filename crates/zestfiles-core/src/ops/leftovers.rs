@@ -3,13 +3,17 @@ use super::files::{OLD, PART, lstat, relocated};
 use super::names::{NAME_LIMIT, exists};
 use super::{Observer, Outcome, Transfer};
 use crate::archive::STAGING_PREFIX;
-use crate::undo::Change;
-use crate::{Control, Error, Result};
+use crate::{Control, Error, IoContext, Result};
 use rustix::fs::{FlockOperation, Mode, OFlags};
+use rustix::io::Errno;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const ATTEMPTS: usize = 5;
+const PAUSE: Duration = Duration::from_millis(10);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Leftover {
@@ -31,8 +35,14 @@ pub(crate) fn hold(path: &Path) -> Option<File> {
         )
         .ok()?,
     );
-    rustix::fs::flock(&file, FlockOperation::NonBlockingLockExclusive).ok()?;
-    Some(file)
+    for attempt in 0..ATTEMPTS {
+        match rustix::fs::flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return Some(file),
+            Err(Errno::WOULDBLOCK) if attempt + 1 < ATTEMPTS => std::thread::sleep(PAUSE),
+            Err(_) => return None,
+        }
+    }
+    None
 }
 
 fn is_staging(name: &str) -> bool {
@@ -88,6 +98,10 @@ fn named(path: &Path) -> Option<Leftover> {
     known(Some(original), must_return)
 }
 
+pub fn is_leftover_name(path: &Path) -> bool {
+    named(path).is_some()
+}
+
 pub fn leftover(path: &Path) -> Option<Leftover> {
     let found = named(path)?;
     hold(path)?;
@@ -95,6 +109,7 @@ pub fn leftover(path: &Path) -> Option<Leftover> {
 }
 
 fn claimed(path: &Path) -> Result<(Leftover, File)> {
+    lstat(path).at(path)?;
     named(path)
         .and_then(|found| Some((found, hold(path)?)))
         .ok_or_else(|| {
@@ -124,18 +139,12 @@ pub fn clear_leftovers(
     Ok(engine.outcome)
 }
 
-pub fn put_back(path: &Path) -> Result<(PathBuf, Change)> {
+pub fn put_back(path: &Path) -> Result<PathBuf> {
     let (found, _lock) = claimed(path)?;
     let original = found
         .original
         .filter(|_| found.must_return)
         .ok_or_else(|| Error::Invalid("There is nothing to put back".into()))?;
     relocated(path, &original)?;
-    Ok((
-        original.clone(),
-        Change::Moved {
-            from: path.to_path_buf(),
-            to: original,
-        },
-    ))
+    Ok(original)
 }

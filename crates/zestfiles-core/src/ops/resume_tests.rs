@@ -2,7 +2,7 @@ use super::names::exists;
 use super::*;
 use std::cell::{Cell, RefCell};
 use std::io::{BufRead, BufReader};
-use std::os::unix::fs::{MetadataExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
 use std::process::{Command, Stdio};
 use tempfile::{TempDir, tempdir};
@@ -194,6 +194,29 @@ fn outcome_bytes(copy: &Path) -> u64 {
 }
 
 #[test]
+fn a_read_only_folder_goes_on_and_equal_links_are_not_asked_about() {
+    let world = world(150);
+    symlink("0001", world.source.join("link")).unwrap();
+    let late = world.block("rest");
+    let mode = |path: &Path, mode| fs::set_permissions(path, fs::Permissions::from_mode(mode));
+    mode(&world.source, 0o555).unwrap();
+    let outcome = world.copy(&answers(OnFailure::Cancel, true));
+    let copy = world.to.join("album");
+    assert!(exists(&copy.join("link")) && !exists(&copy.join("rest")));
+    mode(&world.source, 0o755).unwrap();
+    fs::remove_file(&late).unwrap();
+    fs::write(&late, "late").unwrap();
+    mode(&world.source, 0o555).unwrap();
+    let quiet = answers(OnFailure::Cancel, false);
+    let outcome = world.go_on(&outcome.again, &quiet);
+    assert!(quiet.conflicts.borrow().is_empty() && quiet.failures.borrow().is_empty());
+    assert!(!outcome.cancelled && exists(&copy.join("rest")));
+    assert_eq!(fs::metadata(&copy).unwrap().mode() & 0o777, 0o555);
+    mode(&world.source, 0o755).unwrap();
+    mode(&copy, 0o755).unwrap();
+}
+
+#[test]
 fn a_stopped_folder_copy_can_be_removed() {
     let world = world(150);
     world.block("inner/block");
@@ -382,7 +405,7 @@ fn leftovers_are_removed_and_the_only_copy_is_put_back() {
     assert_eq!(outcome.failed.len(), 2);
     assert!(!exists(&part) && exists(&old) && exists(&mine));
     assert!(put_back(&mine).is_err());
-    let (back, _) = put_back(&old).unwrap();
+    let back = put_back(&old).unwrap();
     assert_eq!(back, folder.join("b"));
     assert_eq!(fs::read_to_string(back.join("file")).unwrap(), "only");
 }

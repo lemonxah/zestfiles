@@ -3,6 +3,7 @@ use super::frame::{Frame, frame, labelled, problem_maybe, title_letters, unit};
 use super::shorten::{brief, plain, shortened};
 use crate::app::App;
 use crate::app::dialog::DialogMessage;
+use crate::app::effect::JobSpec;
 use crate::app::ids;
 use crate::app::message::{DropAction, Message};
 use crate::app::questions::Asking;
@@ -104,6 +105,13 @@ pub fn view<'a>(app: &'a App, asking: &'a Asking) -> Element<'a> {
             total,
             again,
         } => no_trash(app, asking, paths, *total, *again),
+        Question::Partial {
+            path,
+            items,
+            total,
+            bytes,
+            ..
+        } => partial(app, path, (*items, *total), *bytes),
     }
 }
 
@@ -114,7 +122,10 @@ fn room<'a>(app: &'a App, asking: &Asking, folder: &Path, needed: u64, free: u64
         job.id == asking.job
             && matches!(
                 job.spec,
-                crate::app::effect::JobSpec::Transfer {
+                JobSpec::Transfer {
+                    action: DropAction::Move,
+                    ..
+                } | JobSpec::GoOn {
                     action: DropAction::Move,
                     ..
                 }
@@ -288,4 +299,26 @@ fn no_trash<'a>(
             reply(Reply::Delete),
         )
         .view(app)
+}
+
+fn partial<'a>(app: &'a App, path: &Path, (done, total): (u64, u64), bytes: u64) -> Element<'a> {
+    let name = brief(&display_name(path), title_letters(app));
+    frame(
+        format!("Keep the unfinished copy of “{name}”?"),
+        460.0 * unit(app.style),
+    )
+    .part(kit::wrapped(
+        app.style,
+        format!(
+            "{done} of {total} items were copied, {}.",
+            format::size(bytes, app.config.view.units)
+        ),
+    ))
+    .part(kit::wrapped(
+        app.style,
+        "If it is kept, copying the folder to the same place again and choosing Merge copies only what is missing.",
+    ))
+    .button(app, "Remove", Look::Outlined, reply(Reply::Delete))
+    .button(app, "Keep", Look::Primary, reply(Reply::Keep))
+    .view(app)
 }

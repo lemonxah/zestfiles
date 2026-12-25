@@ -4,8 +4,8 @@ use crate::ops::{Again, Question, Reply, Transfer};
 use crate::undo::Change;
 use crate::{Error, Result};
 use std::collections::HashMap;
-use std::fs::File;
-use std::os::unix::fs::{FileExt, MetadataExt};
+use std::fs::{File, Permissions};
+use std::os::unix::fs::{FileExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 const ITEMS: u64 = 100;
@@ -65,9 +65,14 @@ fn has_same_ends(source: &Path, target: &Path, size: u64) -> Result<bool> {
 
 impl Engine<'_> {
     pub(super) fn is_there(&self, source: (&Path, &Metadata), target: (&Path, &Metadata)) -> bool {
-        self.kind == Transfer::Copy
-            && self.merging > 0
-            && is_alike(source.1, target.1, self.checks.has_coarse_times())
+        if self.kind != Transfer::Copy || self.merging == 0 {
+            return false;
+        }
+        if source.1.is_symlink() && target.1.is_symlink() {
+            return std::fs::read_link(source.0)
+                .is_ok_and(|link| std::fs::read_link(target.0).is_ok_and(|other| link == other));
+        }
+        is_alike(source.1, target.1, self.checks.has_coarse_times())
             && has_same_ends(source.0, target.0, source.1.len()).unwrap_or(false)
     }
 
@@ -138,6 +143,8 @@ impl Engine<'_> {
         if self.keeps_part() {
             part.keep();
             files::copy_attributes(source, metadata, target, false);
+            let open = Permissions::from_mode(metadata.mode() & 0o777 | 0o700);
+            let _ = std::fs::set_permissions(target, open);
         }
     }
 

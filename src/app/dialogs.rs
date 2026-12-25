@@ -5,7 +5,7 @@ use super::dialog::{
 use super::effect::{Answer, Effect, JobSpec};
 use super::files::refresh_rename;
 use super::message::{DropAction, JobId, JobMessage, Message, OpenIn};
-use super::questions::belongs;
+use super::questions::{asks_in_vain, belongs};
 use super::{App, ToastKind, ids, keys};
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
@@ -17,7 +17,7 @@ use zestfiles_core::format::DateStyle;
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::{self, Input, Location};
 use zestfiles_core::network::{Credentials, Server};
-use zestfiles_core::ops::{Conflict, Decision, OnFailure, Reply, Resolution};
+use zestfiles_core::ops::{Conflict, Decision, OnFailure, Resolution};
 
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
@@ -34,7 +34,7 @@ impl App {
             Some(Dialog::Failure { job, .. }) => {
                 self.answer(job, Answer::Recovery(OnFailure::Cancel));
             }
-            Some(Dialog::Question(asking)) => self.reply_to(asking.job, Reply::Cancel, true),
+            Some(Dialog::Question(asking)) => self.reply_to(asking.job, asking.escape(), true),
             Some(Dialog::Properties(_) | Dialog::Connect(_)) => self.dialog_control.cancel(),
             Some(Dialog::Preferences(mut preferences)) => {
                 if preferences.recording.take().is_some()
@@ -659,6 +659,7 @@ impl App {
                         self.start_job(JobSpec::EmptyTrash);
                     }
                     Confirm::Close { .. } => self.keep_running(),
+                    Confirm::Leftovers(paths) => self.remove_leftovers(paths),
                 }
             }
             Dialog::New(new) => {
@@ -978,6 +979,10 @@ impl App {
             return;
         };
         let job = &mut self.jobs[position];
+        if job.control.is_cancelled() && asks_in_vain(&message, self.leaving.stopping.is_some()) {
+            job.answer(Answer::Recovery(OnFailure::Cancel));
+            return;
+        }
         match message {
             JobMessage::Progress(progress) => job.update(progress, now),
             JobMessage::Conflict(conflict) => {

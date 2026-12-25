@@ -2,7 +2,7 @@ use super::dialog::{Connect, Dialog, DialogMessage, Password, PasswordFor};
 use super::effect::{DISKS, Effect, JobSpec, MOUNTS};
 use super::jobs::Job;
 use super::message::{Failure, FailureKind, JobDone, Loaded, Message, PaneId};
-use super::{App, Thumb, ToastKind, ids};
+use super::{App, Thumb, ToastKind, again, ids};
 use crate::ui::icons::Icons;
 use crate::ui::style::Style;
 use std::collections::HashSet;
@@ -59,22 +59,22 @@ impl App {
 
     pub(super) fn job_done(&mut self, job: Job, done: JobDone) {
         let mut folders = touched(&done.changes);
-        match &job.spec {
-            JobSpec::Transfer {
-                sources, folder, ..
-            } => {
-                folders.insert(folder.clone());
-                folders.extend(
-                    sources
-                        .iter()
-                        .filter_map(|path| path.parent().map(Path::to_path_buf)),
-                );
-            }
-            JobSpec::Trash(paths) | JobSpec::Delete(paths) => folders.extend(
-                paths
+        let again = again::offer(&job, &done);
+        if let Some((sources, folder)) = job.spec.copied() {
+            folders.insert(folder.to_path_buf());
+            folders.extend(
+                sources
                     .iter()
                     .filter_map(|path| path.parent().map(Path::to_path_buf)),
-            ),
+            );
+        }
+        match &job.spec {
+            JobSpec::Trash(paths) | JobSpec::Delete(paths) | JobSpec::Leftovers(paths) => folders
+                .extend(
+                    paths
+                        .iter()
+                        .filter_map(|path| path.parent().map(Path::to_path_buf)),
+                ),
             JobSpec::Undo(record) | JobSpec::Redo(record) => {
                 folders.extend(touched(&record.changes));
             }
@@ -155,7 +155,8 @@ impl App {
             }
             (_, Some(_)) => self.toast(ToastKind::Info, format!("{} was cancelled", job.title)),
             _ if done.cancelled => {
-                self.toast(ToastKind::Info, format!("{} was cancelled", job.title));
+                let text = format!("{} was cancelled", job.title);
+                self.toast_offer(ToastKind::Info, text, again);
             }
             _ if failures > 0 => {
                 let (path, text) = &done.failed[0];
@@ -164,7 +165,7 @@ impl App {
                 } else {
                     format!("{} failed. First: {text}", count(failures, "item", "items"))
                 };
-                self.toast(ToastKind::Error, text);
+                self.toast_offer(ToastKind::Error, text, again);
             }
             _ if done.unwritten => self.toast(
                 ToastKind::Info,
