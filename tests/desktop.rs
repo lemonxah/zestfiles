@@ -520,3 +520,72 @@ fn the_icon_is_readable_at_every_size() {
         }
     }
 }
+
+#[test]
+fn packages_have_the_same_files_and_both_services() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let build = Path::new(env!("CARGO_BIN_EXE_zestfiles")).parent().unwrap();
+    output(
+        Command::new(root.join("pkg/stage.sh"))
+            .arg(folder.path())
+            .arg(build)
+            .arg("/opt/zest"),
+    );
+    assert_eq!(
+        files(folder.path()),
+        [
+            "bin/zestfiles",
+            "share/applications/zestfiles.desktop",
+            "share/bash-completion/completions/zestfiles",
+            "share/dbus-1/services/org.freedesktop.impl.portal.desktop.zestfiles.service",
+            "share/fish/vendor_completions.d/zestfiles.fish",
+            "share/icons/hicolor/scalable/apps/zestfiles.svg",
+            "share/xdg-desktop-portal/portals/zestfiles.portal",
+            "share/zestfiles/zestfiles.FileManager1.service",
+            "share/zestfiles/zestfiles.zsh",
+        ]
+    );
+    let read = |name: &str| std::fs::read_to_string(folder.path().join(name)).unwrap();
+    let portal = groups(&read(
+        "share/dbus-1/services/org.freedesktop.impl.portal.desktop.zestfiles.service",
+    ));
+    assert_eq!(
+        portal["D-BUS Service"]["Exec"],
+        "/opt/zest/bin/zestfiles --portal"
+    );
+    let service = groups(&read("share/zestfiles/zestfiles.FileManager1.service"));
+    assert_eq!(
+        service["D-BUS Service"]["Exec"],
+        "/opt/zest/bin/zestfiles --service"
+    );
+    let entry = groups(&read("share/applications/zestfiles.desktop"));
+    assert_eq!(entry["Desktop Entry"]["Exec"], "zestfiles %U");
+}
+
+#[test]
+fn packages_have_the_version_of_the_program() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read = |name: &str| std::fs::read_to_string(root.join(name)).unwrap();
+    let version = env!("CARGO_PKG_VERSION");
+    let arch = read("pkg/arch/zestfiles/PKGBUILD");
+    assert!(arch.contains(&format!("\npkgver={}\n", version.replace('-', ""))));
+    assert!(arch.contains(&format!("\n_tag=v{version}\n")));
+    let fedora = read("pkg/rpm/zestfiles.spec");
+    let line = fedora
+        .lines()
+        .find_map(|line| line.strip_prefix("Version:"))
+        .unwrap();
+    assert_eq!(line.trim(), version.replace('-', "~"));
+    let rust = env!("CARGO_PKG_RUST_VERSION");
+    assert!(fedora.contains(&format!("BuildRequires:  rust >= {rust}\n")));
+    let shared = |text: &str| -> Vec<String> {
+        let start = text.find("depends=(").unwrap();
+        let end = text.find("makedepends=(").unwrap();
+        text[start..end].lines().map(str::to_string).collect()
+    };
+    assert_eq!(
+        shared(&arch),
+        shared(&read("pkg/arch/zestfiles-git/PKGBUILD"))
+    );
+}

@@ -81,3 +81,11 @@ uninstall: uninstall-service uninstall-portal
     @rmdir {{ share }}/zestfiles 2> /dev/null || true
     @if test -z {{ quote(destdir) }} && command -v update-desktop-database > /dev/null && test -d {{ share }}/applications; then update-desktop-database -q {{ share }}/applications; fi
     @echo "Uninstalled {{ program }}"
+
+[doc("Release a version: just release [--alpha | --beta] [VERSION] [--dry-run]")]
+release *args:
+    @pkg/release.sh {{ args }}
+
+[doc("Push the released version to the AUR, which just release already does for stable versions: just aur [--build] [--no-push]")]
+aur *args:
+    @pkg/arch/release-aur.sh {{ args }}

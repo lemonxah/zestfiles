@@ -1,0 +1,7 @@
+ARG BASE=fedora:latest
+FROM ${BASE}
+
+COPY zestfiles.spec /tmp/
+RUN dnf -y install rpm-build 'dnf-command(builddep)' \
+    && dnf -y builddep /tmp/zestfiles.spec \
+    && dnf clean all
