@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
 use zestfiles::app::effect::Effect;
 use zestfiles::app::menu::MenuEntry;
-use zestfiles::app::message::{DragMessage, DropAction, DropZone, Message, OpenIn, PaneMessage};
+use zestfiles::app::message::{
+    DragMessage, DropAction, DropZone, Message, OpenIn, PaneMessage, TabMessage,
+};
 use zestfiles::app::toolbar::commands;
 use zestfiles::app::{TABS_HEIGHT, TOOLBAR_HEIGHT, ids};
 use zestfiles::shell;
@@ -1163,6 +1165,22 @@ fn a_right_click_on_a_tab_opens_its_menu() {
     assert_eq!(screen.app.menu.as_ref().unwrap().position, point);
     screen.choose("Close other tabs");
     assert_eq!(titles(&screen), ["Music"]);
+}
+
+#[test]
+fn the_active_tab_stays_when_others_are_closed_or_moved() {
+    let mut screen = with_tabs(&["Documents", "Music", "Pictures"]);
+    screen.send(Message::Tab(TabMessage::Select(1)));
+    screen.send(Message::Tab(TabMessage::Move { from: 0, to: 2 }));
+    assert_eq!(titles(&screen), ["Music", "Pictures", "Documents"]);
+    assert_eq!(here(&screen), screen.path("Music"));
+    screen.send(Message::Tab(TabMessage::Move { from: 2, to: 0 }));
+    assert_eq!(here(&screen), screen.path("Music"));
+    screen.send(Message::Tab(TabMessage::Close(0)));
+    assert_eq!(titles(&screen), ["Music", "Pictures"]);
+    assert_eq!(here(&screen), screen.path("Music"));
+    screen.send(Message::Tab(TabMessage::Close(1)));
+    assert_eq!(here(&screen), screen.path("Music"));
 }
 
 #[test]

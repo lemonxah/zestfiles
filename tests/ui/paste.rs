@@ -686,6 +686,29 @@ fn copies_go_to_the_last_targets_bookmarks_and_drives() {
 }
 
 #[test]
+fn files_of_a_read_only_folder_are_only_copied_to_known_targets() {
+    let mut screen = Screen::new();
+    screen.app.session.remember_target(screen.path("Music"));
+    let to_music = |screen: &Screen, submenu: &str| match entry(screen, submenu) {
+        Some(MenuEntry::Submenu { entries, .. }) => entries
+            .iter()
+            .find_map(|entry| match entry {
+                MenuEntry::Item { label, enabled, .. } if label == "Music" => Some(*enabled),
+                _ => None,
+            })
+            .expect("the target"),
+        other => panic!("{submenu}: {other:?}"),
+    };
+    screen.menu_on("alpha.txt");
+    assert!(to_music(&screen, "Copy to") && to_music(&screen, "Move to"));
+    screen.key("escape");
+    screen.app.pane_mut().writable = false;
+    screen.menu_on("alpha.txt");
+    assert!(to_music(&screen, "Copy to"));
+    assert!(!to_music(&screen, "Move to"));
+}
+
+#[test]
 fn a_target_in_the_menu_moves_and_can_be_undone() {
     let mut screen = Screen::new();
     let music = screen.path("Music");

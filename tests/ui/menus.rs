@@ -117,8 +117,10 @@ fn only_archives_can_be_extracted() {
         enabled(&screen, "Extract each to its own folder"),
         Some(true)
     );
-    select_and_open_menu(&mut screen, &["bundle.zip", "alpha.txt"]);
-    assert_eq!(enabled(&screen, "Extract here"), None);
+    for other in ["alpha.txt", "gamma.md"] {
+        select_and_open_menu(&mut screen, &["bundle.zip", other]);
+        assert_eq!(enabled(&screen, "Extract here"), None, "{other}");
+    }
     select_and_open_menu(&mut screen, &["alpha.txt"]);
     assert_eq!(enabled(&screen, "Extract here"), None);
     select_and_open_menu(&mut screen, &["Documents"]);

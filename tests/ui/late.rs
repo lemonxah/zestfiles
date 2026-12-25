@@ -2,9 +2,9 @@ use crate::drives::server::Network;
 use crate::paste::holds;
 use crate::support::{Screen, plain, sample, write};
 use crate::tree::{details, nested, toggle};
-use iced::Point;
 use iced::mouse::Button;
 use iced::widget::Id;
+use iced::{Point, Vector};
 use iced_test::selector::Candidate;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,8 +14,8 @@ use zestfiles::app::dialog::{Confirm, Dialog};
 use zestfiles::app::effect::{Effect, JobSpec};
 use zestfiles::app::finder::FinderMessage;
 use zestfiles::app::message::{
-    DropAction, Listing, Loaded, Message, OpenIn, PaneMessage, SidebarItem, SidebarMessage,
-    TabMessage,
+    DropAction, DropZone, Listing, Loaded, Message, OpenIn, PaneMessage, SidebarItem,
+    SidebarMessage, TabMessage,
 };
 use zestfiles::app::outside::System;
 use zestfiles::app::{Start, Thumb, ids};
@@ -228,6 +228,56 @@ fn going_back_without_a_way_does_not_stop_the_start() {
         network.answer();
         screen.settle();
         assert_eq!(screen.names(), ["letter.txt", "notes.md"], "{command:?}");
+    }
+}
+
+#[test]
+fn a_tab_that_waits_for_its_place_is_not_read_before() {
+    let network = Arc::new(Network::default());
+    let mut screen = slow_start(&network, &["Documents"]);
+    let generation = screen.app.pane().generation;
+    screen.app.load(screen.app.pane().id);
+    screen.pump();
+    assert_eq!(screen.app.pane().generation, generation);
+    network.answer();
+    screen.settle();
+    assert_eq!(screen.names(), ["letter.txt", "notes.md"]);
+}
+
+#[test]
+fn a_changed_picture_of_the_same_size_gets_a_new_thumbnail() {
+    let mut screen = Screen::new();
+    let [changed, same] = ["alpha.txt", "beta.txt"].map(|name| screen.path(name));
+    for path in [&changed, &same] {
+        screen.app.thumbs.insert(path.clone(), Thumb::Missing);
+    }
+    let mut news = screen.app.pane().entries.clone();
+    let entry = news.iter_mut().find(|entry| entry.path == changed);
+    entry.unwrap().modified = Some(std::time::UNIX_EPOCH);
+    let (id, generation) = (screen.app.pane().id, screen.app.pane().generation);
+    let listing = Box::new(Listing {
+        entries: news,
+        trashed: Vec::new(),
+        usage: None,
+        writable: true,
+    });
+    screen.app.handle(Message::Pane(
+        id,
+        PaneMessage::Listed(generation, Ok(listing)),
+    ));
+    assert!(!screen.app.thumbs.contains_key(&changed));
+    assert!(screen.app.thumbs.contains_key(&same));
+}
+
+#[test]
+fn going_back_without_a_way_keeps_the_listing() {
+    let mut screen = Screen::new();
+    screen.select(&["alpha.txt", "beta.txt"]);
+    let generation = screen.app.pane().generation;
+    for command in [Command::Back, Command::Forward] {
+        screen.command(command);
+        assert_eq!(screen.selected(), ["alpha.txt", "beta.txt"], "{command:?}");
+        assert_eq!(screen.app.pane().generation, generation, "{command:?}");
     }
 }
 
@@ -512,31 +562,41 @@ fn files_of_an_inner_level_are_selected_when_it_answers_first() {
 #[test]
 fn files_of_the_trash_are_dragged_out_but_not_onto_the_trash() {
     let mut screen = Screen::new();
-    screen.select(&["alpha.txt"]);
+    screen.select(&["alpha.txt", "beta.txt"]);
     screen.command(Command::Trash);
     screen.send(Message::Go(OpenIn::Here, Location::Trash));
-    let file = screen.app.pane().entries[0].path.clone();
-    let from = screen.file_point("alpha.txt");
-    let to = screen.empty_point();
-    screen.move_to(from);
-    screen.press(Button::Left);
-    screen.move_to(to);
-    screen.release(Button::Left);
-    assert!(screen.app.dialogs.is_empty(), "{:?}", screen.app.dialogs);
-    assert_eq!(screen.names(), ["alpha.txt"]);
+    let empty = screen.empty_point();
+    let trash = screen.zone(&DropZone::Trash).center();
+    for (name, to) in [("alpha.txt", empty), ("beta.txt", trash)] {
+        let from = screen.file_point(name);
+        screen.move_to(from);
+        screen.press(Button::Left);
+        screen.move_to(to);
+        screen.move_to(to + Vector::new(2.0, 0.0));
+        let drag = screen.app.drag.as_ref().expect("a drag");
+        let zone = drag.over.as_ref().map(|target| &target.zone);
+        assert_eq!((zone, drag.action), (Some(&DropZone::Trash), None));
+        screen.release(Button::Left);
+        assert!(screen.app.dialogs.is_empty(), "{:?}", screen.app.dialogs);
+    }
+    let mut names = screen.names();
+    names.sort();
+    assert_eq!(names, ["alpha.txt", "beta.txt"]);
     let jobs = screen.performed.iter();
     let jobs = jobs.filter(|effect| matches!(effect, Effect::Job { .. }));
     assert_eq!(jobs.count(), 1);
 
+    let entries = &screen.app.pane().entries;
+    let sources = entries.iter().map(|entry| entry.path.clone()).collect();
     let documents = screen.path("Documents");
     screen.app.start_job(JobSpec::Transfer {
         action: DropAction::Move,
-        sources: vec![file],
+        sources,
         folder: documents.clone(),
     });
     screen.pump();
     screen.settle();
-    assert!(documents.join("alpha.txt").exists());
+    assert!(documents.join("alpha.txt").exists() && documents.join("beta.txt").exists());
     assert!(screen.app.env.trash.is_empty());
 }
 

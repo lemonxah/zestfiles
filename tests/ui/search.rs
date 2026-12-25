@@ -6,8 +6,9 @@ use std::process::{Command as Process, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 use zestfiles::app::dialog::Dialog;
 use zestfiles::app::effect::Effect;
+use zestfiles::app::finder::FinderMessage;
 use zestfiles::app::ids;
-use zestfiles::app::message::{DropZone, Message, OpenIn, SidebarMessage};
+use zestfiles::app::message::{DropZone, Message, OpenIn, PaneMessage, SidebarMessage};
 use zestfiles::app::pane::{Period, SearchForm};
 use zestfiles_core::config::{Config, ViewMode};
 use zestfiles_core::keymap::Command;
@@ -242,6 +243,36 @@ fn everywhere_reads_the_disks_when_the_index_does_not_work() {
     choose_scope(&mut screen, 2);
     assert_eq!(found(&screen), everything);
     assert!(screen.shows_part("plocate does not work: cannot read the database"));
+}
+
+#[test]
+fn a_search_elsewhere_says_nothing_about_the_folder_behind_it() {
+    let mut screen = searched(machine, "report");
+    choose_scope(&mut screen, 2);
+    let pane = screen.app.pane();
+    let (id, generation) = (pane.id, pane.generation);
+    let place = FinderMessage::Place(generation, false);
+    screen.send(Message::Pane(id, PaneMessage::Finder(place)));
+    assert!(screen.app.pane().writable);
+}
+
+#[test]
+fn a_search_waits_for_the_next_letter_and_stops_the_one_before() {
+    let mut screen = searched(sample, "alph");
+    let last = |screen: &Screen| {
+        let mut effects = screen.performed.iter().rev();
+        effects.find_map(|effect| match effect {
+            Effect::Search { delay, control, .. } => Some((*delay, control.clone())),
+            _ => None,
+        })
+    };
+    let (delay, before) = last(&screen).expect("a search");
+    assert!(delay >= Duration::from_millis(100));
+    assert!(!before.is_cancelled());
+    screen.write("a");
+    assert!(before.is_cancelled());
+    assert!(!last(&screen).expect("a search").1.is_cancelled());
+    assert_eq!(found(&screen), ["alpha.txt"]);
 }
 
 #[test]

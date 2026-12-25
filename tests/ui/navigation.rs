@@ -99,6 +99,24 @@ fn a_missing_address_is_reported_and_stays() {
 }
 
 #[test]
+fn views_of_folders_are_only_remembered_when_wanted() {
+    for wanted in [false, true] {
+        let mut config = plain();
+        config.behaviour.remember_folders = wanted;
+        let mut screen = Screen::with(config, sample);
+        let before = screen.app.pane().mode;
+        screen.go(screen.path("Music"));
+        screen.command(Command::CompactView);
+        assert_ne!(screen.app.pane().mode, before);
+        screen.go(screen.home());
+        screen.go(screen.path("Music"));
+        assert_eq!(screen.app.pane().mode != before, wanted);
+        let music = screen.path("Music");
+        assert_eq!(screen.app.session.folder(&music).is_some(), wanted);
+    }
+}
+
+#[test]
 fn a_deleted_folder_shows_an_error() {
     let mut screen = Screen::new();
     screen.go(screen.path("Music"));
