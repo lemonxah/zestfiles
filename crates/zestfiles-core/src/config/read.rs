@@ -3,10 +3,9 @@ use super::{
     Interface, OPACITY, PREVIEW_WIDTH, RADIUS, SCALE, SIDEBAR_WIDTH, View,
 };
 use crate::actions::Action;
-use crate::format::DateStyle;
+use crate::format::{DateStyle, is_date_format};
 use crate::network::Server;
 use crate::view::Sort;
-use chrono::format::{Item, StrftimeItems};
 use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
 use std::fmt::Display;
@@ -265,9 +264,7 @@ fn choices<T: DeserializeOwned + PartialEq>(value: Value, notes: &mut Notes) -> 
 
 fn date_style(value: Value, notes: &mut Notes) -> Option<DateStyle> {
     match value.try_into() {
-        Ok(DateStyle::Custom(format))
-            if StrftimeItems::new(&format).any(|item| matches!(item, Item::Error)) =>
-        {
+        Ok(DateStyle::Custom(format)) if !is_date_format(&format) => {
             notes.say(format!("\"{format}\" is not a date format"));
             None
         }

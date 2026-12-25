@@ -29,6 +29,10 @@ pub fn dialog_secret() -> Id {
     Id::new("dialog-secret")
 }
 
+pub fn setting(name: &str) -> Id {
+    Id::from(format!("setting:{name}"))
+}
+
 pub fn zone(zone: &DropZone) -> Id {
     use std::fmt::Write;
     use std::os::unix::ffi::OsStrExt;

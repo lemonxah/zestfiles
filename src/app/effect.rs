@@ -1,4 +1,4 @@
-use crate::app::dialog::DialogMessage;
+use crate::app::dialog::{DialogMessage, Facts, ModeChange};
 use crate::app::message::{
     DropAction, DropZone, Failure, Generation, JobDone, JobId, JobMessage, Listing, Loaded,
     Message, OpenIn, PaneId, PaneMessage,
@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use zestfiles_core::actions::Action;
 use zestfiles_core::apps::Apps;
 use zestfiles_core::archive::{self, Compression, Destination};
@@ -32,8 +32,8 @@ use zestfiles_core::trash::{Trash, TrashItem};
 use zestfiles_core::undo::{self, Record};
 use zestfiles_core::watch::Watcher;
 use zestfiles_core::{
-    Control, Entry, Error, Progress, actions, apps, entry, icons, preview, process, properties,
-    tags, theme, vcs,
+    Control, Entry, Error, Kind, Progress, actions, apps, entry, icons, preview, process,
+    properties, tags, theme, vcs,
 };
 
 #[derive(Clone, Debug)]
@@ -64,12 +64,7 @@ pub enum JobSpec {
         name: String,
         sources: Vec<PathBuf>,
     },
-    Mode {
-        paths: Vec<PathBuf>,
-        files: Option<u32>,
-        folders: Option<u32>,
-        recursive: bool,
-    },
+    Mode(Vec<ModeChange>),
     Undo(Box<Record>),
     Redo(Box<Record>),
 }
@@ -226,6 +221,7 @@ pub enum Effect {
     ListFolders(PathBuf, bool),
     Totals(Vec<PathBuf>, Control),
     Details(Box<Entry>, Control),
+    Facts(Vec<Entry>, Control),
     Checksums(PathBuf, Control),
     ToggleTag(Vec<PathBuf>, String),
     PreferencesLists,
@@ -281,6 +277,56 @@ impl Env {
 pub type Emit = Arc<dyn Fn(Message) + Send + Sync>;
 
 #[derive(Default)]
+struct SaveQueue {
+    next: Option<(Box<Config>, Instant)>,
+    running: bool,
+}
+
+#[derive(Default)]
+struct Saver {
+    queue: Mutex<SaveQueue>,
+    changed: Condvar,
+    writing: Mutex<()>,
+}
+
+impl Saver {
+    fn write(&self, file: &Path, emit: &Emit) {
+        let _writing = lock(&self.writing);
+        let next = lock(&self.queue).next.take();
+        if let Some((config, _)) = next {
+            let result = config::save(file, &config).map_err(Failure::from);
+            emit(Message::Loaded(Loaded::ConfigSaved(config, result)));
+        }
+    }
+
+    fn work(&self, file: &Path, emit: &Emit) {
+        loop {
+            let mut queue = lock(&self.queue);
+            let Some((_, due)) = &queue.next else {
+                queue.running = false;
+                return;
+            };
+            let left = due.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                drop(queue);
+                self.write(file, emit);
+            } else {
+                drop(self.changed.wait_timeout(queue, left));
+            }
+        }
+    }
+
+    fn load(&self, file: &Path, emit: &Emit) {
+        let _writing = lock(&self.writing);
+        emit(Message::Loaded(Loaded::Config(
+            config::load(file)
+                .map(|(config, warnings)| (Box::new(config), warnings))
+                .map_err(Failure::from),
+        )));
+    }
+}
+
+#[derive(Default)]
 struct ThumbQueue {
     waiting: Mutex<(VecDeque<(Entry, thumbs::Size)>, usize)>,
 }
@@ -291,6 +337,8 @@ pub struct Runtime {
     pending: Arc<(Mutex<usize>, Condvar)>,
     watcher: Arc<Mutex<Option<Watcher>>>,
     thumbs: Arc<ThumbQueue>,
+    saver: Arc<Saver>,
+    pub save_delay: Duration,
 }
 
 struct Pending(Arc<(Mutex<usize>, Condvar)>);
@@ -303,6 +351,7 @@ impl Drop for Pending {
 }
 
 const THUMB_WORKERS: usize = 6;
+const SAVE_DELAY: Duration = Duration::from_millis(400);
 pub const MOUNTS: &str = "/proc/self/mountinfo";
 pub const DISKS: &str = "/dev/disk/by-uuid";
 
@@ -322,11 +371,17 @@ impl Runtime {
             }
         }
         Self {
+            save_delay: if env.system {
+                SAVE_DELAY
+            } else {
+                Duration::ZERO
+            },
             env,
             emit,
             pending: Arc::default(),
             watcher: Arc::new(Mutex::new(watcher)),
             thumbs: Arc::default(),
+            saver: Arc::default(),
         }
     }
 
@@ -363,6 +418,11 @@ impl Runtime {
                 let watcher = self.watcher.clone();
                 self.background(move || watch(&watcher, &paths));
             }
+            Effect::SaveConfig(config) => self.save_config(config),
+            Effect::LoadConfig => {
+                let (saver, env, emit) = self.saving();
+                self.background(move || saver.load(&env.config_file, &emit));
+            }
             effect => {
                 let env = self.env.clone();
                 let emit = self.emit.clone();
@@ -370,6 +430,26 @@ impl Runtime {
                 self.background(move || work(effect, &env, &emit, &watcher));
             }
         }
+    }
+
+    fn saving(&self) -> (Arc<Saver>, Arc<Env>, Emit) {
+        (self.saver.clone(), self.env.clone(), self.emit.clone())
+    }
+
+    fn save_config(&self, config: Box<Config>) {
+        let mut queue = lock(&self.saver.queue);
+        queue.next = Some((config, Instant::now() + self.save_delay));
+        if std::mem::replace(&mut queue.running, true) {
+            return;
+        }
+        drop(queue);
+        let (saver, env, emit) = self.saving();
+        self.background(move || saver.work(&env.config_file, &emit));
+    }
+
+    pub fn finish(&self) {
+        self.saver.write(&self.env.config_file, &self.emit);
+        self.saver.changed.notify_all();
     }
 
     fn thumbnails(&self, wanted: Vec<(Entry, thumbs::Size)>) {
@@ -683,18 +763,28 @@ fn job(id: JobId, spec: JobSpec, control: &Control, answers: &Answers, env: &Env
         } => finish(ops::folder_from_selection(
             &parent, &name, &sources, control, &observer,
         )),
-        JobSpec::Mode {
-            paths,
-            files,
-            folders,
-            recursive,
-        } => match properties::set_mode(&paths, files, folders, recursive, control) {
-            Ok(changes) => JobDone {
-                changes,
-                ..empty_done()
-            },
-            Err(error) => failed(error),
-        },
+        JobSpec::Mode(wanted) => {
+            let mut done = empty_done();
+            for ModeChange {
+                paths,
+                mode,
+                inside,
+            } in wanted
+            {
+                let files = if inside { mode & 0o666 } else { mode };
+                match properties::set_mode(&paths, Some(files), Some(mode), inside, control) {
+                    Ok(changes) => done.changes.extend(changes),
+                    Err(error) => {
+                        done = JobDone {
+                            changes: done.changes,
+                            ..failed(error)
+                        };
+                        break;
+                    }
+                }
+            }
+            done
+        }
         JobSpec::Undo(record) => revert(undo::undo_with(&env.trash, *record, control)),
         JobSpec::Redo(record) => revert(undo::redo_with(&env.trash, *record, control)),
     };
@@ -768,7 +858,9 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         | Effect::AcceptDrop(_)
         | Effect::Exit
         | Effect::Watch(_)
-        | Effect::Thumbnails(_) => {}
+        | Effect::Thumbnails(_)
+        | Effect::LoadConfig
+        | Effect::SaveConfig(_) => {}
         Effect::List {
             pane,
             generation,
@@ -1033,12 +1125,6 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
                 *lock(&env.clipboard) = None;
             }
         }
-        Effect::LoadConfig => loaded(Loaded::Config(
-            config::load(&env.config_file)
-                .map(|(config, warnings)| (Box::new(config), warnings))
-                .map_err(Failure::from),
-        )),
-        Effect::SaveConfig(config) => saved(config::save(&env.config_file, &config)),
         Effect::LoadTheme(name) => {
             let (theme, warning) = theme::load_or_default(&name, &env.themes);
             loaded(Loaded::Theme(Box::new(theme), warning));
@@ -1195,6 +1281,18 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
                 )));
             }
         }
+        Effect::Facts(entries, control) => {
+            let Some(first) = entries.first() else {
+                return;
+            };
+            let facts = facts(&entries, first);
+            if !control.is_cancelled() {
+                emit(Message::Dialog(DialogMessage::Facts(
+                    first.path.clone(),
+                    Box::new(facts),
+                )));
+            }
+        }
         Effect::Checksums(path, control) => {
             let report =
                 |fraction| emit(Message::Dialog(DialogMessage::ChecksumProgress(fraction)));
@@ -1215,7 +1313,14 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
             }
         }
         Effect::PreferencesLists => emit(Message::Dialog(DialogMessage::PreferencesLists {
-            themes: theme::available(&env.themes),
+            themes: theme::available(&env.themes)
+                .into_iter()
+                .map(|name| {
+                    let theme = theme::load(&name, &env.themes).ok();
+                    (name, theme)
+                })
+                .collect(),
+            fonts: if env.system { fonts() } else { Vec::new() },
             icon_themes: if env.system {
                 icons::installed()
             } else {
@@ -1241,6 +1346,38 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
             }
         }
     }
+}
+
+fn facts(entries: &[Entry], first: &Entry) -> Facts {
+    let same = |id: fn(&Entry) -> u32| entries.iter().all(|entry| id(entry) == id(first));
+    let place = if first.kind == Kind::BrokenLink {
+        first.path.parent()
+    } else {
+        Some(first.path.as_path())
+    };
+    Facts {
+        owner: same(|entry| entry.uid).then(|| properties::user_name(first.uid)),
+        group: same(|entry| entry.gid).then(|| properties::group_name(first.gid)),
+        usage: place.and_then(|path| devices::usage(path).ok()),
+        mime: (entries.len() == 1 && first.kind == Kind::File)
+            .then(|| zestfiles_core::mime::for_path(&first.path).to_string()),
+    }
+}
+
+fn fonts() -> Vec<String> {
+    let mut system = iced::advanced::graphics::text::font_system()
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
+    let mut names: Vec<String> = system
+        .raw()
+        .db()
+        .faces()
+        .filter_map(|face| face.families.first().map(|(name, _)| name.clone()))
+        .filter(|name| name != "Iced-Icons")
+        .collect();
+    names.sort_by_cached_key(|name| (name.to_lowercase(), name.clone()));
+    names.dedup();
+    names
 }
 
 fn lock<T>(value: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {

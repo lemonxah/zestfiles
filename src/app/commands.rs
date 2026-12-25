@@ -9,6 +9,7 @@ use super::{App, ToastKind, ids, keys};
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 use iced::{Point, Rectangle};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use zestfiles_core::archive::Destination;
@@ -16,7 +17,18 @@ use zestfiles_core::config::{Section, ViewMode};
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
 use zestfiles_core::properties::Totals;
-use zestfiles_core::{Control, Entry};
+use zestfiles_core::{Control, Entry, Kind};
+
+fn locked(entries: &[Entry]) -> Option<String> {
+    let user = std::fs::metadata("/proc/self").map_or(u32::MAX, |process| process.uid());
+    if entries.iter().any(Entry::is_symlink) {
+        Some("Links have no permissions of their own. These belong to the target.".into())
+    } else if user != 0 && entries.iter().any(|entry| entry.uid != user) {
+        Some("Only the owner can change the permissions.".into())
+    } else {
+        None
+    }
+}
 
 impl App {
     pub fn command(&mut self, command: Command) {
@@ -321,7 +333,8 @@ impl App {
         let paths: Vec<PathBuf> = entries.iter().map(|entry| entry.path.clone()).collect();
         self.effects
             .push(Effect::Totals(paths, self.dialog_control.clone()));
-        let mut opens_with = None;
+        self.effects
+            .push(Effect::Facts(entries.clone(), self.dialog_control.clone()));
         if let [entry] = entries.as_slice()
             && !entry.is_dir()
         {
@@ -329,13 +342,16 @@ impl App {
                 Box::new(entry.clone()),
                 self.dialog_control.clone(),
             ));
-            opens_with = self
-                .apps
-                .default_for(&entry.mime)
-                .map(|app| app.name.clone());
         }
-        self.dialogs.push(Dialog::Properties(Box::new(Properties {
+        let mime = entries
+            .first()
+            .map(|entry| entry.mime.to_string())
+            .filter(|mime| entries.iter().all(|entry| *entry.mime == **mime));
+        let mut properties = Properties {
             mode: entries.first().map_or(0, |entry| entry.mode),
+            touched: 0,
+            octal: String::new(),
+            locked: locked(&entries),
             entries,
             page: PropertiesPage::General,
             totals: Totals::default(),
@@ -345,9 +361,41 @@ impl App {
             checksum_progress: None,
             expected: String::new(),
             details: Vec::new(),
-            opens_with,
+            facts: None,
+            mime,
+            applications: Vec::new(),
+            opens_with: None,
             problem: None,
-        })));
+        };
+        properties.show_octal();
+        self.dialogs.push(Dialog::Properties(Box::new(properties)));
+        self.refresh_applications();
+    }
+
+    pub(super) fn refresh_applications(&mut self) {
+        let apps = self.apps.clone();
+        let Some(properties) = self.properties() else {
+            return;
+        };
+        let opened = properties
+            .entries
+            .iter()
+            .all(|entry| entry.kind == Kind::File);
+        let Some(mime) = properties.mime.as_deref().filter(|_| opened) else {
+            return;
+        };
+        let fitting = apps.for_mime(mime);
+        properties.opens_with = apps.default_for(mime).map(|app| app.id.clone());
+        properties.applications = fitting
+            .iter()
+            .copied()
+            .chain(
+                apps.visible()
+                    .into_iter()
+                    .filter(|app| fitting.iter().all(|known| known.id != app.id)),
+            )
+            .map(|app| (app.id.clone(), app.name.clone()))
+            .collect();
     }
 
     fn cancel(&mut self) {

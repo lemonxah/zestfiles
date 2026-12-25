@@ -121,7 +121,14 @@ impl JobSpec {
             Self::Extract { archive, .. } => format!("Extract “{}”", name(archive)),
             Self::Compress { target, .. } => format!("Create “{}”", name(target)),
             Self::Gather { name, .. } => format!("Move to new folder “{name}”"),
-            Self::Mode { paths, .. } => format!("Change permissions of {}", count(paths)),
+            Self::Mode(changes) => format!(
+                "Change permissions of {}",
+                zestfiles_core::format::count(
+                    changes.iter().map(|change| change.paths.len()).sum(),
+                    "item",
+                    "items"
+                )
+            ),
             Self::Undo(record) => format!("Undo {}", record.label),
             Self::Redo(record) => format!("Redo {}", record.label),
         }

@@ -150,6 +150,7 @@ pub struct App {
     preview_path: Option<PathBuf>,
     preview_control: Control,
     dialog_control: Control,
+    saving: Option<Config>,
     pub window: Size,
     pub focused: bool,
     pub modifiers: Modifiers,
@@ -205,6 +206,7 @@ impl App {
             preview_path: None,
             preview_control: Control::default(),
             dialog_control: Control::default(),
+            saving: None,
             focused: true,
             modifiers: Modifiers::empty(),
             cursor: Point::ORIGIN,
@@ -653,8 +655,14 @@ impl App {
         }
         self.thumbs_stale = true;
         if save {
-            self.effects.push(Effect::SaveConfig(Box::new(config)));
+            self.save_config();
         }
+    }
+
+    pub(super) fn save_config(&mut self) {
+        self.saving = Some(self.config.clone());
+        self.effects
+            .push(Effect::SaveConfig(Box::new(self.config.clone())));
     }
 
     pub fn change_config(&mut self, change: impl FnOnce(&mut Config)) {

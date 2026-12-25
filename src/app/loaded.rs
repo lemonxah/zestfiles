@@ -260,6 +260,13 @@ impl App {
     pub(super) fn loaded(&mut self, loaded: Loaded) {
         match loaded {
             Loaded::Changed(paths) => self.changed(&paths),
+            Loaded::ConfigSaved(config, result) => {
+                if self.saving.as_ref() == Some(&*config) {
+                    self.saving = None;
+                }
+                self.report(result);
+            }
+            Loaded::Config(Ok(_)) if self.saving.is_some() => {}
             Loaded::Config(Ok((config, warnings))) => {
                 self.configure(*config, false);
                 for warning in warnings {
@@ -278,7 +285,10 @@ impl App {
                 self.icons = Icons::new(theme);
                 self.effects.push(Effect::Watch(self.watched()));
             }
-            Loaded::Apps(apps) => self.apps = apps,
+            Loaded::Apps(apps) => {
+                self.apps = apps;
+                self.refresh_applications();
+            }
             Loaded::Places {
                 bookmarks,
                 trash_empty,

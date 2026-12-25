@@ -270,6 +270,7 @@ pub enum DragMessage {
 pub enum Loaded {
     Changed(Vec<PathBuf>),
     Config(Result<(Box<Config>, Vec<String>), Failure>),
+    ConfigSaved(Box<Config>, Result<(), Failure>),
     Theme(Box<Theme>, Option<String>),
     Icons(Arc<IconTheme>),
     Apps(Arc<Apps>),

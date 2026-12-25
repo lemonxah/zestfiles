@@ -137,7 +137,10 @@ impl Shell {
                 })
             }),
             Effect::StartDrag(_) | Effect::AcceptDrop(_) => Task::none(),
-            Effect::Exit => iced::exit(),
+            Effect::Exit => {
+                self.runtime.finish();
+                iced::exit()
+            }
             effect => {
                 self.runtime.run(effect);
                 Task::none()
@@ -168,7 +171,6 @@ pub fn run(start: Start) -> iced::Result {
         .unwrap_or_else(|error| (Config::default(), vec![error.to_string()]));
     let session = zestfiles_core::session::load(&env.session_file);
     let size = Size::new(session.width, session.height);
-    let transparent = config.appearance.opacity < 1.0;
     let first = Mutex::new(Some((env, config, session, start, warnings)));
 
     iced::application(
@@ -208,7 +210,7 @@ pub fn run(start: Start) -> iced::Result {
     .window(window::Settings {
         size,
         min_size: Some(Size::new(420.0, 300.0)),
-        transparent,
+        transparent: true,
         exit_on_close_request: false,
         platform_specific: window::settings::PlatformSpecific {
             application_id: "zestfiles".into(),
