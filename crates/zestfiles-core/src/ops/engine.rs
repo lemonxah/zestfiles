@@ -140,6 +140,7 @@ pub(crate) struct Engine<'a> {
     rules: Rules,
     own_rules: Rules,
     brought: HashSet<String>,
+    filled: HashSet<String>,
     sources: Vec<PathBuf>,
     home: Option<PathBuf>,
     merging: usize,
@@ -173,6 +174,7 @@ impl<'a> Engine<'a> {
             rules: Rules::default(),
             own_rules: Rules::default(),
             brought: HashSet::new(),
+            filled: HashSet::new(),
             sources: Vec::new(),
             home: std::env::home_dir(),
             merging: 0,
@@ -532,7 +534,7 @@ impl<'a> Engine<'a> {
                 Err(Error::Exists(_)) if automatic => continue,
                 result => result?,
             };
-            self.brought.insert(folded(&target));
+            self.bring(&target);
             if top {
                 self.resume.landing = is_folder.then(|| target.clone());
                 self.outcome.targets.push(target);
@@ -573,11 +575,21 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
+    fn bring(&mut self, target: &Path) {
+        self.brought.insert(folded(target));
+        for folder in target.ancestors().skip(1) {
+            if !self.filled.insert(folded(folder)) {
+                break;
+            }
+        }
+    }
+
     fn has_brought(&self, target: &Path) -> bool {
         !self.brought.is_empty()
-            && target
-                .ancestors()
-                .any(|path| self.brought.contains(&folded(path)))
+            && (self.filled.contains(&folded(target))
+                || target
+                    .ancestors()
+                    .any(|path| self.brought.contains(&folded(path))))
     }
 
     fn decide(
@@ -1390,12 +1402,17 @@ mod tests {
     fn brought_items_are_known_on_drives_that_ignore_case() {
         let control = Control::new();
         let mut engine = Engine::strict(Transfer::Move, &control);
-        engine.brought.insert(folded(Path::new("/to/Album")));
+        engine.bring(Path::new("/to/Album"));
+        engine.bring(Path::new("/to/Films/Old/one"));
         for (path, known) in [
             ("/to/album", true),
             ("/to/ALBUM/cover", true),
             ("/to/album 2", false),
-            ("/to", false),
+            ("/to", true),
+            ("/to/films/old", true),
+            ("/to/FILMS", true),
+            ("/to/films/new", false),
+            ("/to/films/old/two", false),
         ] {
             assert_eq!(engine.has_brought(Path::new(path)), known, "{path}");
         }

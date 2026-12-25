@@ -1,8 +1,10 @@
 use super::names::exists;
 use super::*;
 use crate::drives::Place;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashSet};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use tempfile::{TempDir, tempdir};
 
@@ -178,6 +180,32 @@ fn files_in_folders_of_the_same_name_do_not_replace_each_other() {
     assert_eq!(outcome.skipped.len(), 2);
     assert_eq!(world.texts(&world.to), ["first list", "one"]);
     assert_eq!(world.texts(&world.base.join("b")), ["second list", "two"]);
+}
+
+#[test]
+fn a_folder_that_got_items_from_the_same_task_is_replaced_only_after_a_question() {
+    for kind in [Transfer::Move, Transfer::Copy] {
+        let world = world();
+        world.file("to/album/cover", "old cover");
+        world.file("to/other/list", "old list");
+        world.file("a/album/first", "one");
+        world.file("a/other/list", "two");
+        world.file("b/album/second", "three");
+        let sources = ["a/album", "a/other", "b/album"].map(|name| world.base.join(name));
+        let script = Script::deciding(|number, conflict| {
+            assert_eq!(conflict.own, number == 2);
+            match number {
+                0 => (Resolution::Merge, false),
+                1 => (Resolution::Overwrite, true),
+                2 => (Resolution::KeepBoth, true),
+                _ => panic!("asked too often"),
+            }
+        });
+        let outcome = world.run(kind, &sources, &script);
+        assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+        assert_eq!(script.conflicts.borrow().len(), 3);
+        assert_eq!(world.texts(&world.to), ["old cover", "one", "three", "two"]);
+    }
 }
 
 #[test]
@@ -462,4 +490,190 @@ fn a_program_does_not_get_the_rights_of_another_group() {
     assert!(outcome.failed.is_empty());
     let copy = fs::metadata(world.to.join("a")).unwrap();
     assert_eq!((copy.gid(), copy.mode() & 0o7777), (own, 0o755));
+}
+
+struct Dice(Cell<u64>);
+
+impl Dice {
+    fn below(&self, count: usize) -> usize {
+        let mut seed = self.0.get();
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        self.0.set(seed);
+        (seed >> 11) as usize % count
+    }
+}
+
+type Tree = BTreeMap<PathBuf, Option<String>>;
+
+fn read_tree(folder: &Path, tree: &mut Tree) {
+    for name in names_in(folder).unwrap_or_default() {
+        let path = folder.join(name);
+        if path.is_dir() {
+            tree.insert(path.clone(), None);
+            read_tree(&path, tree);
+        } else {
+            tree.insert(path.clone(), Some(text(&path)));
+        }
+    }
+}
+
+fn tree_of(world: &World) -> Tree {
+    let mut tree = Tree::new();
+    for name in ["a", "b", "to"] {
+        read_tree(&world.base.join(name), &mut tree);
+    }
+    tree
+}
+
+fn contents(tree: &Tree) -> HashSet<String> {
+    tree.values().flatten().cloned().collect()
+}
+
+fn scatter(world: &World, dice: &Dice) {
+    let mut count = 0;
+    let mut put = |path: String| {
+        count += 1;
+        let file = world.file(&path, &format!("{path} {count}"));
+        if dice.below(3) == 0 {
+            age(&file);
+        }
+    };
+    for place in ["a", "b", "to"] {
+        fs::create_dir_all(world.base.join(place)).unwrap();
+        for name in ["photo", "PHOTO", "photo (2)", "album", "list"] {
+            match dice.below(4) {
+                0 => put(format!("{place}/{name}")),
+                1 => {
+                    fs::create_dir_all(world.base.join(place).join(name)).unwrap();
+                    for inner in ["cover", "COVER", "sub/list", "sub/photo"] {
+                        if dice.below(2) == 0 {
+                            put(format!("{place}/{name}/{inner}"));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+fn random_task(seed: u64) {
+    let world = world();
+    let dice = Rc::new(Dice(Cell::new(
+        seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1,
+    )));
+    scatter(&world, &dice);
+    let before = tree_of(&world);
+    let mut sources: Vec<PathBuf> = before
+        .keys()
+        .filter(|path| !path.starts_with(&world.to))
+        .filter(|path| path.parent().and_then(Path::parent) == Some(&world.base))
+        .filter(|_| dice.below(4) > 0)
+        .cloned()
+        .collect();
+    for index in 1..sources.len() {
+        sources.swap(index, dice.below(index + 1));
+    }
+    let given_up: Rc<RefCell<HashSet<String>>> = Rc::default();
+    let replaced = Rc::new(Cell::new(false));
+    let every = Rc::new(Cell::new(false));
+    let control = Control::new();
+    let left = Cell::new(match dice.below(4) {
+        0 => dice.below(40),
+        _ => usize::MAX,
+    });
+    let (answers, lost, any, all, stop) = (
+        dice.clone(),
+        given_up.clone(),
+        replaced.clone(),
+        every.clone(),
+        control.clone(),
+    );
+    let script = Script::deciding(move |_, conflict| {
+        let answer = match answers.below(6) {
+            0 => Resolution::Skip,
+            1 => Resolution::Overwrite,
+            2 => Resolution::OverwriteOlder,
+            3 => Resolution::Rename(format!("other {}", answers.below(3))),
+            4 if conflict.can_merge() => Resolution::Merge,
+            _ => Resolution::KeepBoth,
+        };
+        if matches!(answer, Resolution::Overwrite | Resolution::OverwriteOlder) {
+            any.set(true);
+            if conflict.own {
+                let target = &conflict.target.path;
+                let mut tree = Tree::new();
+                read_tree(target, &mut tree);
+                lost.borrow_mut().extend(contents(&tree));
+                if !target.is_dir() {
+                    lost.borrow_mut().insert(text(target));
+                }
+            }
+        }
+        let for_all = answers.below(3) == 0;
+        if any.get() && conflict.own && for_all {
+            all.set(true);
+        }
+        (answer, for_all)
+    })
+    .acting(move |_| match left.get() {
+        0 => stop.cancel(),
+        usize::MAX => {}
+        more => left.set(more - 1),
+    });
+    let (kind, renames) = match dice.below(3) {
+        0 => (Transfer::Copy, true),
+        1 => (Transfer::Move, true),
+        _ => (Transfer::Move, false),
+    };
+    let mut engine = Engine::new(kind, &control, &script)
+        .on(&Drives::none())
+        .reporting_always();
+    if !renames {
+        engine = engine.without_renames();
+    }
+    let outcome = transfer_with(engine, kind, &sources, &world.to).unwrap();
+    let after = tree_of(&world);
+    let here =
+        format!("seed {seed} {kind:?} {renames} {sources:?} {outcome:?}\n{before:#?}\n{after:#?}");
+    let kept = contents(&after);
+    for (path, content) in &before {
+        let Some(content) = content else { continue };
+        if path.starts_with(&world.to) {
+            assert!(replaced.get() || kept.contains(content), "{content} {here}");
+        } else if kind == Transfer::Copy {
+            assert_eq!(after.get(path), Some(&Some(content.clone())), "{here}");
+        } else {
+            let known = kept.contains(content) || given_up.borrow().contains(content);
+            assert!(known || every.get(), "{content} {here}");
+        }
+    }
+    assert!(outcome.failed.is_empty(), "{here}");
+    let hidden = |path: &Path| path.to_string_lossy().contains(".zestfiles-");
+    assert!(!after.keys().any(|path| hidden(path)), "{here}");
+    if replaced.get() {
+        return;
+    }
+    let trash = crate::trash::Trash::with(world.base.join("trash"), Vec::new());
+    let record = crate::undo::Record {
+        label: String::new(),
+        changes: outcome.changes,
+    };
+    let reverted = crate::undo::undo_with(&trash, record, &Control::new()).unwrap();
+    assert!(reverted.failed.is_empty(), "{:?} {here}", reverted.failed);
+    assert_eq!(tree_of(&world), before, "undo {here}");
+    let again = crate::undo::redo_with(&trash, reverted.record, &Control::new()).unwrap();
+    assert!(again.failed.is_empty(), "{:?} {here}", again.failed);
+    assert_eq!(tree_of(&world), after, "redo {here}");
+}
+
+#[test]
+fn a_random_task_loses_only_what_was_replaced() {
+    let tasks = std::env::var("TASKS").ok();
+    let tasks = tasks.and_then(|tasks| tasks.parse().ok()).unwrap_or(300);
+    for seed in 1..=tasks {
+        random_task(seed);
+    }
 }
