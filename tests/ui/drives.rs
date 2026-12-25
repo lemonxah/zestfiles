@@ -410,6 +410,7 @@ struct World {
     password: String,
     saved: Option<(String, Credentials)>,
     closed: bool,
+    connected: bool,
     tries: Vec<Option<String>>,
 }
 
@@ -455,6 +456,10 @@ impl Vault for Pretend {
 }
 
 impl Outside for Pretend {
+    fn is_connected(&self, _uri: &str) -> bool {
+        self.world().connected
+    }
+
     fn attempt(
         &self,
         _uri: &str,
@@ -549,6 +554,22 @@ fn a_saved_password_is_used_without_asking_and_can_be_forgotten() {
         assert!(!text.contains("hunter2"));
     }
     assert!(!format!("{:?}", screen.performed).contains("hunter2"));
+}
+
+#[test]
+fn the_keyring_is_not_asked_for_a_server_that_is_connected() {
+    for connected in [true, false] {
+        let (mut screen, pretend) = server(false);
+        let saved = Credentials {
+            password: "hunter2".into(),
+            ..Credentials::default()
+        };
+        pretend.world().saved = Some(("smb://nas".into(), saved));
+        pretend.world().connected = connected;
+        screen.click("Film server");
+        let given = (!connected).then(|| "hunter2".to_string());
+        assert_eq!(pretend.world().tries, [given]);
+    }
 }
 
 #[test]
