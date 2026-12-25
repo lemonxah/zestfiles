@@ -991,12 +991,14 @@ impl App {
         paths
     }
 
+    fn theme_file(&self) -> PathBuf {
+        zestfiles_core::theme::file(&self.config.appearance.theme, &self.env.themes)
+    }
+
     fn config_paths(&self) -> Vec<PathBuf> {
         let mut paths = vec![
             self.env.config_file.clone(),
-            self.env
-                .themes
-                .join(format!("{}.toml", self.config.appearance.theme)),
+            self.theme_file(),
             self.env.bookmarks_file.clone(),
             self.env.searches_file(),
             self.env.folder_icons.file(),

@@ -52,8 +52,14 @@ fn a_changed_theme_file_recolours_the_open_window() {
 
 #[test]
 fn the_zesthue_theme_applies_when_the_wallpaper_changes() {
+    for name in ["zesthue", "auto", ""] {
+        follows_the_wallpaper(name);
+    }
+}
+
+fn follows_the_wallpaper(name: &str) {
     let mut config = plain();
-    config.appearance.theme = "zesthue".into();
+    config.appearance.theme = name.into();
     let mut screen = Screen::with(config, sample);
     assert_eq!(screen.app.theme, Theme::dark());
     let file = screen.app.env.themes.join("zesthue.toml");

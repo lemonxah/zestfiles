@@ -271,8 +271,7 @@ fn find(name: &str, folder: &Path) -> Result<Option<Theme>> {
             name.escape_debug()
         )));
     }
-    let file = folder.join(format!("{name}.toml"));
-    match read_settings(&file)? {
+    match read_settings(&folder.join(format!("{name}.toml")))? {
         Some(bytes) => {
             let text = String::from_utf8(bytes).map_err(|_| {
                 Error::Invalid(format!("Theme \"{name}\": the file is not UTF-8 text"))
@@ -287,8 +286,17 @@ fn find(name: &str, folder: &Path) -> Result<Option<Theme>> {
     }
 }
 
+fn is_automatic(name: &str) -> bool {
+    matches!(name, "" | "auto" | "zesthue")
+}
+
+pub fn file(name: &str, folder: &Path) -> PathBuf {
+    let name = if is_automatic(name) { "zesthue" } else { name };
+    folder.join(format!("{name}.toml"))
+}
+
 pub fn load_or_default(name: &str, folder: &Path) -> (Theme, Option<String>) {
-    let automatic = matches!(name, "" | "auto" | "zesthue");
+    let automatic = is_automatic(name);
     let name = if automatic { "zesthue" } else { name };
     match find(name, folder) {
         Ok(Some(theme)) => (theme, None),

@@ -223,10 +223,7 @@ impl App {
     }
 
     fn changed(&mut self, paths: &[PathBuf]) {
-        let theme_file = self
-            .env
-            .themes
-            .join(format!("{}.toml", self.config.appearance.theme));
+        let theme_file = self.theme_file();
         let trash = self.sidebar.trash_folders.clone();
         let mut folders = Vec::new();
         for path in paths {
