@@ -269,6 +269,12 @@ Copy to and Move to list the last 5 folders used there, then the first 12 bookma
 
 New file lists the files of the templates folder, which is `~/Templates` when `user-dirs.dirs` does not name another one. The chosen one is copied. Without templates it makes an empty file.
 
+A context menu is for the files, the folder and the tab it was opened for. It closes when one of them changes, and when a dialog appears.
+
+A tab whose folder is deleted, or is gone after Undo or Redo, goes to the nearest folder above it that is left. When zestfiles moves the folder or a folder above it, the tab goes with it. A folder that another program deletes stays open with an error.
+
+Copy to other pane and Move to other pane need a folder there, not a search in "Home" or "Everywhere".
+
 In Recent, tag lists and search results, a command that changes files works when the folder of every selected file is writable. Create link and New folder with selection also need all of them to be in one folder. Compress puts the archive next to the first selected file. Remove from recent and Clear recent files change only the list, which other programs share. The files stay. Web addresses and entries that other programs marked as private are not removed.
 
 ### Opening files
@@ -801,6 +807,8 @@ A server that does not answer does not stop the window. A folder on it shows "Lo
 - Files with a tag are not searched on servers.
 - Folders on servers are not watched. Press `F5` to see changes that other programs made.
 
+An address, a server or a drive opens in the tab where it was chosen, also when another tab is shown by then. When that tab is closed, a new one opens.
+
 The network section also lists network entries of `/etc/fstab`, mounted network folders, hosts in `~/.ssh/config`, servers that Avahi finds, and saved servers. Passwords are not written to the settings file.
 
 Tick "Save the password" when a server asks for it to keep it in the password store of the desktop, such as KeePassXC, GNOME Keyring or KWallet. Any program that answers to the D-Bus name `org.freedesktop.secrets` works, and without one the tick is not shown. A password is saved only after the server accepted it. It is used the next time without asking, and asked for again when the server refuses it. One password is kept for each server, or for each user name in an address such as `smb://user@server`. "Forget the password" in the menu of a server in the sidebar removes it. Pass phrases of encrypted drives are not saved.
@@ -942,6 +950,7 @@ It is the normal window without tabs, split view, trash, preferences, folder ico
 - Only files on this computer and in mounted network folders can be chosen. The contents of an archive can be looked at but not chosen
 - `F8` reaches the bar after the running tasks
 - A saved search opens in the window. Tags can be set on files, but not made, changed or removed
+- A middle click on Back, Forward, Up or Home does the same as a click
 - A drive that is connected is shown in the sidebar but not announced or mounted. Entries of the sidebar cannot be hidden
 - Size, last folder, views and targets of Copy to and Move to are kept in their own file. The last session and `config.toml` are not changed, and `trash-days` does nothing
 
@@ -988,6 +997,7 @@ just test
 - Tags need a file system with extended attributes, which FAT and most network addresses do not have. A message says so
 - Undo knows the last 100 changes made in the window. It does not bring back files that were deleted permanently
 - Recent lists the last 200 files
+- Recent and tag lists show changes made in the same window. Changes of other programs appear after a reload (`F5`)
 - Launchers show their name in the list, but sorting, search and renaming use the file name. The file name is shown when the name in the launcher looks like that of another type of file. On network folders the file name is always shown
 - An icon file named by a launcher is shown only when it belongs to an installed program
 - Tasks of different windows do not wait for each other
