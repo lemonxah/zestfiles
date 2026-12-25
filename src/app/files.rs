@@ -396,6 +396,7 @@ impl App {
             format: Format::Zip,
             level: 6,
             password: String::new(),
+            repeated: String::new(),
             problem: None,
         }));
         self.effects

@@ -125,7 +125,7 @@ Limits:
 - Links that point out of the archive, or to an item that is not extracted with them, are left out and named in a message
 - The last session keeps the folder of an archive that is itself inside an archive, not the place in it
 
-"Compress" makes an archive of the selected items.
+"Compress" makes an archive of the selected items. A password for a zip or 7z file has to be typed twice.
 
 ### Shortcuts
 

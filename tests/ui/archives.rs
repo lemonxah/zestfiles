@@ -9,7 +9,7 @@ use zestfiles::app::dialog::{Dialog, Password, PasswordFor};
 use zestfiles::app::effect::Effect;
 use zestfiles::app::message::{DragMessage, DropZone, Message, OpenIn};
 use zestfiles::app::pane::Status;
-use zestfiles::app::Start;
+use zestfiles::app::{Start, ids};
 use zestfiles_core::Control;
 use zestfiles_core::archive::{self, Compression, Format};
 use zestfiles_core::clipboard::Contents;
@@ -489,6 +489,38 @@ fn an_archive_with_hidden_names_asks_when_it_is_opened() {
     enter(&mut screen, "sesame");
     assert!(password(&screen).is_none());
     assert_eq!(screen.names(), ["docs", "top.txt"]);
+}
+
+#[test]
+fn a_new_password_is_typed_twice() {
+    let mut screen = Screen::new();
+    screen.select(&["alpha.txt"]);
+    screen.command(Command::Compress);
+    screen.click_id(ids::dialog_secret());
+    screen.write("sesame");
+    screen.key("enter");
+    assert_eq!(screen.app.dialogs.len(), 1);
+    screen.click_id(ids::dialog_repeat());
+    screen.write("sesane");
+    assert!(screen.shows("The passwords are not the same"));
+    screen.click("Compress");
+    screen.key("enter");
+    assert!(screen.app.dialogs.len() == 1 && screen.app.jobs.is_empty());
+    screen.click_id(ids::dialog_repeat());
+    screen.key("end");
+    screen.key("backspace");
+    screen.key("backspace");
+    screen.write("me");
+    assert!(!screen.shows("The passwords are not the same"));
+    screen.click("Compress");
+    screen.wait("the archive", |app| app.jobs.is_empty());
+    let catalog = archive::Catalog::read(
+        &screen.path("alpha.zip"),
+        Some("sesame"),
+        &Control::default(),
+    )
+    .unwrap();
+    assert!(catalog.is_encrypted());
 }
 
 #[test]

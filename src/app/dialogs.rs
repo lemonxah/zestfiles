@@ -429,6 +429,7 @@ impl App {
                 DialogMessage::CompressFormat(format) => compress.format = format,
                 DialogMessage::CompressLevel(level) => compress.level = level.clamp(1, 9),
                 DialogMessage::CompressPassword(password) => compress.password = password,
+                DialogMessage::CompressRepeated(password) => compress.repeated = password,
                 _ => {}
             },
             (Dialog::Password(password), DialogMessage::Text(text)) => {
@@ -689,7 +690,10 @@ impl App {
                 }
             }
             Dialog::Compress(compress) => {
-                if compress.problem.is_some() || compress.name.is_empty() {
+                if compress.problem.is_some()
+                    || compress.name.is_empty()
+                    || compress.passwords_differ()
+                {
                     return;
                 }
                 self.dialogs.pop();

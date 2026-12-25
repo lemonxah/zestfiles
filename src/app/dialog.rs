@@ -247,7 +247,14 @@ pub struct Compress {
     pub format: Format,
     pub level: u32,
     pub password: String,
+    pub repeated: String,
     pub problem: Option<String>,
+}
+
+impl Compress {
+    pub fn passwords_differ(&self) -> bool {
+        self.format.supports_password() && self.password != self.repeated
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -580,6 +587,7 @@ pub enum DialogMessage {
     CompressFormat(Format),
     CompressLevel(u32),
     CompressPassword(String),
+    CompressRepeated(String),
     ConnectEdited(Box<Connect>),
     ConnectProtocol(Protocol),
     ConnectShare(Host),
