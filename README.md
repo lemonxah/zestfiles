@@ -141,6 +141,10 @@ Before anything is written, the target is checked:
 
 Items on a drive without a trash can be deleted permanently instead. The question appears before the task starts and only its button confirms it, not `Enter` or a held `Delete` key. When the drive has a usable trash by then, the items go there.
 
+When a name is taken, a question offers to replace the existing item, to keep both, to skip the new one, and to merge two folders. Undo does not bring back what was replaced. Items that the same task has just put there are replaced only after a question of their own, also after "Do this for all". An item that another program changed while the new one was copied is not replaced, and the task reports it.
+
+Moving to another drive removes the original after its copy is complete and written to the drive.
+
 Tasks that write to the same hard disk or removable drive run one after another, see `one-at-a-time`. "Start now" in the task list starts a waiting task at once. A task that is paused or waits for an answer does not hold up the others.
 
 At the end of copying, extracting or compressing to a removable or network drive the task shows "Writing to the drive" until all data is on the drive. Cancelling this leaves the files in place, but the drive has to be ejected before it is removed.
@@ -233,7 +237,9 @@ When the setting is empty, these are tried in order until one works: `zesthue se
 
 ### Trash
 
-The trash starts with the newest deletion first. In the details view it has its own columns, among them the original folder and the time of deletion. Items that were deleted on another drive are in a trash folder on that drive, and are listed while it is mounted.
+The trash starts with the newest deletion first. In the details view it has its own columns, among them the original folder and the time of deletion. Items that were deleted on another drive are in a trash folder on that drive, and are listed while it is mounted. Items in another subvolume of the btrfs file system of the home folder go to the trash of the home folder. They are copied there without using space for their contents, and then removed from their folder.
+
+An item that is being restored or moved to the trash is left alone by "Empty trash". An item whose original folder is now a link to a place outside its drive is not restored. A trash folder of a drive that contains links in place of its own folders is not used.
 
 With `trash-days = 30`, items that were deleted 30 days ago or earlier are removed for good. This happens in the background when a window opens, and when it gets the focus six hours or more after the last time. The first time there is something to remove, and again after the number of days was made smaller, a question says how many items that are. `Enter` answers it only when a button has the ring. "Cancel" removes nothing and the question comes again later, "Turn off" sets the option to 0. Items whose date of deletion cannot be read stay in the trash.
 
@@ -986,7 +992,7 @@ just test
 - Interface in English only
 - AFP servers cannot be opened
 - Tags need a file system with extended attributes, which FAT and most network addresses do not have. A message says so
-- Undo knows the last 100 changes made in the window. It does not bring back files that were deleted permanently
+- Undo knows the last 100 changes made in the window. It does not bring back files that were deleted permanently or replaced
 - Recent lists the last 200 files
 - Launchers show their name in the list, but sorting, search and renaming use the file name. The file name is shown when the name in the launcher looks like that of another type of file. On network folders the file name is always shown
 - An icon file named by a launcher is shown only when it belongs to an installed program
