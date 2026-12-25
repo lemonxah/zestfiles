@@ -278,6 +278,7 @@ fn by_key(
         ))))
     };
     match app.bound(stroke.key, stroke.modified, stroke.modifiers)? {
+        Command::Open => open(OpenIn::Here),
         Command::OpenInNewTab => open(OpenIn::NewTab),
         Command::OpenInNewWindow => open(OpenIn::NewWindow),
         Command::OpenInOtherPane => open(OpenIn::OtherPane),

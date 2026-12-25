@@ -392,6 +392,7 @@ fn crumb(app: &App, step: Step) -> Element<'_> {
     .on_key(move |stroke| {
         Some(
             match app.bound(stroke.key, stroke.modified, stroke.modifiers)? {
+                Command::Open => Reply::Leave(go(OpenIn::Here)),
                 Command::OpenInNewTab => Reply::Leave(go(OpenIn::NewTab)),
                 Command::OpenInNewWindow => Reply::Leave(go(OpenIn::NewWindow)),
                 Command::OpenInOtherPane => Reply::Leave(go(OpenIn::OtherPane)),

@@ -183,6 +183,7 @@ impl App {
         let config = self.config.clone();
         if let Some(pane) = self.find_pane_mut(id).filter(|pane| pane.hold.is_some()) {
             pane.renamed(from, to);
+            pane.waits_for_renaming();
             pane.arrange(&config);
             self.thumbs_stale = true;
         }

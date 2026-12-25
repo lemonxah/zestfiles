@@ -1201,7 +1201,7 @@ fn files_that_no_longer_match_the_filter_stay_until_renaming_ends() {
 #[test]
 fn files_found_by_a_search_are_renamed_in_turn() {
     let mut screen = Screen::with(plain(), |home| {
-        for name in ["one/old 1.txt", "two/old 2.txt", "three/old 3.txt"] {
+        for name in ["old 1.txt", "old 2.txt", "three/old 3.txt"] {
             write(home.join(name), name);
         }
     });
@@ -1210,6 +1210,14 @@ fn files_found_by_a_search_are_renamed_in_turn() {
     screen.wait("the results", |app| app.pane().len() == 3);
     screen.key("down");
     let order = screen.names();
+    let searches = |screen: &Screen| {
+        screen
+            .performed
+            .iter()
+            .filter(|effect| matches!(effect, Effect::Search { .. }))
+            .count()
+    };
+    let before = searches(&screen);
     screen.key("f2");
     screen.write("new old");
     screen.key("tab");
@@ -1218,7 +1226,9 @@ fn files_found_by_a_search_are_renamed_in_turn() {
     screen.write("new old again");
     screen.key("tab");
     assert_eq!(renamed(&screen).as_ref(), Some(&order[2]));
+    assert_eq!(searches(&screen), before, "a new search ends the renaming");
     screen.key("escape");
+    assert_eq!(searches(&screen), before + 1);
     screen.wait("the results", |app| {
         app.pane()
             .search
@@ -1304,4 +1314,14 @@ fn f1_lists_the_keys_that_cannot_be_changed() {
     screen.write("area of the window");
     assert!(screen.shows("Next area of the window"));
     assert!(screen.shows("F8"));
+}
+
+#[test]
+fn a_change_of_the_pane_goes_to_its_files() {
+    let mut screen = Screen::new();
+    screen.command(Command::SplitView);
+    screen.key("f8");
+    assert!(stop(&mut screen).is_some());
+    screen.key("f6");
+    assert_eq!(stop(&mut screen), None);
 }

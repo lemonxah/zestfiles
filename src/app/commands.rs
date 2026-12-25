@@ -87,6 +87,7 @@ impl App {
                 let tab = self.tab_mut();
                 if tab.panes.len() > 1 {
                     tab.focused = 1 - tab.focused.min(1);
+                    self.effects.push(Effect::Focus(super::ids::nothing()));
                 }
             }
             Command::Cut => self.copy_selection(true),

@@ -185,9 +185,10 @@ impl Widget<Message, Theme, iced::Renderer> for Area<'_> {
         if typing
             && modifiers.is_empty()
             && matches!(key, Key::Named(Named::ArrowDown | Named::Enter))
+            && let Some(leave) = self.leave.clone()
         {
             self.pick(None, tree, layout, renderer);
-            shell.publish(self.leave.take().unwrap_or(Message::Nothing));
+            shell.publish(leave);
             shell.capture_event();
             shell.request_redraw();
             return;
