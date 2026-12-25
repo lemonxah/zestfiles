@@ -587,21 +587,29 @@ fn describe_bytes(bytes: &[u8], error: &std::str::Utf8Error) -> String {
 }
 
 pub fn save(file: &Path, config: &Config) -> Result<()> {
-    write(file, None, config).map(drop)
+    write(file, None, config, &mut || {}).map(drop)
 }
 
 pub fn save_changes(file: &Path, base: &Config, config: &Config) -> Result<Config> {
-    write(file, Some(base), config)
+    write(file, Some(base), config, &mut || {})
 }
 
-fn write(file: &Path, base: Option<&Config>, config: &Config) -> Result<Config> {
+fn write(
+    file: &Path,
+    base: Option<&Config>,
+    config: &Config,
+    meanwhile: &mut dyn FnMut(),
+) -> Result<Config> {
     static WRITING: Mutex<()> = Mutex::new(());
     let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     for _ in 0..ATTEMPTS {
         let old = read_settings(file)?;
         let (new, stored) =
             updated(old.as_deref(), base, config).map_err(|problem| refused(file, &problem))?;
-        let unchanged = || read_settings(file).is_ok_and(|now| now == old);
+        let unchanged = || {
+            meanwhile();
+            read_settings(file).is_ok_and(|now| now == old)
+        };
         if old.as_deref() == Some(new.as_bytes())
             || store::write_if(file, new.as_bytes(), unchanged)?
         {
@@ -2115,6 +2123,38 @@ uri = "sftp://web"
         assert!(save(&link, &changed()).is_err());
         assert!(write_atomic(&link, b"x").is_err());
         assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+    }
+
+    #[test]
+    fn an_edit_during_the_write_is_kept() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("config.toml");
+        fs::write(&file, "[view]\nzoom = 3\n").unwrap();
+        let base = load(&file).unwrap().0;
+        let mut wanted = base.clone();
+        wanted.view.show_hidden = true;
+        let mut edits = 1;
+        let edit = |edits: &mut u32| {
+            if *edits > 0 {
+                *edits -= 1;
+                let text = fs::read_to_string(&file).unwrap();
+                fs::write(&file, format!("{text}# mine = {edits}\n")).unwrap();
+            }
+        };
+        write(&file, Some(&base), &wanted, &mut || edit(&mut edits)).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.contains("# mine = 0\n"), "{text}");
+        assert!(load(&file).unwrap().0.view.show_hidden);
+
+        let mut edits = u32::MAX;
+        let base = load(&file).unwrap().0;
+        let mut wanted = base.clone();
+        wanted.view.show_hidden = false;
+        let refused = write(&file, Some(&base), &wanted, &mut || edit(&mut edits));
+        let problem = refused.unwrap_err().to_string();
+        assert!(problem.ends_with("another program writes to it"));
+        assert!(load(&file).unwrap().0.view.show_hidden);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]
