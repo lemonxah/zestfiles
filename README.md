@@ -8,6 +8,8 @@ A file browser for Wayland, written in Rust with iced. The interface is small, s
 - Tabs, split view, folder tree and a preview panel for text, pictures, PDF files, archives and media details
 - Sidebar with places, bookmarks, devices, network and tags
 - Copy, move, link, duplicate and delete, with progress, pause, conflict questions, undo and redo
+- File commands for folders in the sidebar, the folder tree and the path bar, and for files in Recent, tag lists and search results
+- Copy and move to recent targets, bookmarks and removable drives from the context menu
 - Trash shared with other programs, on every disk, with restore
 - Archives: look inside, extract, and create zip, 7z and tar files
 - Search by name or contents, with regular expressions and filters for type, size and date
@@ -18,6 +20,7 @@ A file browser for Wayland, written in Rust with iced. The interface is small, s
 - Properties with permissions, owner and checksums (MD5, SHA-1, SHA-256, BLAKE3)
 - Own commands in the context menu, with import from Thunar
 - Colour tags, new files from templates, and git status in lists
+- Launchers (`.desktop`) with their name and icon, and web links (`.url`)
 - Shortcuts for every command can be changed
 - Settings, themes and icon themes are read again when their files change
 
@@ -65,6 +68,7 @@ zestfiles starts other programs for some tasks. Without them only that task is m
 | `avahi-browse` | avahi | avahi-utils | Finding servers on the local network |
 | `notify-send` | libnotify | libnotify-bin | Notifications for long jobs |
 | `gsettings` | glib2 | libglib2.0-bin | Name of the system icon theme |
+| `xdg-open` | xdg-utils | xdg-utils | Web links when no default web browser is set |
 
 Thumbnails of PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, QOI, TGA and PNM pictures are built in. For other types, such as video, the `.thumbnailer` files of installed programs are used, for example those of ffmpegthumbnailer. Thumbnails are stored in `~/.cache/thumbnails`, which other programs share.
 
@@ -103,6 +107,23 @@ The location bar takes the same locations. `Ctrl+L` starts editing it, and it co
 | Back and forward buttons | Back and forward |
 
 Dropping files moves them on the same disk and copies them to another disk or the network. Hold `Shift` to move, `Ctrl` to copy, and `Ctrl+Shift` or `Alt` to link. With `ask-on-drop = true`, a menu asks when no key is held.
+
+### File commands
+
+Paste into folder is in the menu of a selected folder, of places, bookmarks, mounted drives and shares, and of folders in the tree and the path bar. It is grey when the clipboard is empty or the folder is read-only. The menus of folders in the tree and the path bar also have New folder, Rename folder, Move to trash and Properties. The home folder and the folders above it cannot be renamed or moved to the trash there.
+
+Copy to and Move to list the last 5 folders used there, then bookmarks and mounted removable drives.
+
+In Recent, tag lists and search results, a command that changes files works when the folder of every selected file is writable. Create link and New folder with selection also need all of them to be in one folder. Compress puts the archive next to the first selected file. Remove from recent and Clear recent files change only the list, which other programs share. The files stay. Web addresses and entries that other programs marked as private are not removed.
+
+### Opening files
+
+- Opening more than 10 items at once asks first
+- Open with also works for folders and, from the menu of the background, for the open folder
+- Opening a broken link shows where it points and offers to move the link to the trash
+- Opening a launcher (`.desktop`) shows the command it runs and asks. This also applies with `executables = "run"`. Nothing in the file has to be marked as trusted or executable
+- Opening a web link (`.url`, or `.desktop` with `Type=Link`) shows the address and asks. Only http and https addresses are opened
+- With `executables = "open"`, launchers and web links are opened like other files, without running them
 
 ### Shortcuts
 
@@ -235,7 +256,7 @@ uri = "smb://media/films"
 | `single-click` | `false` | Open with one click |
 | `confirm-trash` | `false` | Ask before moving to the trash |
 | `confirm-delete` | `true` | Ask before deleting permanently |
-| `executables` | `"ask"` | What opening a program or script does: `ask`, `run` or `open` |
+| `executables` | `"ask"` | What opening a program or script does: `ask`, `run` or `open`. For launchers and web links, `run` asks as well |
 | `terminal` | `"auto"` | Command of the terminal, such as `"foot"`. `auto` uses `$TERMINAL`, then the first one installed of zestterm, kitty, ghostty, foot, alacritty, wezterm, konsole, gnome-terminal, xfce4-terminal and xterm |
 | `remember-folders` | `true` | Remember view, sorting and zoom for each folder |
 | `middle-click-opens-tab` | `true` | Middle click opens a tab. When false, it opens a window |
@@ -476,7 +497,7 @@ dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP
 | --- | --- |
 | `~/.config/zestfiles/config.toml` | Settings |
 | `~/.config/zestfiles/themes/` | Themes |
-| `~/.local/state/zestfiles/session.toml` | Last session and the views of up to 500 folders |
+| `~/.local/state/zestfiles/session.toml` | Last session, the views of up to 500 folders and the last 5 targets of Copy to and Move to |
 | `~/.config/gtk-3.0/bookmarks` | Bookmarks, shared with GTK programs |
 | `~/.local/share/recently-used.xbel` | Recent files, shared with GTK programs |
 | `~/.local/share/Trash` | Trash, shared with other programs |
@@ -508,6 +529,8 @@ just test
 - AFP servers cannot be opened
 - Tags need a file system with extended attributes
 - Undo does not bring back files that were deleted permanently
+- Launchers show their name in the list, but sorting, search and renaming use the file name. The file name is shown when the name in the launcher looks like that of another type of file. On network folders the file name is always shown
+- An icon file named by a launcher is shown only when it belongs to an installed program
 - A window has at most 100 tabs
 - The activation token of other programs is passed on, but new windows do not use it. The compositor decides about the focus
 
