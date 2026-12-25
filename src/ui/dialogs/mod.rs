@@ -1,5 +1,6 @@
 pub mod preferences;
 pub mod properties;
+mod sheet;
 
 use crate::app::App;
 use crate::app::dialog::Dialog;
