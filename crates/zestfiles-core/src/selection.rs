@@ -268,6 +268,34 @@ impl Selection {
         self.len()
     }
 
+    fn cursor_index(&self, order: &[&Path]) -> Option<usize> {
+        self.cursor
+            .as_deref()
+            .and_then(|path| position(order, path))
+    }
+
+    fn beyond(&self, order: &[&Path], motion: Motion, layout: Layout) -> Option<usize> {
+        let last = order.len().checked_sub(1)?;
+        Some(match (self.cursor_index(order), motion) {
+            (Some(index), _) => target(index, order.len(), motion, layout),
+            (None, Motion::Last) => last,
+            (None, _) => 0,
+        })
+    }
+
+    pub fn move_cursor(
+        &mut self,
+        order: &[&Path],
+        motion: Motion,
+        layout: Layout,
+    ) -> Option<usize> {
+        let index = self.beyond(order, motion, layout)?;
+        self.cursor = Some(order[index].to_path_buf());
+        self.anchor
+            .get_or_insert_with(|| order[index].to_path_buf());
+        Some(index)
+    }
+
     pub fn step(
         &mut self,
         order: &[&Path],
@@ -275,18 +303,8 @@ impl Selection {
         layout: Layout,
         extend: bool,
     ) -> Option<usize> {
-        if order.is_empty() {
-            return None;
-        }
-        let current = self
-            .cursor
-            .as_deref()
-            .and_then(|path| position(order, path));
-        let index = match (current, motion) {
-            (Some(index), _) => target(index, order.len(), motion, layout),
-            (None, Motion::Last) => order.len() - 1,
-            (None, _) => 0,
-        };
+        let current = self.cursor_index(order);
+        let index = self.beyond(order, motion, layout)?;
         if extend && current.is_some() {
             self.extend_to_index(order, index, false);
         } else {
@@ -391,6 +409,34 @@ mod tests {
         assert_eq!(selection.len(), 1);
         assert!(selection.contains(order[2]) && !selection.contains(order[1]));
         assert_eq!(state(&selection), spots("c", "c"));
+    }
+
+    #[test]
+    fn the_cursor_moves_without_the_selection() {
+        let all = letters(10);
+        let order = order(&all);
+        let mut selection = Selection::default();
+        assert_eq!(selection.move_cursor(&[], Motion::Down, GRID), None);
+        assert_eq!(selection.move_cursor(&order, Motion::Down, GRID), Some(0));
+        assert!(selection.is_empty());
+        assert_eq!(state(&selection), spots("a", "a"));
+
+        selection.set_only(order[1]);
+        assert_eq!(selection.move_cursor(&order, Motion::Down, GRID), Some(5));
+        assert_eq!(selection.move_cursor(&order, Motion::Right, GRID), Some(6));
+        assert_eq!(chosen(&selection, &order), "b");
+        assert_eq!(state(&selection), spots("b", "g"));
+        selection.toggle(order[6]);
+        assert_eq!(chosen(&selection, &order), "b g");
+        assert_eq!(state(&selection), spots("g", "g"));
+
+        selection.move_cursor(&order, Motion::Last, GRID);
+        assert_eq!(chosen(&selection, &order), "b g");
+        selection.step(&order, Motion::Left, GRID, true);
+        assert_eq!(chosen(&selection, &order), "g h i");
+        selection.move_cursor(&order, Motion::First, GRID);
+        selection.step(&order, Motion::Right, GRID, false);
+        assert_eq!(chosen(&selection, &order), "b");
     }
 
     #[test]

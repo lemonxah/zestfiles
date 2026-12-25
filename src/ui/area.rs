@@ -1,7 +1,7 @@
-use crate::app::App;
 use crate::app::dialog::Dialog;
-use crate::app::message::Message;
+use crate::app::message::{Message, PaneMessage};
 use crate::app::pane::Pane;
+use crate::app::{App, pane_message};
 use crate::ui::dialogs;
 use crate::ui::focus::{self, Arrow, Part, Pick, Reveal, Survey};
 use crate::ui::kit::Element;
@@ -18,7 +18,7 @@ pub struct Area<'a> {
     content: Element<'a>,
     id: Id,
     awake: bool,
-    fields: bool,
+    leave: Option<Message>,
     passes: Option<Passes<'a>>,
 }
 
@@ -33,7 +33,6 @@ pub fn dialog<'a>(app: &'a App, dialog: &'a Dialog) -> Area<'a> {
 
 pub fn part<'a>(app: &'a App, part: Part, content: impl Into<Element<'a>>) -> Area<'a> {
     let mut area = area(part.id(), content).awake(app.areas_take_keys());
-    area.fields = part == Part::Search;
     area.passes = Some(Box::new(|key, modified, modifiers| {
         app.passes_an_area(key, modified, modifiers)
     }));
@@ -42,6 +41,7 @@ pub fn part<'a>(app: &'a App, part: Part, content: impl Into<Element<'a>>) -> Ar
 
 pub fn search<'a>(app: &'a App, pane: &'a Pane, content: impl Into<Element<'a>>) -> Area<'a> {
     let mut area = part(app, Part::Search, content);
+    area.leave = Some(pane_message(pane.id, PaneMessage::FieldLeft));
     if app.pane().id != pane.id {
         area.id = Id::new("other-search");
     }
@@ -53,7 +53,7 @@ pub fn area<'a>(id: Id, content: impl Into<Element<'a>>) -> Area<'a> {
         content: content.into(),
         id,
         awake: true,
-        fields: false,
+        leave: None,
         passes: None,
     }
 }
@@ -179,7 +179,17 @@ impl Widget<Message, Theme, iced::Renderer> for Area<'_> {
             .as_widget_mut()
             .operate(tree, layout, renderer, &mut survey);
         let typing = survey.is_typing();
-        if !survey.has_focus() || typing && !self.fields {
+        if !survey.has_focus() || typing && self.leave.is_none() {
+            return;
+        }
+        if typing
+            && modifiers.is_empty()
+            && matches!(key, Key::Named(Named::ArrowDown | Named::Enter))
+        {
+            self.pick(None, tree, layout, renderer);
+            shell.publish(self.leave.take().unwrap_or(Message::Nothing));
+            shell.capture_event();
+            shell.request_redraw();
             return;
         }
         let step = self.passes.is_some()

@@ -145,6 +145,7 @@ pub enum PaneMessage {
     ColumnMenu(Point),
     FilterChanged(String),
     FilterClosed,
+    FieldLeft,
     LocationEdit,
     LocationEdited(String),
     LocationSubmitted,

@@ -52,7 +52,9 @@ impl<'a> List<'a, '_> {
                 })
         });
         let hovered = pane.hovered == Some(index) && self.app.drag.is_none();
-        let cursor = self.active && !selected && pane.selection.cursor() == Some(&entry.path);
+        let cursor = self.active
+            && (!selected || pane.selection.len() > 1)
+            && pane.selection.cursor() == Some(&entry.path);
         let back = if target {
             fade(style.accent, 0.2)
         } else if selected && self.active {

@@ -509,6 +509,7 @@ impl App {
                 self.scroll_to_cursor(id);
                 self.thumbs_stale = true;
             }
+            PaneMessage::FieldLeft => self.leave_field(id),
             PaneMessage::LocationEdit => {
                 self.focus_pane(id);
                 self.edit_location();

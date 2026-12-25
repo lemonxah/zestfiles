@@ -571,11 +571,12 @@ impl App {
             let id = self.pane().id;
             let pane = self.pane_mut();
             let layout = pane.layout(&config);
-            if modifiers.control() && !modifiers.shift() {
-                return;
-            }
             pane.with_selection(|selection, order| {
-                selection.step(order, motion, layout, modifiers.shift());
+                if modifiers.control() && !modifiers.shift() {
+                    selection.move_cursor(order, motion, layout);
+                } else {
+                    selection.step(order, motion, layout, modifiers.shift());
+                }
             });
             self.scroll_to_cursor(id);
             return;

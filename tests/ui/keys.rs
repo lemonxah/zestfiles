@@ -14,7 +14,7 @@ use zestfiles::app::menu::MenuEntry;
 use zestfiles::app::message::{DropAction, Loaded, Message, SidebarMessage};
 use zestfiles::ui::focus::Part;
 use zestfiles_core::archive::Format;
-use zestfiles_core::config::Section;
+use zestfiles_core::config::{Section, ViewMode};
 use zestfiles_core::devices::{Device, DeviceKind};
 use zestfiles_core::keymap::Command;
 
@@ -908,4 +908,173 @@ fn tabs_are_picked_and_closed_by_key() {
     screen.key("ctrl+w");
     assert_eq!(screen.app.tabs.len(), 1);
     assert_eq!(shown_folder(&screen), screen.path("Documents"));
+}
+
+fn in_view(mode: ViewMode) -> Screen {
+    let mut config = plain();
+    config.view.mode = mode;
+    let mut screen = Screen::with(config, |home| {
+        for name in ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"] {
+            write(home.join(name), name);
+        }
+    });
+    assert_eq!(screen.app.pane().mode, mode);
+    screen.move_to(iced::Point::new(2.0, 2.0));
+    screen
+}
+
+fn cursor_name(screen: &Screen) -> Option<String> {
+    let path = screen.app.pane().selection.cursor()?;
+    Some(path.file_name()?.to_string_lossy().into_owned())
+}
+
+fn has_edge(screen: &mut Screen, name: &str) -> bool {
+    let accent = screen.app.style.accent;
+    let pane = screen.app.pane();
+    let index = pane.index_of(&screen.path(name)).unwrap();
+    let cell = pane.geometry(&screen.app.config).rect(index).unwrap();
+    let left = Rectangle {
+        x: (pane.origin.x + cell.x).round(),
+        y: (pane.origin.y + cell.center_y() - pane.offset).round(),
+        width: 5.0,
+        height: 1.0,
+    };
+    screen.colours(left).into_iter().any(|seen| {
+        (seen.r - accent.r).abs() + (seen.g - accent.g).abs() + (seen.b - accent.b).abs() < 0.1
+    })
+}
+
+#[test]
+fn the_cursor_moves_with_ctrl_and_the_selection_stays() {
+    for (mode, next) in [
+        (ViewMode::Icons, "ctrl+right"),
+        (ViewMode::Compact, "ctrl+right"),
+        (ViewMode::Details, "ctrl+down"),
+    ] {
+        let mut screen = in_view(mode);
+        screen.select(&["a.txt"]);
+        for _ in 0..2 {
+            screen.key(next);
+        }
+        assert_eq!(screen.selected(), ["a.txt"], "{mode:?}");
+        assert_eq!(cursor_name(&screen).as_deref(), Some("c.txt"), "{mode:?}");
+        screen.key("ctrl+space");
+        assert_eq!(screen.selected(), ["a.txt", "c.txt"], "{mode:?}");
+        screen.key("ctrl+end");
+        assert_eq!(screen.selected(), ["a.txt", "c.txt"], "{mode:?}");
+        assert_eq!(cursor_name(&screen).as_deref(), Some("e.txt"), "{mode:?}");
+        screen.key("ctrl+space");
+        screen.key("ctrl+space");
+        assert_eq!(screen.selected(), ["a.txt", "c.txt"], "{mode:?}");
+        screen.key("ctrl+home");
+        screen.key("ctrl+space");
+        assert_eq!(screen.selected(), ["c.txt"], "{mode:?}");
+        screen.key(next.trim_start_matches("ctrl+"));
+        assert_eq!(screen.selected(), ["b.txt"], "{mode:?}");
+    }
+}
+
+#[test]
+fn the_cursor_is_seen_on_plain_and_selected_items() {
+    for mode in [ViewMode::Icons, ViewMode::Compact, ViewMode::Details] {
+        let mut screen = in_view(mode);
+        screen.select(&["a.txt", "b.txt"]);
+        screen.key("ctrl+end");
+        assert!(has_edge(&mut screen, "e.txt"), "{mode:?}");
+        assert!(!has_edge(&mut screen, "a.txt"), "{mode:?}");
+        screen.key("ctrl+home");
+        assert!(has_edge(&mut screen, "a.txt"), "{mode:?}");
+        assert!(!has_edge(&mut screen, "b.txt"), "{mode:?}");
+        screen.select(&["a.txt"]);
+        assert!(!has_edge(&mut screen, "a.txt"), "{mode:?}");
+    }
+}
+
+#[test]
+fn the_view_follows_the_cursor() {
+    let mut config = plain();
+    config.view.mode = ViewMode::Details;
+    let mut screen = Screen::with(config, |home| {
+        for index in 0..200 {
+            write(home.join(format!("{index:03}.txt")), "");
+        }
+    });
+    screen.select(&["000.txt"]);
+    screen.key("ctrl+end");
+    assert!(screen.app.pane().offset > 1000.0);
+    assert_eq!(screen.selected(), ["000.txt"]);
+    assert!(screen.shows("199.txt"));
+}
+
+#[test]
+fn down_and_enter_go_from_the_filter_to_the_files() {
+    for key in ["down", "enter"] {
+        let mut screen = Screen::new();
+        screen.key("ctrl+i");
+        screen.write("a.txt");
+        let id = ids::filter(screen.app.pane().id);
+        assert!(screen.has_focus(&id), "{key}");
+        assert_eq!(screen.names(), ["alpha.txt", "beta.txt"], "{key}");
+        assert!(screen.selected().is_empty(), "{key}");
+        screen.key(key);
+        assert_eq!(stop(&mut screen), None, "{key}");
+        assert_eq!(screen.selected(), ["alpha.txt"], "{key}");
+        assert_eq!(screen.names(), ["alpha.txt", "beta.txt"], "{key}");
+        assert!(!screen.did(|effect| matches!(effect, Effect::Open { .. })));
+        screen.key("ctrl+a");
+        assert_eq!(screen.selected(), ["alpha.txt", "beta.txt"], "{key}");
+        screen.key("ctrl+i");
+        assert!(screen.has_focus(&id), "{key}");
+        assert_eq!(screen.app.pane().filter.as_deref(), Some("a.txt"), "{key}");
+        screen.key("ctrl+a");
+        screen.write("alp");
+        assert_eq!(screen.app.pane().filter.as_deref(), Some("alp"), "{key}");
+        screen.key("down");
+        screen.key("escape");
+        assert_eq!(screen.app.pane().filter, None, "{key}");
+    }
+}
+
+#[test]
+fn ctrl_a_in_the_filter_leaves_the_files_alone() {
+    let mut screen = Screen::new();
+    screen.key("ctrl+i");
+    screen.key("ctrl+a");
+    assert!(screen.selected().is_empty());
+    screen.write("a.txt");
+    screen.key("ctrl+a");
+    assert!(screen.selected().is_empty());
+}
+
+#[test]
+fn the_selection_stays_when_the_filter_is_left() {
+    let mut screen = Screen::new();
+    screen.select(&["beta.txt"]);
+    screen.key("ctrl+i");
+    screen.write("a.txt");
+    screen.key("down");
+    assert_eq!(screen.selected(), ["beta.txt"]);
+}
+
+#[test]
+fn down_goes_from_the_search_to_its_results() {
+    let mut screen = Screen::new();
+    screen.key("ctrl+f");
+    screen.write("alpha");
+    screen.wait("a result", |app| !app.pane().is_empty());
+    screen.key("down");
+    assert_eq!(stop(&mut screen), None);
+    assert_eq!(screen.selected(), ["alpha.txt"]);
+    assert!(screen.app.pane().search.is_some());
+}
+
+#[test]
+fn the_buttons_of_the_filter_are_reached_with_tab() {
+    let mut screen = Screen::new();
+    screen.key("ctrl+i");
+    screen.key("tab");
+    let close = screen.bounds(ids::close_filter(screen.app.pane().id));
+    assert!(close.contains(stop(&mut screen).unwrap().center()));
+    screen.key("enter");
+    assert_eq!(screen.app.pane().filter, None);
 }

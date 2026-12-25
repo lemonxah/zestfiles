@@ -1,11 +1,12 @@
 use super::effect::Effect;
-use super::message::{SidebarItem, SidebarMessage, TabMessage};
+use super::message::{PaneId, SidebarItem, SidebarMessage, TabMessage};
 use super::{App, ToastKind, keys};
 use iced::keyboard::{Key, Modifiers};
 use std::path::Path;
 use zestfiles_core::devices::Device;
 use zestfiles_core::keymap::Command;
 use zestfiles_core::network::{Origin, Share};
+use zestfiles_core::selection::{Layout, Motion};
 
 const TABS: [Command; 9] = [
     Command::TabOne,
@@ -83,6 +84,22 @@ impl App {
     pub(super) fn step_area(&mut self, forward: bool) {
         self.pane_mut().location_edit = None;
         self.effects.push(Effect::FocusArea(forward));
+    }
+
+    pub(super) fn leave_field(&mut self, id: PaneId) {
+        self.focus_pane(id);
+        if let Some(pane) = self.find_pane_mut(id) {
+            let only = Layout {
+                columns: 1,
+                rows_per_page: 1,
+            };
+            pane.with_selection(|selection, order| {
+                if selection.in_order(order).is_empty() {
+                    selection.step(order, Motion::First, only, false);
+                }
+            });
+        }
+        self.scroll_to_cursor(id);
     }
 
     pub(super) fn go_to_tab(&mut self, command: Command) {
