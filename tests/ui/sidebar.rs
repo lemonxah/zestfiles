@@ -1901,7 +1901,7 @@ fn an_old_reading_of_the_bookmarks_does_not_undo_a_change() {
 
 #[test]
 fn reading_the_bookmarks_waits_for_changes_that_are_being_saved() {
-    let mut screen = bare(Section::Bookmarks);
+    let screen = bare(Section::Bookmarks);
     let folder = |number: usize| PathBuf::from(format!("/{number}"));
     for number in 1..=40 {
         let bookmark = Bookmark::for_path(&folder(number));

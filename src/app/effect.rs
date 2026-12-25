@@ -964,17 +964,6 @@ fn load_places(bookmarks: Result<Vec<Bookmark>, Failure>, saves: usize, env: &En
             .filter(|folder| !network::is_remote(folder) && !folder.is_dir())
             .collect(),
     ));
-    let mut hosts = Vec::new();
-    if env.system {
-        match network::discover(&Control::default()) {
-            Ok(found) => hosts = found,
-            Err(error) => loaded(Loaded::Saved(Err(Failure::from(error)))),
-        }
-        if let Ok(text) = std::fs::read_to_string(env.home.join(".ssh/config")) {
-            hosts.extend(network::ssh_hosts(&text));
-        }
-    }
-    loaded(Loaded::Hosts(hosts));
 }
 
 fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>) {
