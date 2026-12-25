@@ -172,6 +172,7 @@ impl Shell {
                     y: Some(offset),
                 },
             ),
+            Effect::ScrollBy(id, by) => operation::scroll_by(id, AbsoluteOffset { x: 0.0, y: by }),
             Effect::Locate {
                 point,
                 zones,

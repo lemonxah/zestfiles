@@ -197,6 +197,12 @@ impl Screen {
                         },
                     ));
                 }
+                Effect::ScrollBy(id, by) => {
+                    self.operate(operation::scrollable::scroll_by::<()>(
+                        id,
+                        operation::scrollable::AbsoluteOffset { x: 0.0, y: by },
+                    ));
+                }
                 Effect::SelectText(id, length) => {
                     self.operate(operation::focusable::focus::<()>(id.clone()));
                     if length == usize::MAX {

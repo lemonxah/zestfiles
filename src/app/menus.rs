@@ -124,6 +124,7 @@ pub fn command_icon(command: Command) -> &'static str {
         | Command::Compress => "package-x-generic",
         Command::Properties => "document-properties",
         Command::AddBookmark => "bookmark-new",
+        Command::QuickLook => "view-fullscreen",
         Command::SetWallpaper => "preferences-desktop-wallpaper",
         Command::Preferences => "preferences-system",
         Command::ConnectServer => "network-server",
@@ -242,6 +243,9 @@ impl App {
         }
         if files {
             entries.push(self.open_with_menu(selected));
+        }
+        if one {
+            entries.push(self.entry_for(Command::QuickLook));
         }
         if one && (folders || pane.folder().is_some()) {
             entries.push(self.entry_as(Command::OpenTerminal, "Open terminal here"));

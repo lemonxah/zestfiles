@@ -16,7 +16,7 @@ use zestfiles_core::Entry;
 use zestfiles_core::entry::Kind;
 use zestfiles_core::format::{self, count};
 use zestfiles_core::nav::Location;
-use zestfiles_core::preview::Content;
+use zestfiles_core::preview::{Content, Preview};
 use zestfiles_core::{icons, mime, vcs};
 
 const PATIENCE: Duration = Duration::from_millis(300);
@@ -53,13 +53,13 @@ enum Value<'a> {
     Tags(&'a [String]),
 }
 
-enum Body<'a> {
+pub(super) enum Body<'a> {
     Text { text: &'a str, truncated: bool },
     List { title: String, items: List<'a> },
     Note(&'static str),
 }
 
-struct List<'a> {
+pub(super) struct List<'a> {
     rows: Vec<(&'a str, String)>,
     more: usize,
 }
@@ -77,7 +77,7 @@ pub fn view(app: &App) -> Element<'_> {
     .into()
 }
 
-fn key(value: impl Hash) -> u64 {
+pub(super) fn key(value: impl Hash) -> u64 {
     let mut hasher = DefaultHasher::new();
     value.hash(&mut hasher);
     hasher.finish()
@@ -277,10 +277,31 @@ fn file<'a>(app: &'a App, pane: &'a Pane, entry: &'a Entry, size: Size) -> Subje
         rows.push(("Git".into(), Value::State(state, colour)));
     }
 
-    let content = match preview.map(|preview| &preview.content) {
-        None => {
-            (app.now.duration_since(app.preview_since) > PATIENCE).then_some(Body::Note("Loading"))
-        }
+    let late = app.now.duration_since(app.preview_since) > PATIENCE;
+    let content = contents(preview, units, late);
+    Subject {
+        key: key(&entry.path),
+        icons: if entry.is_dir() {
+            icons::for_folder(&entry.path)
+        } else {
+            mime::icon_names(&entry.mime)
+        },
+        symbol: if entry.is_dir() { "folder" } else { "file" },
+        name: entry.name.clone(),
+        kind: mime::description(&entry.mime),
+        picture: picture(app, entry, size),
+        rows,
+        content,
+    }
+}
+
+pub(super) fn contents(
+    preview: Option<&Preview>,
+    units: format::Units,
+    late: bool,
+) -> Option<Body<'_>> {
+    match preview.map(|preview| &preview.content) {
+        None => late.then_some(Body::Note("Loading")),
         Some(Content::Text { text, .. }) if text.is_empty() => Some(Body::Note("Empty file")),
         Some(Content::Text { text, truncated }) => Some(Body::Text {
             text,
@@ -316,20 +337,6 @@ fn file<'a>(app: &'a App, pane: &'a Pane, entry: &'a Entry, size: Size) -> Subje
             },
         }),
         Some(Content::Image { .. } | Content::None) => None,
-    };
-    Subject {
-        key: key(&entry.path),
-        icons: if entry.is_dir() {
-            icons::for_folder(&entry.path)
-        } else {
-            mime::icon_names(&entry.mime)
-        },
-        symbol: if entry.is_dir() { "folder" } else { "file" },
-        name: entry.name.clone(),
-        kind: mime::description(&entry.mime),
-        picture: picture(app, entry, size),
-        rows,
-        content,
     }
 }
 
@@ -454,7 +461,7 @@ fn arrange<'a>(app: &App, subject: Subject<'a>, size: Size) -> Element<'a> {
     .max_height(most);
     let content = subject
         .content
-        .map_or_else(nothing, |content| body(style, content));
+        .map_or_else(nothing, |content| body(style, content, content_id()));
     fresh(
         subject.key,
         column![information, content]
@@ -508,7 +515,7 @@ fn dot<'a>(style: Style, tag: &'a str) -> Element<'a> {
     .into()
 }
 
-fn body<'a>(style: Style, content: Body<'a>) -> Element<'a> {
+pub(super) fn body<'a>(style: Style, content: Body<'a>, id: Id) -> Element<'a> {
     let small = style.size * SMALL;
     let note = |note: String| {
         container(shorten::line(style, note).size(small).colour(style.muted))
@@ -530,7 +537,7 @@ fn body<'a>(style: Style, content: Body<'a>) -> Element<'a> {
                     )
                     .padding([8.0, MARGIN]),
                 )
-                .id(content_id())
+                .id(id)
                 .direction(Direction::Both {
                     vertical: bar(),
                     horizontal: bar(),
@@ -576,7 +583,7 @@ fn body<'a>(style: Style, content: Body<'a>) -> Element<'a> {
                 .into(),
                 container(
                     kit::scroll(style, rows)
-                        .id(content_id())
+                        .id(id)
                         .width(Length::Fill)
                         .height(Length::Fill),
                 )

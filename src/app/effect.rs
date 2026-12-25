@@ -3,6 +3,7 @@ use crate::app::message::{
     DropAction, DropZone, Dropped, Failure, Generation, JobDone, JobId, JobMessage, Listing,
     Loaded, Message, OpenIn, PaneId, PaneMessage,
 };
+use crate::app::quick_look::{self, Task};
 use crate::app::windows::WindowMessage;
 use iced::Point;
 use iced::widget::Id;
@@ -98,6 +99,7 @@ pub enum Effect {
     UnlessTyping(zestfiles_core::keymap::Command),
     Scroll(PaneId, f32),
     ScrollTo(Id, f32),
+    ScrollBy(Id, f32),
     Locate {
         point: Point,
         zones: Vec<(Id, DropZone)>,
@@ -191,6 +193,7 @@ pub enum Effect {
     NewWindow(Option<String>),
     MoveTab(u64, Box<MovedTab>),
     Attention(Option<String>),
+    QuickLook(Box<Task>),
     Wallpaper {
         command: String,
         file: PathBuf,
@@ -913,6 +916,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         | Effect::AcceptDrop(_)
         | Effect::Exit
         | Effect::Attention(_)
+        | Effect::ScrollBy(..)
         | Effect::Watch(_)
         | Effect::Thumbnails(_)
         | Effect::LoadConfig
@@ -1187,6 +1191,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
                 result.map_err(Failure::from),
             )));
         }
+        Effect::QuickLook(task) => quick_look::work(*task, &env.thumbnailer, &**emit),
         Effect::Wallpaper { command, file } => {
             if env.system || !command.is_empty() {
                 launched(wallpaper::set(&command, &file));

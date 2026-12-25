@@ -55,6 +55,7 @@ impl App {
                     self.config.behaviour.terminal.clone(),
                 ));
             }
+            Command::QuickLook => self.toggle_quick_look(),
             Command::SetWallpaper => self.set_wallpaper(),
             Command::MoveTabToWindow => self.move_to_window(self.active),
             Command::Back => self.step_history(id, false),
@@ -489,6 +490,10 @@ impl App {
                 }
                 _ => {}
             }
+            return;
+        }
+        if self.quick_look.is_some() {
+            self.quick_look_key(key, modified, modifiers, text);
             return;
         }
         if self.pane().location_edit.is_some()

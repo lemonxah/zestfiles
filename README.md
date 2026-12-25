@@ -6,6 +6,7 @@ A file browser for Wayland, written in Rust with iced. The interface is small, s
 
 - Icon, compact and details views, with sorting, grouping, zoom and thumbnails. Every folder can keep its own view
 - Tabs, split view, folder tree and a preview panel for text, pictures, PDF files, archives and media details
+- Large preview at the size of the window with zoom
 - Tabs can move to a window of their own, and folders from other programs can open as tabs of the open window
 - Sidebar with places, bookmarks, devices, network and tags
 - Copy, move, link, duplicate and delete, with progress, pause, conflict questions, undo and redo
@@ -177,6 +178,7 @@ The names in the first column are used in `[keys]`.
 | `toggle-sidebar` | Show sidebar | `F9` |
 | `toggle-tree` | Show folder tree | `F7` |
 | `toggle-preview` | Show preview | `F11` |
+| `quick-look` | Large preview | `Shift+Space` |
 | `toggle-status-bar` | Show status bar | |
 | `toggle-thumbnails` | Show thumbnails | |
 | `set-wallpaper` | Set as wallpaper | |
@@ -188,6 +190,22 @@ The names in the first column are used in `[keys]`.
 | `cancel` | Cancel | `Escape` |
 
 These keys are fixed: the arrow keys, `Home`, `End`, `PageUp` and `PageDown` move the selection and extend it with `Shift`. `Space` shows or hides the preview, `Ctrl+Space` adds or removes the current item. Typing letters jumps to a name.
+
+### Large preview
+
+`Shift+Space` shows the selected file at the size of the window: pictures, the first page of PDF files, stills of videos, text, media details, and lists of archives and folders. When several files are selected, it goes through those.
+
+| Key or action | Result |
+| --- | --- |
+| Arrow keys | Next and previous file |
+| `Enter` | Open the file |
+| `Escape`, `Space`, `Shift+Space` | Close |
+| `+`, `-`, wheel, `Ctrl` and touchpad scrolling | Zoom |
+| `0`, `1`, double click | Fit into the window, full size |
+| Drag, touchpad scrolling | Move a zoomed picture |
+| `PageUp`, `PageDown`, `Home`, `End` | Scroll text and lists |
+
+Pictures larger than 4096 pixels are scaled down, pages and stills larger than 3072 pixels too. Pictures of more than 512 MiB in memory cannot be shown. The programs are those for [thumbnails](#programs-it-uses). Text stops after 64 KiB, archives after 200 and folders after 100 items.
 
 ## Settings
 

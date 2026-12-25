@@ -1,3 +1,5 @@
+mod quick_look;
+
 use crate::support::{Screen, plain, sample, test_env, write};
 use iced::futures::StreamExt;
 use iced::futures::executor::block_on;

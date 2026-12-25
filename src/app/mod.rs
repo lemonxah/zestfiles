@@ -15,6 +15,7 @@ pub mod pane;
 pub mod panels;
 pub mod panes;
 pub mod pointer;
+pub mod quick_look;
 mod sidebar;
 mod tabs;
 pub mod toolbar;
@@ -163,6 +164,7 @@ pub struct App {
     pub preview_since: Instant,
     preview_of: Option<(PathBuf, Option<SystemTime>, u64)>,
     preview_control: Control,
+    pub quick_look: Option<quick_look::QuickLook>,
     dialog_control: Control,
     saving: Option<Config>,
     pub window: Size,
@@ -223,6 +225,7 @@ impl App {
             preview_since: Instant::now(),
             preview_of: None,
             preview_control: Control::default(),
+            quick_look: None,
             dialog_control: Control::default(),
             saving: None,
             focused: true,
@@ -444,6 +447,10 @@ impl App {
             || !self.jobs.is_empty()
             || !self.toasts.is_empty()
             || self.awaits_preview()
+            || self
+                .quick_look
+                .as_ref()
+                .is_some_and(|look| look.is_waiting())
         {
             Some(Duration::from_millis(250))
         } else {
@@ -575,6 +582,7 @@ impl App {
             Message::Pane(id, message) => self.pane_message(id, message),
             Message::Tab(message) => self.tab_message(message),
             Message::Window(message) => self.window_message(message),
+            Message::QuickLook(message) => self.quick_look_message(message),
             Message::Sidebar(message) => self.sidebar_message(message),
             Message::Dialog(message) => self.dialog_message(message),
             Message::Menu(message) => self.menu_message(message),
@@ -617,6 +625,7 @@ impl App {
         }
         self.leave_other_addresses();
         self.refresh_preview();
+        self.settle_quick_look();
         let index = self.active.min(self.tabs.len() - 1);
         for pane in &mut self.tabs[index].panes {
             if pane.settle(&self.config) {

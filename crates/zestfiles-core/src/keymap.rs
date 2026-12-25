@@ -103,6 +103,7 @@ commands! {
     ToggleSidebar "toggle-sidebar" "Show sidebar" ["F9"],
     ToggleTree "toggle-tree" "Show folder tree" ["F7"],
     TogglePreview "toggle-preview" "Show preview" ["F11"],
+    QuickLook "quick-look" "Large preview" ["Shift+Space"],
     ToggleStatusBar "toggle-status-bar" "Show status bar" [],
     ToggleThumbnails "toggle-thumbnails" "Show thumbnails" [],
     SetWallpaper "set-wallpaper" "Set as wallpaper" [],
