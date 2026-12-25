@@ -667,7 +667,7 @@ The command is run by `sh` in the current folder. These placeholders are replace
 | `%D` | Paths of the folders that hold the items |
 | `%%` | A percent sign |
 
-Values are quoted for the shell, with or without quotes around the placeholder. In the menu of the folder itself, the folder is the only item. A command is refused when a placeholder stands where a file name could be run as code, for example inside `$(( ))`.
+Values are quoted for the shell, with or without quotes around the placeholder. In the menu of the folder itself, the folder is the only item. A command is refused when a placeholder stands where a file name could be run as code: inside `$(( ))`, next to a comparison like `-gt`, and in the program text of `awk`, `sed`, `perl`, `python`, `ruby`, `node`, `php` and `lua`. Pass the file as an argument there, like in `python3 -c "import sys; print(sys.argv[1])" %f`. For `sh -c`, `eval`, `trap`, `watch`, `ssh` and the `exec` of `hyprctl` and `swaymsg`, the value is quoted for the second shell as well. Other programs that run a part of their arguments are not recognised.
 
 The preferences window can import the custom actions of Thunar from `~/.config/Thunar/uca.xml`.
 

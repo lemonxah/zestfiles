@@ -1,3 +1,4 @@
+use super::roles::{Role, role};
 use crate::{Error, Result};
 
 pub(crate) type Values<'a> = dyn Fn(char) -> Option<Vec<Vec<u8>>> + 'a;
@@ -7,7 +8,7 @@ const SHELLS: &[&str] = &[
     "${SHELL}",
 ];
 
-const EVALUATORS: &[&str] = &["eval", "watch"];
+const COMPARISONS: &[&str] = &["-eq", "-ne", "-lt", "-le", "-gt", "-ge"];
 
 const PREFIXES: &[&str] = &[
     "if", "then", "elif", "else", "while", "until", "do", "{", "!", "time", "exec", "command",
@@ -64,7 +65,7 @@ pub(crate) fn takes_script(words: &[String]) -> bool {
         .is_some_and(|at| words[..start + at].iter().any(|word| shell(word).is_some()))
 }
 
-fn is_command_flag(word: &str) -> bool {
+pub(super) fn is_command_flag(word: &str) -> bool {
     word == "--command"
         || word
             .strip_prefix('-')
@@ -80,7 +81,7 @@ fn is_fish(words: &[String]) -> bool {
     words.iter().rev().find_map(|word| shell(word)) == Some("fish")
 }
 
-fn base(word: &str) -> &str {
+pub(super) fn base(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }
 
@@ -156,11 +157,11 @@ impl Command {
         self.words.clear();
     }
 
-    fn evaluates(&self) -> bool {
-        self.words
-            .first()
-            .is_some_and(|word| EVALUATORS.contains(&base(word)))
-            || takes_script(&self.words)
+    fn takes_variable(&self) -> bool {
+        let first = self.words.first().map(String::as_str);
+        let last = self.words.last().map_or("", String::as_str);
+        COMPARISONS.contains(&last)
+            || (last == "-v" && matches!(first, Some("[" | "[[" | "test" | "printf" | "-v")))
     }
 }
 
@@ -261,6 +262,7 @@ impl Expansion<'_> {
             match self.stack.last().copied() {
                 None | Some(Frame::Paren | Frame::Tick) => self.plain(letter),
                 Some(Frame::Single) => {
+                    self.uncertain |= letter == '`' && self.stack.contains(&Frame::Tick);
                     self.note(letter);
                     self.copy(1);
                     if letter == '\'' {
@@ -454,12 +456,21 @@ impl Expansion<'_> {
     }
 
     fn script(&mut self) -> Result<bool> {
-        if !self.command().evaluates() {
-            return Ok(false);
+        let found = static_word(&self.template[self.at..]);
+        let text = found.as_ref().map_or_else(
+            || loose_word(&self.template[self.at..]),
+            |(text, _)| text.clone(),
+        );
+        match role(&self.command().words, &text) {
+            Role::Plain => return Ok(false),
+            Role::Phrase if !text.contains(char::is_whitespace) => return Ok(false),
+            Role::Script | Role::Phrase if !self.uncertain => {}
+            _ => {
+                self.command().guarded = true;
+                return Ok(false);
+            }
         }
-        let static_word = (!self.stack.contains(&Frame::Tick))
-            .then(|| static_word(&self.template[self.at..]))
-            .flatten();
+        let static_word = found.filter(|_| !self.stack.contains(&Frame::Tick));
         let Some((script, length)) = static_word else {
             self.command().guarded = true;
             return Ok(false);
@@ -490,6 +501,15 @@ impl Expansion<'_> {
             }
         }
         false
+    }
+
+    fn precedes_comparison(&self) -> bool {
+        let rest = self.template[self.at..]
+            .iter()
+            .skip_while(|letter| !letter.is_whitespace())
+            .skip_while(|letter| letter.is_whitespace());
+        let word: String = rest.take_while(|letter| !letter.is_whitespace()).collect();
+        COMPARISONS.contains(&word.as_str())
     }
 
     fn placeholder(&mut self, after_dollar: bool) -> Result<bool> {
@@ -523,7 +543,8 @@ impl Expansion<'_> {
             .rev()
             .take_while(|frame| !matches!(frame, Frame::Paren | Frame::Tick))
             .any(|frame| matches!(frame, Frame::Arithmetic(_)));
-        if after_dollar || self.uncertain || guarded || sums {
+        let compared = self.command().takes_variable() || self.precedes_comparison();
+        if after_dollar || self.uncertain || guarded || sums || compared {
             return Err(Error::Invalid(format!(
                 "The command uses %{code} in a place where file names are not safe"
             )));
@@ -583,6 +604,20 @@ fn ends_with_variable(text: &str) -> bool {
     let name = |letter: char| letter.is_ascii_alphanumeric() || letter == '_';
     let start = text.trim_end_matches(name);
     start.ends_with('$') && start.len() < text.len()
+}
+
+fn loose_word(template: &[char]) -> String {
+    let mut open = None;
+    let mut text = String::new();
+    for &letter in template {
+        match (open, letter) {
+            (Some(quote), _) if quote == letter => open = None,
+            (None, '\'' | '"') => open = Some(letter),
+            (None, _) if letter.is_whitespace() => break,
+            _ => text.push(letter),
+        }
+    }
+    text
 }
 
 fn static_word(template: &[char]) -> Option<(String, usize)> {
@@ -919,5 +954,220 @@ mod tests {
         }
         assert_eq!(quote(b""), "''");
         assert!(OsStr::from_bytes(b"\xff").to_str().is_none());
+    }
+
+    #[test]
+    fn names_are_not_run_by_programs_that_take_code() {
+        let evil = b"a[$(touch pwned)]";
+        for template in [
+            "trap 'echo %f' EXIT",
+            "trap -- \"echo %f\" EXIT",
+            "script -qc 'echo %f' /dev/null",
+            "flock lock -c 'echo %f'",
+            "[[ %f -gt 5 ]]",
+            "[[ 5 -lt %f ]]",
+            "if [[ -n x && \"%f\" -eq 1 ]]; then :; fi",
+            "[ -v %f ]",
+            "test -v '%f'",
+            "printf -v %f x",
+            "let x=%f",
+            "let \"%f = 1\"",
+        ] {
+            let folder = tempdir().unwrap();
+            if let Ok(line) = expand(template, &one(evil)) {
+                let _ = Command::new("sh")
+                    .args(["-c", &line])
+                    .current_dir(folder.path())
+                    .output()
+                    .unwrap();
+            }
+            assert!(!folder.path().join("pwned").exists(), "{template}");
+        }
+        for template in [
+            "python3 -c \"print('%f')\"",
+            "python -Ic 'print(\"%f\")'",
+            "/usr/bin/python3.14 -c'print(\"%f\")'",
+            "perl -ne 'print \"%f\"' x",
+            "perl -i.bak -pe s/a/%f/ x",
+            "ruby -e 'puts %f'",
+            "node --eval 'x(\"%f\")'",
+            "node -p '\"%f\"'",
+            "php -r 'echo \"%f\";'",
+            "lua -e 'print(\"%f\")'",
+            "awk '{print \"%f\"}' x",
+            "gawk -F : -v a=b '{print \"%f\"}' x",
+            "sort x | awk '{print \"%f\"}'",
+            "sed 's|a|%f|' x",
+            "sed -i 's|a|%f|' x",
+            "sed -n -e p -e 's|a|%f|' x",
+            "sed --expression='s|a|%f|' x",
+            "sudo -u me awk '{print \"%f\"}' x",
+            "timeout 5 xargs -0 sed s/a/%f/",
+            "eval sh -c '%f'",
+            "ssh host sh -c '%f'",
+            "ssh host python3 -c 'print(\"%f\")'",
+            "eval awk '%f'",
+        ] {
+            let error = expand(template, &one(evil)).unwrap_err();
+            assert!(error.to_string().contains("not safe"), "{template}");
+        }
+    }
+
+    #[test]
+    fn names_for_other_programs_are_not_quoted_twice() {
+        for template in [
+            "python3 script.py %f",
+            "python3 -c 'import sys' %f",
+            "python3 -m http.server -d %f",
+            "perl -pe s/a/b/ %f",
+            "perl -I %f x.pl",
+            "awk -F: '{print $1}' %f",
+            "awk -f x.awk %f",
+            "awk -v name=%f '{print name}' x",
+            "sed -i s/a/b/ %f",
+            "sed -e s/a/b/ %f",
+            "sed -f x.sed %f",
+            "sed -f %f x",
+            "cp awk %f",
+            "ls sed %f",
+            "flock lock tar -c %f",
+            "flock lock %f",
+            "ssh -i %f host",
+            "ssh-copy-id -i %f host",
+            "xterm -T %f",
+            "xterm -e less %f",
+            "tmux new -c %f",
+            "trap '' INT; ls %f",
+            "[ 1 -gt 0 ] && ls %f",
+            "[[ %f == *.png ]]",
+            "cp -v %f x",
+            "test -e %f",
+            "tail -n 5 %f",
+            "node %f",
+            "watch -x less %f",
+        ] {
+            let line = expand(template, &one(b"a b")).unwrap();
+            assert_eq!(line, template.replace("%f", "'a b'"), "{template}");
+        }
+    }
+
+    #[test]
+    fn text_that_another_shell_reads_is_quoted_for_it() {
+        let expanded = |template: &str| expand(template, &one(b"a b")).unwrap();
+        let twice = r"''\''a b'\'''";
+        for template in [
+            "ssh host cat %f",
+            "ssh -p 22 -i key me@host cat %f",
+            "hyprctl dispatch exec mpv %f",
+            "swaymsg exec mpv %f",
+        ] {
+            assert_eq!(expanded(template), template.replace("%f", twice));
+        }
+        for (template, line) in [
+            ("ssh host 'cat %f'", r"ssh host 'cat '\''a b'\'''"),
+            ("xterm -e \"less %f\"", r"xterm -e 'less '\''a b'\'''"),
+            ("tmux new 'less %f'", r"tmux new 'less '\''a b'\'''"),
+            ("swaymsg 'exec mpv %f'", r"swaymsg 'exec mpv '\''a b'\'''"),
+        ] {
+            assert_eq!(expanded(template), line);
+        }
+    }
+
+    #[test]
+    fn no_mix_of_command_and_name_runs_the_name() {
+        const PIECES: &[&str] = &[
+            "%f",
+            "%F",
+            "\"%f\"",
+            "'%f'",
+            "\"",
+            "'",
+            " ",
+            " ",
+            "$(",
+            ")",
+            "`",
+            "\\",
+            "{ ",
+            "; }",
+            "(",
+            "${x:-",
+            "}",
+            "$((",
+            "))",
+            "echo ",
+            "printf %s ",
+            "; sh -c ",
+            "; eval ",
+            "; trap ",
+            "[[ ",
+            " ]]",
+            " -gt ",
+            "x=",
+            "\"$x\"",
+            "&& ",
+            "| ",
+            "; ",
+            "\n",
+            "<<<",
+            "<<E\n",
+            "\nE\n",
+            "case ",
+            " in ",
+            "esac",
+            "#",
+            "$'",
+            "\\\n",
+            "!",
+            "; awk ",
+            "; sed ",
+            "; let ",
+            " EXIT",
+        ];
+        const NAMES: &[&[u8]] = &[
+            b"$(touch pwned)",
+            b"`touch pwned`",
+            b"'$(touch pwned)'",
+            b"\"$(touch pwned)\"",
+            b"';touch pwned;'",
+            b"\";touch pwned;\"",
+            b"\ntouch pwned\n",
+            b"a[$(touch pwned)]",
+            b"\\';touch pwned;\\'",
+            b")\ntouch pwned\n(",
+            b"}\ntouch pwned\n",
+            b"\xff';touch pwned;'",
+        ];
+        let folder = tempdir().unwrap();
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = |count: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % count as u64) as usize
+        };
+        let mut expanded = 0;
+        for _ in 0..600 {
+            let length = 2 + next(9);
+            let mut template: String = (0..length).map(|_| PIECES[next(PIECES.len())]).collect();
+            template.push_str(["", " %f", "\"%f\"", "; echo %f"][next(4)]);
+            let name = NAMES[next(NAMES.len())];
+            let Ok(line) = expand(&template, &one(name)) else {
+                continue;
+            };
+            expanded += 1;
+            let _ = Command::new("timeout")
+                .args(["5", "sh", "-c", &line])
+                .current_dir(folder.path())
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap();
+            assert!(
+                !folder.path().join("pwned").exists(),
+                "{template:?} {:?} -> {line}",
+                String::from_utf8_lossy(name)
+            );
+        }
+        assert!(expanded > 200, "{expanded}");
     }
 }
