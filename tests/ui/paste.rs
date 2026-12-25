@@ -518,6 +518,24 @@ fn commands_in_recent_depend_on_the_selected_files() {
 }
 
 #[test]
+fn an_older_answer_about_read_only_folders_is_ignored() {
+    let mut screen = recent_screen(plain());
+    let (pane, generation) = (screen.app.pane().id, screen.app.pane().generation);
+    let home = screen.home();
+    screen.command(Command::Reload);
+    screen.send(Message::Loaded(Loaded::Errand(Report::ParentsChecked {
+        pane,
+        generation,
+        folders: vec![home.clone()],
+        read_only: HashSet::from([home]),
+    })));
+    screen.menu_on("alpha.txt");
+    assert_eq!(enabled(&screen, "Move to trash"), Some(true));
+    screen.key("escape");
+    unlock(&screen.path("locked"));
+}
+
+#[test]
 fn files_are_renamed_trashed_and_compressed_from_recent() {
     let mut screen = recent_screen(plain());
     unlock(&screen.path("locked"));
