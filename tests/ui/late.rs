@@ -8,6 +8,7 @@ use iced::widget::Id;
 use iced_test::selector::Candidate;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use zestfiles::app::chooser::ChooserMessage;
 use zestfiles::app::dialog::{Confirm, Dialog};
 use zestfiles::app::effect::{Effect, JobSpec};
 use zestfiles::app::finder::FinderMessage;
@@ -522,4 +523,22 @@ fn a_dialog_that_arrives_late_closes_an_open_menu() {
         Some(Dialog::Failure { .. })
     ));
     assert!(screen.app.menu.is_none());
+}
+
+#[test]
+fn a_question_above_another_dialog_gives_the_focus_back_to_that_dialog() {
+    let mut screen = Screen::start(plain(), Session::default(), sample, |_| Start {
+        choose: Some(Box::new(crate::chooser::saving("alpha.txt"))),
+        ..Start::default()
+    });
+    screen.hold_back(|effect| matches!(effect, Effect::CheckChoice(..)));
+    screen.send(Message::Chooser(ChooserMessage::Accept));
+    screen.command(Command::NewFolder);
+    screen.let_go();
+    assert!(matches!(
+        screen.app.dialogs[..],
+        [Dialog::New(_), Dialog::Confirm(Confirm::Overwrite(_))]
+    ));
+    screen.key("escape");
+    assert_eq!(focused(&mut screen), [Some(ids::dialog())]);
 }

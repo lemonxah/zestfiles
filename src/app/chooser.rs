@@ -282,7 +282,7 @@ impl App {
     }
 
     pub(super) fn select_name(&mut self) {
-        if let Some(chooser) = &self.chooser {
+        if let Some(chooser) = self.chooser.as_ref().filter(|_| self.dialogs.is_empty()) {
             self.effects
                 .push(Effect::SelectText(ids::chooser("name"), chooser.stem()));
         }
