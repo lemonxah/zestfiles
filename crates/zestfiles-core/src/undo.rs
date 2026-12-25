@@ -247,7 +247,7 @@ fn open_parent(path: &Path) -> Result<()> {
     }
 }
 
-fn withdraw(trash: &Trash, path: &Path, stuck: &[PathBuf]) -> Result<Step> {
+fn withdraw(trash: &Trash, path: &Path, control: &Control, stuck: &[PathBuf]) -> Result<Step> {
     let metadata = present(path)?;
     if stuck
         .iter()
@@ -276,7 +276,7 @@ fn withdraw(trash: &Trash, path: &Path, stuck: &[PathBuf]) -> Result<Step> {
             mode: metadata.mode() & 0o7777,
         }
     } else {
-        Change::Restored(trash.put(path)?)
+        Change::Restored(trash.put_under(path, control)?)
     };
     Ok(Step {
         change,
@@ -284,9 +284,9 @@ fn withdraw(trash: &Trash, path: &Path, stuck: &[PathBuf]) -> Result<Step> {
     })
 }
 
-fn bring_back(trash: &Trash, item: &TrashItem) -> Result<PathBuf> {
+fn bring_back(trash: &Trash, item: &TrashItem, control: &Control) -> Result<PathBuf> {
     if item.original.as_os_str().is_empty() {
-        return trash.restore(item);
+        return trash.restore_under(item, control);
     }
     present(&item.file).map_err(|_| {
         Error::Invalid(format!(
@@ -295,7 +295,7 @@ fn bring_back(trash: &Trash, item: &TrashItem) -> Result<PathBuf> {
         ))
     })?;
     vacant(&item.original)?;
-    trash.restore(item)
+    trash.restore_under(item, control)
 }
 
 fn carry(from: &Path, to: &Path, control: &Control) -> Result<()> {
@@ -335,10 +335,10 @@ fn undo_change(
 ) -> Result<Step> {
     let touched = match change {
         Change::Created(path) | Change::Made { path, .. } => {
-            return withdraw(trash, path, stuck);
+            return withdraw(trash, path, control, stuck);
         }
         Change::Copied { to, .. } => {
-            let step = withdraw(trash, to, stuck)?;
+            let step = withdraw(trash, to, control, stuck)?;
             return Ok(match step.change {
                 Change::Restored(_) => step,
                 _ => Step {
@@ -362,10 +362,10 @@ fn undo_change(
             fs::remove_file(link).at(link)?;
             vec![link.clone()]
         }
-        Change::Trashed(item) => vec![bring_back(trash, item)?],
+        Change::Trashed(item) => vec![bring_back(trash, item, control)?],
         Change::Restored(item) => {
             present(&item.original)?;
-            let new = trash.put(&item.original)?;
+            let new = trash.put_under(&item.original, control)?;
             return Ok(Step {
                 touched: vec![new.original.clone()],
                 change: Change::Restored(new),
@@ -451,13 +451,13 @@ fn redo_change(trash: &Trash, change: &Change, control: &Control) -> Result<Step
         }
         Change::Trashed(item) => {
             present(&item.original)?;
-            let new = trash.put(&item.original)?;
+            let new = trash.put_under(&item.original, control)?;
             return Ok(Step {
                 touched: vec![new.original.clone()],
                 change: Change::Trashed(new),
             });
         }
-        Change::Restored(item) => vec![bring_back(trash, item)?],
+        Change::Restored(item) => vec![bring_back(trash, item, control)?],
         Change::Mode { path, old, new } => {
             set_mode(path, *old, *new)?;
             vec![path.clone()]

@@ -1,8 +1,8 @@
 use super::names::{exists, hidden, label, name_of};
 use crate::{Control, Error, IoContext, Result};
 use rustix::fs::{
-    AtFlags, CWD, OFlags, RenameFlags, SeekFrom, Statx, StatxAttributes, StatxFlags, Timespec,
-    Timestamps,
+    Access, AtFlags, CWD, OFlags, RenameFlags, SeekFrom, Statx, StatxAttributes, StatxFlags,
+    Timespec, Timestamps,
 };
 use rustix::io::Errno;
 use std::ffi::OsString;
@@ -61,7 +61,7 @@ pub(crate) fn explain_new(folder: &Path, name: &str, error: io::Error) -> Error 
 }
 
 pub(crate) fn is_crossing(error: &Error) -> bool {
-    matches!(error, Error::Io { source, .. } if source.raw_os_error() == Some(Errno::XDEV.raw_os_error()))
+    matches!(error, Error::Io { source, .. } if source.kind() == io::ErrorKind::CrossesDevices)
 }
 
 pub(crate) fn same_file(one: &Metadata, other: &Metadata) -> bool {
@@ -428,6 +428,30 @@ pub(crate) fn copy_attributes(source: &Path, metadata: &Metadata, target: &Path,
         },
     };
     let _ = rustix::fs::utimensat(CWD, target, &times, AtFlags::SYMLINK_NOFOLLOW);
+}
+
+pub(crate) fn unmovable(path: &Path) -> Option<PathBuf> {
+    let mut waiting = vec![path.to_path_buf()];
+    while let Some(folder) = waiting.pop() {
+        if !lstat(&folder).is_ok_and(|found| found.is_dir()) {
+            continue;
+        }
+        let items: Vec<fs::DirEntry> = fs::read_dir(&folder)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .collect();
+        if !items.is_empty() && !is_open(&folder) {
+            return Some(folder);
+        }
+        waiting.extend(items.iter().map(fs::DirEntry::path));
+    }
+    None
+}
+
+fn is_open(folder: &Path) -> bool {
+    lstat(folder).is_ok_and(|found| owned(found.uid()))
+        || rustix::fs::access(folder, Access::WRITE_OK | Access::EXEC_OK).is_ok()
 }
 
 pub(crate) fn is_remote(folder: &Path, moving: bool) -> bool {

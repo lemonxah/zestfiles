@@ -24,30 +24,48 @@ pub struct Leftover {
 }
 
 pub(crate) fn hold(path: &Path) -> Option<File> {
-    lock(path, OWNER_ATTEMPTS)
+    lock(path, OWNER_ATTEMPTS).ok().flatten()
 }
 
-fn lock(path: &Path, attempts: usize) -> Option<File> {
+pub(crate) fn reserve(path: &Path) -> Result<Option<File>> {
+    lock(path, ATTEMPTS).map_err(|_| in_use(path))
+}
+
+fn in_use(path: &Path) -> Error {
+    Error::Invalid(format!(
+        "{} is in use by another task",
+        super::names::label(path)
+    ))
+}
+
+struct Busy;
+
+fn lock(path: &Path, attempts: usize) -> std::result::Result<Option<File>, Busy> {
+    let Some(file) = opened(path) else {
+        return Ok(None);
+    };
+    for attempt in 0..attempts {
+        match rustix::fs::flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return Ok(Some(file)),
+            Err(Errno::WOULDBLOCK) if attempt + 1 < attempts => std::thread::sleep(PAUSE),
+            Err(Errno::WOULDBLOCK) => return Err(Busy),
+            Err(_) => return Ok(None),
+        }
+    }
+    Err(Busy)
+}
+
+fn opened(path: &Path) -> Option<File> {
     let kind = lstat(path).ok()?;
     if !kind.is_file() && !kind.is_dir() {
         return None;
     }
-    let file = File::from(
-        rustix::fs::open(
-            path,
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .ok()?,
+    let file = rustix::fs::open(
+        path,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
     );
-    for attempt in 0..attempts {
-        match rustix::fs::flock(&file, FlockOperation::NonBlockingLockExclusive) {
-            Ok(()) => return Some(file),
-            Err(Errno::WOULDBLOCK) if attempt + 1 < attempts => std::thread::sleep(PAUSE),
-            Err(_) => return None,
-        }
-    }
-    None
+    file.ok().map(File::from)
 }
 
 fn is_staging(name: &str) -> bool {
@@ -107,22 +125,21 @@ pub fn is_leftover_name(path: &Path) -> bool {
     named(path).is_some()
 }
 
+pub(crate) fn is_being_written(path: &Path) -> bool {
+    is_leftover_name(path) && reserve(path).is_err()
+}
+
 pub fn leftover(path: &Path) -> Option<Leftover> {
     let found = named(path)?;
-    lock(path, ATTEMPTS)?;
+    reserve(path).ok().flatten()?;
     Some(found)
 }
 
 fn claimed(path: &Path) -> Result<(Leftover, File)> {
     lstat(path).at(path)?;
     named(path)
-        .and_then(|found| Some((found, lock(path, ATTEMPTS)?)))
-        .ok_or_else(|| {
-            Error::Invalid(format!(
-                "{} is in use by another task",
-                super::names::label(path)
-            ))
-        })
+        .and_then(|found| Some((found, reserve(path).ok().flatten()?)))
+        .ok_or_else(|| in_use(path))
 }
 
 pub fn clear_leftovers(

@@ -12,11 +12,13 @@ mod resume_tests;
 mod windows;
 
 pub(crate) use engine::{Engine, remove_tree, transfer_exact};
+#[cfg(test)]
+pub(crate) use files::relocate;
 pub(crate) use files::{
-    explain, found, lstat, names_in, protect, relocate, relocated, rename_entry,
+    explain, found, is_crossing, lstat, names_in, protect, relocated, rename_entry, unmovable,
 };
-pub(crate) use leftovers::hold;
 pub use leftovers::{Leftover, clear_leftovers, is_leftover_name, leftover, put_back};
+pub(crate) use leftovers::{hold, is_being_written, reserve};
 pub use question::{Answered, Question, Reply};
 
 pub(crate) use names::{Numbered, exists, fit, free, label, name_of, tidy};
@@ -284,20 +286,8 @@ pub fn restore_with(
     control: &Control,
     observer: &dyn Observer,
 ) -> Result<Outcome> {
-    let files: Vec<PathBuf> = items.iter().map(|item| item.file.clone()).collect();
     let mut engine = Engine::new(Transfer::Move, control, observer);
-    engine.each(&files, |file| {
-        let item = items
-            .iter()
-            .find(|item| item.file == file)
-            .ok_or_else(|| Error::Invalid(format!("{} is not in the trash", label(file))))?;
-        let restored = trash.restore(item)?;
-        let change = Change::Restored(TrashItem {
-            original: restored.clone(),
-            ..item.clone()
-        });
-        Ok((change, Some(restored)))
-    })?;
+    engine.restore(trash, items)?;
     Ok(engine.outcome)
 }
 

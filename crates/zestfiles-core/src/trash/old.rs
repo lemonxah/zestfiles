@@ -1,5 +1,6 @@
 use super::{Trash, TrashItem};
 use crate::{Control, Error, Result};
+use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 const DAY: u64 = 86_400;
@@ -7,6 +8,7 @@ const DAY: u64 = 86_400;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Erased {
     pub count: usize,
+    pub gone: Vec<PathBuf>,
     pub failed: Vec<String>,
 }
 
@@ -31,12 +33,7 @@ impl Trash {
     }
 
     fn is_unchanged(&self, item: &TrashItem) -> bool {
-        let Some(name) = item.file.file_name() else {
-            return false;
-        };
-        self.stores()
-            .iter()
-            .any(|store| store.read_item(name) == *item)
+        self.store_of(item).is_ok()
     }
 
     pub fn erase_older_than(
@@ -52,7 +49,10 @@ impl Trash {
                 continue;
             }
             match self.erase(&item, control) {
-                Ok(()) => erased.count += 1,
+                Ok(()) => {
+                    erased.count += 1;
+                    erased.gone.push(item.original);
+                }
                 Err(Error::Cancelled) => return Err(Error::Cancelled),
                 Err(error) => erased.failed.push(error.to_string()),
             }
@@ -65,7 +65,7 @@ impl Trash {
 mod tests {
     use super::*;
     use std::fs;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
     use tempfile::{TempDir, tempdir};
 
     fn dated(root: &Path, name: &str, date: &str) -> PathBuf {

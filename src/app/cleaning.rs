@@ -123,6 +123,7 @@ impl App {
         if erased.count == 0 {
             return;
         }
+        self.forget_icons(&erased.gone);
         self.toast(
             ToastKind::Info,
             format!(

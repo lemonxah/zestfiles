@@ -1173,23 +1173,6 @@ impl<'a> Engine<'a> {
         )
     }
 
-    pub(super) fn each(
-        &mut self,
-        paths: &[PathBuf],
-        mut act: impl FnMut(&Path) -> Result<(Change, Option<PathBuf>)>,
-    ) -> Result<()> {
-        self.run(
-            paths,
-            |_, _| Ok(Weight { items: 1, bytes: 0 }),
-            |engine, path| {
-                let (change, target) = act(path)?;
-                engine.outcome.changes.push(change);
-                engine.outcome.targets.extend(target);
-                Ok(())
-            },
-        )
-    }
-
     pub(super) fn remove(&mut self, path: &Path) -> Result<bool> {
         let parent = path.parent().unwrap_or(Path::new("/"));
         let folder = rustix::fs::open(
