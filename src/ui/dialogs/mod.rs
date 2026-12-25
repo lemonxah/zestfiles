@@ -1,3 +1,4 @@
+mod about;
 mod choose;
 mod compress;
 mod confirm;
@@ -62,5 +63,6 @@ pub fn view<'a>(app: &'a App, dialog: &'a Dialog) -> Element<'a> {
         Dialog::Properties(state) => properties::view(app, state),
         Dialog::Preferences(state) => preferences::view(app, state),
         Dialog::Tag(state) => tag::view(app, state),
+        Dialog::About => about::view(app),
     }
 }

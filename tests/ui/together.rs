@@ -2067,7 +2067,7 @@ fn offers(entries: &[MenuEntry], unwanted: &[&str]) -> Vec<String> {
         .collect()
 }
 
-const ELSEWHERE: [&str; 14] = [
+const ELSEWHERE: [&str; 15] = [
     "Open in new tab",
     "Open in new window",
     "Open in other pane",
@@ -2082,6 +2082,7 @@ const ELSEWHERE: [&str; 14] = [
     "Remove tag…",
     "Use as default view",
     "Preferences",
+    "About Zestfiles",
 ];
 
 #[test]
@@ -2187,6 +2188,7 @@ fn the_file_chooser_stays_one_window() {
         Command::OtherPane,
         Command::Preferences,
         Command::Shortcuts,
+        Command::About,
     ] {
         screen.command(command);
         check_one_window(&screen, command.title());

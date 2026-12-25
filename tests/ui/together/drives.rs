@@ -21,7 +21,7 @@ use zestfiles::app::effect::{Effect, MOUNTS};
 use zestfiles::app::message::{
     DragMessage, DropAction, DropZone, Loaded, Message, OpenIn, SidebarItem, SidebarMessage,
 };
-use zestfiles::app::{Drag, Start};
+use zestfiles::app::{App, Drag, Start, Thumb};
 use zestfiles::ui::focus::Part;
 use zestfiles_core::chooser::Request;
 use zestfiles_core::config::{Column, Config, FolderSizes, OnConnect, Section};
@@ -106,25 +106,31 @@ fn a_folder_of_a_silent_server_is_opened_in_place_without_holding_up_others() {
 
 #[test]
 fn folders_on_a_server_are_not_measured() {
-    let mut config = with_columns(&[Column::Name, Column::Size]);
-    config.view.folder_sizes = FolderSizes::Size;
-    let (network, mut screen) = server(config, files);
-    let known = |screen: &Screen, name: &str| {
-        let known = &screen.app.pane().known;
-        let path = screen.path(name);
-        (known.size(&path), known.is_measuring(&path))
-    };
-    screen.wait("the sizes", |app| {
-        let known = &app.pane().known;
-        !known.is_measuring(&app.env.home.join("Documents"))
-    });
-    assert_eq!(known(&screen, "Documents"), (Some(20), false));
-    assert_eq!(known(&screen, "nas"), (None, false));
-    let nas = screen.path("nas");
-    network.forget_visits();
-    screen.go(&nas);
-    assert_eq!(known(&screen, "nas/songs"), (None, false));
-    assert_eq!(network.visits("songs"), [""; 0].map(PathBuf::from));
+    for allowed in [false, true] {
+        let mut config = with_columns(&[Column::Name, Column::Size]);
+        config.view.folder_sizes = FolderSizes::Size;
+        config.view.remote_thumbnails = allowed;
+        let (network, mut screen) = server(config, files);
+        let known = |screen: &Screen, name: &str| {
+            let known = &screen.app.pane().known;
+            let path = screen.path(name);
+            (known.size(&path), known.is_measuring(&path))
+        };
+        screen.wait("the sizes", |app| {
+            let known = &app.pane().known;
+            !known.is_measuring(&app.env.home.join("Documents"))
+        });
+        assert_eq!(known(&screen, "Documents"), (Some(20), false));
+        assert_eq!(known(&screen, "nas"), (None, false));
+        let nas = screen.path("nas");
+        network.forget_visits();
+        screen.go(&nas);
+        assert_eq!(known(&screen, "nas/songs"), (None, false));
+        let songs = screen.path("nas/songs");
+        let visits = network.visits("songs");
+        assert!(allowed || visits.is_empty(), "{visits:?}");
+        assert!(visits.iter().all(|path| *path == songs), "{visits:?}");
+    }
 }
 
 #[test]
@@ -137,7 +143,8 @@ fn media_details_on_a_silent_server_do_not_hold_up_near_files() {
         picture(&home.join("near.png"), 12, 8);
         picture(&home.join("next.png"), 13, 9);
     };
-    let columns = with_columns(&[Column::Name, Column::Dimensions]);
+    let mut columns = with_columns(&[Column::Name, Column::Dimensions]);
+    columns.view.remote_thumbnails = false;
     let (network, mut screen) = server(columns, pictures);
     toggle(&mut screen, "nas");
     let media = |screen: &Screen, name: &str| {
@@ -180,14 +187,37 @@ fn media_details_on_a_silent_server_do_not_hold_up_near_files() {
 }
 
 #[test]
+fn pictures_on_a_server_get_thumbnails_unless_it_is_switched_off() {
+    let pictures = |home: &Path| picture(&home.join("nas/far.png"), 30, 20);
+    let has_thumbnail = |app: &App| {
+        let far = app.env.home.join("nas/far.png");
+        matches!(app.thumbs.get(&far), Some(Thumb::Ready(..)))
+    };
+    let (_network, mut screen) = server(plain(), pictures);
+    screen.go(screen.path("nas"));
+    screen.wait("the thumbnail", has_thumbnail);
+
+    let mut config = plain();
+    config.view.remote_thumbnails = false;
+    let (network, mut screen) = server(config, pictures);
+    screen.go(screen.path("nas"));
+    let far = screen.path("nas/far.png");
+    assert!(!screen.app.thumbs.contains_key(&far));
+    assert!(!network.visits("nas").contains(&far));
+    let mut config = screen.app.config.clone();
+    config.view.remote_thumbnails = true;
+    screen.app.configure(config, false);
+    screen.send(Message::Nothing);
+    screen.wait("the thumbnail", has_thumbnail);
+}
+
+#[test]
 fn pictures_in_folders_on_a_server_are_not_read() {
     let albums = |home: &Path| {
         picture(&home.join("album/a.png"), 30, 20);
         picture(&home.join("nas/b.png"), 30, 20);
     };
-    let mut config = plain();
-    config.view.remote_thumbnails = true;
-    let (network, mut screen) = server(config, albums);
+    let (network, mut screen) = server(plain(), albums);
     assert_eq!(asked_inside(&screen), ["album", "nas"]);
     screen.wait("the thumbnail", |app| {
         let pane = app.pane();

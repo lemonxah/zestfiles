@@ -286,10 +286,11 @@ fn kind(dialog: &Dialog) -> &'static str {
         Dialog::Properties(_) => "properties",
         Dialog::Preferences(_) => "preferences",
         Dialog::Tag(_) => "tag",
+        Dialog::About => "about",
     }
 }
 
-const KINDS: usize = 24;
+const KINDS: usize = 25;
 
 const MOUNT: &str = "Error mounting /dev/sdb1 at /run/media/me/x: wrong fs type, bad option, bad superblock on /dev/sdb1, missing codepage or helper program, or other error";
 const DENIED: &str = "You do not have permission to open this folder";

@@ -15,6 +15,7 @@ use zestfiles::app::dialog::{
     RenameForm, RenameMode, list_row,
 };
 use zestfiles::app::effect::{Effect, JobSpec};
+use zestfiles::app::errands::Errand;
 use zestfiles::app::folders::FolderMessage;
 use zestfiles::app::ids;
 use zestfiles::app::message::{
@@ -2166,7 +2167,10 @@ pub fn awkward() -> String {
     format!("line\nbreak \"quoted\" 🎉🎉 {}", "W".repeat(140))
 }
 
-pub const OPENINGS: [Opening; 17] = [
+pub const OPENINGS: [Opening; 18] = [
+    ("about", |screen| {
+        screen.command(Command::About);
+    }),
     ("conflict", |screen| {
         paste(screen, &[LONG], "ctrl+v");
         assert!(matches!(top(screen), Dialog::Conflict { .. }));
@@ -2288,6 +2292,43 @@ pub const OPENINGS: [Opening; 17] = [
         );
     }),
 ];
+
+#[test]
+fn the_main_menu_tells_about_the_program() {
+    let opened = |screen: &Screen| {
+        screen.did(|effect| {
+            matches!(effect, Effect::Errand(Errand::OpenAddress(address, ..))
+                if address == "https://github.com/lemonxah/zestfiles")
+        })
+    };
+    let about = |screen: &mut Screen| {
+        screen.click_id(ids::main_menu());
+        screen.choose("About Zestfiles");
+        assert!(matches!(top(screen), Dialog::About));
+    };
+    let mut screen = Screen::new();
+    about(&mut screen);
+    for text in [
+        env!("CARGO_PKG_VERSION"),
+        "MIT",
+        "https://github.com/lemonxah/zestfiles",
+    ] {
+        assert!(screen.shows(text), "{text}");
+    }
+    screen.key("enter");
+    assert!(screen.app.dialogs.is_empty());
+    about(&mut screen);
+    screen.key("escape");
+    assert!(screen.app.dialogs.is_empty());
+    about(&mut screen);
+    screen.click("Close");
+    assert!(screen.app.dialogs.is_empty());
+    assert!(!opened(&screen));
+    about(&mut screen);
+    screen.click("Open website");
+    assert!(screen.app.dialogs.is_empty());
+    assert!(opened(&screen));
+}
 
 pub fn crowded(config: Config) -> Screen {
     Screen::with(config, |home| {

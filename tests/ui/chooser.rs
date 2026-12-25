@@ -641,6 +641,7 @@ fn menus_have_only_what_works() {
         "Split view",
         "Preferences",
         "Keyboard shortcuts",
+        "About Zestfiles",
         "Use as default view",
         "Copy to other pane",
         "Move to other pane",

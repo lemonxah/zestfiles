@@ -97,6 +97,11 @@ impl App {
                 self.submit();
                 return;
             }
+            DialogMessage::OpenWebsite => {
+                self.dismiss();
+                self.open_address(super::dialog::WEBSITE.into());
+                return;
+            }
             DialogMessage::TrustServer => {
                 if let Some(Dialog::Connect(connect)) = self.dialogs.last()
                     && connect.question.is_some()
@@ -992,6 +997,7 @@ impl App {
                 }
             }
             Dialog::Tag(dialog) => self.submit_tag(dialog),
+            Dialog::About => self.dismiss(),
         }
     }
 

@@ -223,7 +223,7 @@ With `folder-sizes = "size"`, the size column shows the size of everything insid
 
 ### Media columns
 
-The columns `dimensions`, `duration`, `taken`, `artist`, `title` and `album` are chosen in the menu of the column header. The files are read in the background for the rows on the screen, or for up to 5000 more files when the folder is sorted by one of these columns. On network folders this needs `remote-thumbnails = true`. The size of common pictures and the date in their EXIF data are read without another program, everything else needs `ffprobe`. Files in an archive show none of these details.
+The columns `dimensions`, `duration`, `taken`, `artist`, `title` and `album` are chosen in the menu of the column header. The files are read in the background for the rows on the screen, or for up to 5000 more files when the folder is sorted by one of these columns. With `remote-thumbnails = false` the files on network folders are not read. The size of common pictures and the date in their EXIF data are read without another program, everything else needs `ffprobe`. Files in an archive show none of these details.
 
 New sizes and details change the order of the rows only after the pointer and the keyboard rest for about a second.
 
@@ -231,7 +231,7 @@ New sizes and details change the order of the rows only after the pointer and th
 
 "Change icon" in the menu of a folder offers the folder colours of the icon theme, its other folder icons, a filter for all icons of the theme, which lists up to 300, and an own picture. "Reset" shows the standard icon again. Folders in an archive or in the trash cannot get an icon.
 
-The choice belongs to the path. It is kept when zestfiles renames or moves the folder or a folder above it, but not when another program does. Own pictures are copied at up to 512 pixels, so the original can be deleted. An `Icon` entry in the `.directory` file of a folder is shown too when nothing else was chosen. zestfiles does not write these files, and does not read them on network folders unless `remote-thumbnails` is set.
+The choice belongs to the path. It is kept when zestfiles renames or moves the folder or a folder above it, but not when another program does. Own pictures are copied at up to 512 pixels, so the original can be deleted. An `Icon` entry in the `.directory` file of a folder is shown too when nothing else was chosen. zestfiles does not write these files, and does not read them on network folders with `remote-thumbnails = false`.
 
 ### Wallpaper
 
@@ -250,6 +250,8 @@ With `trash-days = 30`, items that were deleted 30 days ago or earlier are remov
 ### Main menu
 
 New folder, New file, Paste, Add bookmark, Open terminal here and Properties in the menu of the toolbar are for the open folder, also when items are selected. In the trash the menu has Empty trash in their place. In an archive it has Extract all here, Extract all to a folder with the name of the archive and Extract all to a chosen folder, and Properties are those of the archive.
+
+"About Zestfiles" shows the version, the licence and the address of the project.
 
 ### Renaming
 
@@ -448,6 +450,7 @@ The names in the first column are used in `[keys]`.
 | `connect-server` | Connect to server | `Ctrl+K` |
 | `preferences` | Preferences | `Ctrl+,` |
 | `shortcuts` | Keyboard shortcuts | `F1` |
+| `about` | About Zestfiles | |
 | `menu` | Context menu | `Menu`, `Shift+F10` |
 | `cancel` | Cancel | `Escape` |
 
@@ -569,7 +572,7 @@ These are the defaults for folders without a remembered view.
 | `columns` | `["name", "size", "type", "modified"]` | Columns of the details view. Each is a name, or `{ column = "size", width = 90 }` with a width from 40 to 1200. Names: `name`, `size`, `modified`, `created`, `accessed`, `type`, `extension`, `owner`, `group`, `permissions`, `link-target`, `location`, `git-status`, `dimensions`, `duration`, `taken`, `artist`, `title`, `album`, `deleted`. `name` is always shown. A column without a width of its own gets wider with a larger `font-size`. See [Media columns](#media-columns) |
 | `trash-columns` | `["name", "location", "deleted", "size"]` | Columns of the details view in the trash, written like `columns`: a name, or a name with a width from 40 to 1200. Names: `name`, `size`, `modified`, `created`, `accessed`, `type`, `extension`, `owner`, `group`, `permissions`, `link-target`, `location`, `git-status`, `dimensions`, `duration`, `taken`, `artist`, `title`, `album`, `deleted`. There, `location` is the original folder |
 | `thumbnails` | `true` | Show thumbnails |
-| `remote-thumbnails` | `false` | Also read thumbnails, item counts, tags, media columns and the contents of a selected folder in network folders and automounts |
+| `remote-thumbnails` | `true` | Also read thumbnails, item counts, tags, media columns and the contents of a selected folder in network folders and automounts |
 | `thumbnail-limit-mb` | `200` | No thumbnails for files larger than this, in MiB |
 | `folder-previews` | `true` | Show up to four pictures of a folder on its icon in the icon view. Only on local disks, and not in folders below an automount |
 | `git-status` | `true` | Show changes in git repositories |
@@ -1040,4 +1043,4 @@ just test
 
 ## Licence
 
-MIT
+MIT. The symbols in `assets/symbols` are from [Lucide](https://lucide.dev) and have the ISC and MIT licences in `assets/symbols/LICENSE`.

@@ -580,6 +580,8 @@ impl App {
                 mode(ViewMode::Compact, "Compact"),
                 mode(ViewMode::Details, "Details"),
                 MenuEntry::Separator,
+                self.entry_for(Command::SplitView),
+                MenuEntry::Separator,
                 self.entry_for(Command::ZoomIn),
                 self.entry_for(Command::ZoomOut),
                 self.entry_for(Command::ZoomReset),
@@ -644,12 +646,12 @@ impl App {
             self.sort_menu(),
             self.group_menu(),
             self.view_menu(),
-            self.entry_for(Command::SplitView),
             MenuEntry::Separator,
             self.entry_as(Command::ConnectServer, "Connect to server…"),
             MenuEntry::Separator,
             self.entry_as(Command::Shortcuts, "Keyboard shortcuts"),
             self.entry_as(Command::Preferences, "Preferences"),
+            self.entry_for(Command::About),
         ]);
         entries
     }

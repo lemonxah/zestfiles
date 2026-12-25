@@ -291,6 +291,7 @@ impl App {
             }
             Command::Preferences => self.open_preferences(PreferencesPage::Appearance),
             Command::Shortcuts => self.open_preferences(PreferencesPage::Shortcuts),
+            Command::About => self.dialogs.push(Dialog::About),
             Command::Menu => {
                 let point = self.menu_point();
                 self.menu = Some(Menu::new(point, self.context_menu()));

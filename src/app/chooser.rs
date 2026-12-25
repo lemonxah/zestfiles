@@ -193,6 +193,7 @@ fn blocked(command: Command) -> bool {
             | Command::MoveToOtherPane
             | Command::Preferences
             | Command::Shortcuts
+            | Command::About
             | Command::ChangeIcon
             | Command::SetWallpaper
     )

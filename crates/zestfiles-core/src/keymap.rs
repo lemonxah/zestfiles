@@ -131,6 +131,7 @@ commands! {
     ConnectServer "connect-server" "Connect to server" ["Ctrl+K"],
     Preferences "preferences" "Preferences" ["Ctrl+,"],
     Shortcuts "shortcuts" "Keyboard shortcuts" ["F1"],
+    About "about" "About Zestfiles" [],
     Menu "menu" "Context menu" ["Menu", "Shift+F10"],
     Cancel "cancel" "Cancel" ["Escape"],
 }

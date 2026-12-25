@@ -235,10 +235,15 @@ impl App {
                 self.effects.push(Effect::Errand(errand));
             }
             (_, Launcher::Address(address)) => {
-                let errand = Errand::OpenAddress(address, self.apps.clone(), terminal);
-                self.effects.push(Effect::Errand(errand));
+                self.open_address(address);
             }
         }
+    }
+
+    pub(super) fn open_address(&mut self, address: String) {
+        let terminal = self.config.behaviour.terminal.clone();
+        let errand = Errand::OpenAddress(address, self.apps.clone(), terminal);
+        self.effects.push(Effect::Errand(errand));
     }
 
     pub fn launcher_name(&self, entry: &Entry) -> Option<&str> {

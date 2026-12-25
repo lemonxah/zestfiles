@@ -328,10 +328,11 @@ fn read_nothing(network: &Network, screen: &Screen) -> bool {
 }
 
 #[test]
-fn counts_tags_and_previews_are_not_read_on_a_server() {
+fn counts_tags_and_previews_are_read_on_a_server_only_when_allowed() {
     let network = Arc::new(Network::default());
     network.remote("nas");
     let mut config = plain();
+    config.view.remote_thumbnails = false;
     config.view.folder_sizes = FolderSizes::Items;
     config.interface.preview = true;
     let mut screen = on(&network, config);

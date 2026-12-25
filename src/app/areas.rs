@@ -67,6 +67,7 @@ fn leaves_the_files_alone(command: Command) -> bool {
             | Command::ConnectServer
             | Command::Preferences
             | Command::Shortcuts
+            | Command::About
     ) || TABS.contains(&command)
 }
 

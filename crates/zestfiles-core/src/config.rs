@@ -383,7 +383,7 @@ impl Default for View {
             .map(ColumnWidth::from)
             .to_vec(),
             thumbnails: true,
-            remote_thumbnails: false,
+            remote_thumbnails: true,
             thumbnail_limit_mb: 200,
             folder_previews: true,
             git_status: true,
@@ -758,7 +758,7 @@ uri = "sftp://web"
                 ],
                 trash_columns: vec![Column::Deleted.into(), Column::Name.into()],
                 thumbnails: false,
-                remote_thumbnails: true,
+                remote_thumbnails: false,
                 thumbnail_limit_mb: 50,
                 folder_previews: false,
                 git_status: false,

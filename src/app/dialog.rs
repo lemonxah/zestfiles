@@ -24,6 +24,8 @@ use zestfiles_core::rename::{Case, DateSource, Part, Place, Preview, Rule};
 use zestfiles_core::theme::Theme;
 use zestfiles_core::trash::TrashItem;
 
+pub const WEBSITE: &str = env!("CARGO_PKG_REPOSITORY");
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Confirm {
     Trash(Vec<PathBuf>),
@@ -662,6 +664,7 @@ pub enum Dialog {
     Properties(Box<Properties>),
     Preferences(Preferences),
     Tag(TagDialog),
+    About,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -746,4 +749,5 @@ pub enum DialogMessage {
     ImportThunar,
     ImportedActions(Result<Vec<Action>, Failure>),
     Tag(TagMessage),
+    OpenWebsite,
 }
