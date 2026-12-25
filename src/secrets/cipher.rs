@@ -146,6 +146,26 @@ mod tests {
     }
 
     #[test]
+    fn the_key_of_a_short_common_number_is_made_from_all_its_bytes() {
+        let other = Exchange::from_private(&[3]);
+        let (one, common) = (1..=u16::MAX)
+            .map(|number| Exchange::from_private(&number.to_be_bytes()))
+            .map(|one| {
+                let common = BigUint::from_bytes_be(other.public()).modpow(&one.private, &prime());
+                (one, common.to_bytes_be())
+            })
+            .find(|(_, common)| common.len() < SIZE)
+            .unwrap();
+        let mut full = [0; SIZE];
+        full[SIZE - common.len()..].copy_from_slice(&common);
+        let mut key = [0; BLOCK];
+        Hkdf::<Sha256>::new(None, &full)
+            .expand(&[], &mut key)
+            .unwrap();
+        assert_eq!(one.key(other.public()).unwrap().0, key);
+    }
+
+    #[test]
     fn weak_and_damaged_answers_are_refused() {
         let one = Exchange::new().unwrap();
         for number in [

@@ -30,6 +30,7 @@ pub trait Vault: Send + Sync + fmt::Debug {
 #[derive(Clone, Debug, Default)]
 pub struct SecretService {
     pub address: Option<String>,
+    pub patience: Option<Duration>,
 }
 
 type Attributes<'a> = HashMap<&'a str, &'a str>;
@@ -79,7 +80,7 @@ impl SecretService {
             None => Builder::session(),
         };
         let bus = builder
-            .map(|builder| builder.method_timeout(CALL))
+            .map(|builder| builder.method_timeout(self.patience.unwrap_or(CALL)))
             .and_then(Builder::build)
             .map_err(failed)?;
         let service =
