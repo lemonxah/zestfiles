@@ -70,6 +70,12 @@ impl App {
         )
     }
 
+    pub(super) fn can_rename_folder(&self, folder: &Path) -> bool {
+        folder.parent().is_some()
+            && !self.env.home.starts_with(folder)
+            && self.archive_at(folder).is_none()
+    }
+
     pub(super) fn folder_file_entries(&self, folder: &Path) -> Vec<MenuEntry> {
         if let Some(archive) = self.archive_at(folder) {
             return if archive == folder {
@@ -79,7 +85,7 @@ impl App {
             };
         }
         let path = folder.to_path_buf();
-        let movable = folder.parent().is_some() && !self.env.home.starts_with(folder);
+        let movable = self.can_rename_folder(folder);
         vec![
             MenuEntry::Separator,
             self.new_folder_entry(folder),

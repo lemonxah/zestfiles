@@ -109,6 +109,7 @@ pub enum Effect {
     Focus(Id),
     SelectText(Id, usize),
     FocusNext(bool),
+    FocusArea(bool),
     UnlessTyping(zestfiles_core::keymap::Command),
     Scroll(PaneId, f32),
     ScrollTo(Id, f32),
@@ -437,6 +438,7 @@ pub struct Runtime {
     reads: Arc<reads::Reads>,
     saver: Arc<Saver>,
     saves: Arc<Queue>,
+    renames: Arc<Queue>,
     watches: Arc<Watches>,
     pub save_delay: Duration,
 }
@@ -483,6 +485,7 @@ impl Runtime {
             reads: Arc::default(),
             saver: Arc::default(),
             saves: Arc::default(),
+            renames: Arc::default(),
             watches: Arc::new(Watches {
                 waiting: Mutex::default(),
                 watcher: Mutex::new(watcher),
@@ -516,6 +519,20 @@ impl Runtime {
         }
     }
 
+    fn in_turn(&self, queue: &Arc<Queue>, effect: Effect) {
+        let env = self.env.clone();
+        let emit = self.emit.clone();
+        let queue = queue.clone();
+        queue.push(effect);
+        self.background(move || {
+            let _turn = lock(&queue.turn);
+            let next = lock(&queue.waiting).pop_front();
+            if let Some(effect) = next {
+                work(effect, &env, &emit);
+            }
+        });
+    }
+
     fn finish_saves(&self) {
         let _turn = lock(&self.saves.turn);
         self.saves.drain(&self.env, &self.emit);
@@ -547,18 +564,9 @@ impl Runtime {
                 });
             }
             save @ (Effect::SaveBookmarks(_) | Effect::SaveSession(_)) => {
-                let env = self.env.clone();
-                let emit = self.emit.clone();
-                let saves = self.saves.clone();
-                saves.push(save);
-                self.background(move || {
-                    let _turn = lock(&saves.turn);
-                    let next = lock(&saves.waiting).pop_front();
-                    if let Some(save) = next {
-                        work(save, &env, &emit);
-                    }
-                });
+                self.in_turn(&self.saves, save);
             }
+            rename @ Effect::Rename { .. } => self.in_turn(&self.renames, rename),
             Effect::LoadPlaces => {
                 let env = self.env.clone();
                 let emit = self.emit.clone();
@@ -1037,6 +1045,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
     match effect {
         Effect::Focus(_)
         | Effect::FocusNext(_)
+        | Effect::FocusArea(_)
         | Effect::UnlessTyping(_)
         | Effect::SelectText(..)
         | Effect::Scroll(..)
@@ -1234,10 +1243,10 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             }
             .map_err(Failure::from),
         }),
-        Effect::Rename { pane, path, name } => loaded(Loaded::Renamed(
-            pane,
-            ops::rename(&path, &name).map_err(Failure::from),
-        )),
+        Effect::Rename { pane, path, name } => {
+            let result = ops::rename(&path, &name).map_err(Failure::from);
+            loaded(Loaded::Renamed(pane, path, result));
+        }
         Effect::BulkRename(previews) => loaded(Loaded::BulkRenamed(
             rename::apply(&previews).map_err(Failure::from),
         )),

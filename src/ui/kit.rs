@@ -1,16 +1,19 @@
 use crate::app::App;
 use crate::app::message::Message;
+use crate::ui::choice::Choice;
 use crate::ui::icons::Icon;
+use crate::ui::keyed::{self, Press, Reply, keyed, press};
 use crate::ui::style::Style;
 use crate::ui::symbols;
 use iced::border::{Border, Radius};
 use iced::widget::text::Wrapping;
 use iced::widget::{
-    Button, Container, Id, Scrollable, Text, TextInput, Tooltip, button, checkbox, container,
-    image, pick_list, progress_bar, rule, scrollable, slider, space, svg, text, text_input,
-    toggler, tooltip,
+    Container, Id, Scrollable, Text, TextInput, Tooltip, button, checkbox, container, image,
+    pick_list, progress_bar, rule, scrollable, slider, space, svg, text, text_input, toggler,
+    tooltip,
 };
-use iced::{Alignment, Background, Color, ContentFit, Font, Length, Shadow, Vector};
+use iced::{Alignment, Background, Color, ContentFit, Font, Length, Padding, Shadow, Vector};
+use std::rc::Rc;
 
 pub type Element<'a> = iced::Element<'a, Message>;
 
@@ -214,11 +217,8 @@ pub fn push<'a>(
     content: impl Into<Element<'a>>,
     look: Look,
     message: Option<Message>,
-) -> Button<'a, Message> {
-    button(content)
-        .padding([6, 12])
-        .on_press_maybe(message)
-        .style(move |_, status| button_style(style, look, status))
+) -> Press<'a> {
+    press(style, content, message).padding([6, 12]).look(look)
 }
 
 pub fn text_button<'a>(
@@ -226,7 +226,7 @@ pub fn text_button<'a>(
     content: impl text::IntoFragment<'a>,
     look: Look,
     message: Option<Message>,
-) -> Button<'a, Message> {
+) -> Press<'a> {
     push(
         style,
         text(content)
@@ -244,19 +244,20 @@ pub fn symbol_button<'a>(
     size: f32,
     on: bool,
     message: Option<Message>,
-) -> Button<'a, Message> {
+) -> Press<'a> {
     let colour = match (message.is_some(), on) {
         (false, _) => fade(style.text, 0.35),
         (true, true) => style.accent,
         (true, false) => style.text,
     };
-    button(
+    press(
+        style,
         container(symbol(name, size, colour))
             .center_x(size + 12.0)
             .center_y(size + 12.0),
+        message,
     )
     .padding(0)
-    .on_press_maybe(message)
     .style(move |_, status| {
         let mut look = button_style(style, Look::Flat, status);
         if on {
@@ -385,9 +386,11 @@ pub fn check<'a>(
     on: bool,
     change: impl Fn(bool) -> Message + 'a,
 ) -> Element<'a> {
-    checkbox(on)
+    let change = Rc::new(change);
+    let toggle = change.clone();
+    let check = checkbox(on)
         .label(title)
-        .on_toggle(change)
+        .on_toggle(move |on| toggle(on))
         .size(style.size * 1.2)
         .spacing(GAP)
         .text_size(style.size)
@@ -412,13 +415,17 @@ pub fn check<'a>(
                 },
                 text_color: Some(style.text),
             }
-        })
+        });
+    keyed(style, container(check).padding(Padding::ZERO.right(4)))
+        .on_press(move || change(!on))
         .into()
 }
 
 pub fn switch<'a>(style: Style, on: bool, change: impl Fn(bool) -> Message + 'a) -> Element<'a> {
-    toggler(on)
-        .on_toggle(change)
+    let change = Rc::new(change);
+    let toggle = change.clone();
+    let switch = toggler(on)
+        .on_toggle(move |on| toggle(on))
         .size(style.size * 1.4)
         .style(move |_, status| {
             let on = match status {
@@ -441,8 +448,8 @@ pub fn switch<'a>(style: Style, on: bool, change: impl Fn(bool) -> Message + 'a)
                 border_radius: None,
                 padding_ratio: 0.15,
             }
-        })
-        .into()
+        });
+    keyed(style, switch).on_press(move || change(!on)).into()
 }
 
 pub fn choice<'a, T>(
@@ -479,8 +486,18 @@ fn picker<'a, T>(
 where
     T: ToString + PartialEq + Clone + 'a,
 {
+    let labels = options.iter().map(ToString::to_string).collect();
+    let current = options
+        .iter()
+        .position(|option| Some(option) == selected.as_ref());
     let label = selected.as_ref().map(ToString::to_string);
-    let list = pick_list(options, selected, change)
+    let change = Rc::new(change);
+    let pick = {
+        let options = options.clone();
+        let change = change.clone();
+        move |index: usize| options.get(index).cloned().map(|option| change(option))
+    };
+    let list = pick_list(options, selected, move |option| change(option))
         .width(width)
         .text_size(style.size)
         .font(style.font)
@@ -499,20 +516,8 @@ where
                 width: 1.0,
                 radius: Radius::from(style.radius),
             },
-        })
-        .menu_style(move |_| iced::overlay::menu::Style {
-            background: Background::Color(style.raised),
-            border: border(style),
-            text_color: style.text,
-            selected_text_color: style.selection_text,
-            selected_background: Background::Color(style.selection),
-            shadow: Shadow {
-                color: style.shadow,
-                offset: Vector::new(0.0, 4.0),
-                blur_radius: 16.0,
-            },
         });
-    Element::new(super::choice::Choice::new(list, label))
+    Element::new(Choice::new(style, list, label, labels, current, pick))
 }
 
 pub fn range<'a>(
@@ -522,7 +527,10 @@ pub fn range<'a>(
     step: f32,
     change: impl Fn(f32) -> Message + 'a,
 ) -> Element<'a> {
-    slider(limits, value, change)
+    let change = Rc::new(change);
+    let slide = change.clone();
+    let range = limits.clone();
+    let slider = slider(limits, value, move |value| slide(value))
         .step(step)
         .style(move |_, status| slider::Style {
             rail: slider::Rail {
@@ -548,7 +556,17 @@ pub fn range<'a>(
                 border_width: 0.0,
                 border_color: Color::TRANSPARENT,
             },
+        });
+    keyed(style, slider)
+        .on_key(move |stroke| {
+            let moved = keyed::slide(stroke.key, &range, value, step)?;
+            Some(Reply::Stay(if (moved - value).abs() > f32::EPSILON {
+                change(moved)
+            } else {
+                Message::Nothing
+            }))
         })
+        .sealed()
         .into()
 }
 

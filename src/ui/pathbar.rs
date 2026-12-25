@@ -4,17 +4,21 @@ use crate::app::message::{DropZone, Message, OpenIn, PaneMessage, SidebarItem, S
 use crate::app::pane::{LocationEdit, Pane};
 use crate::app::{App, ids, pane_message};
 use crate::ui::anchor::anchor;
+use crate::ui::area;
 use crate::ui::dropdown::dropdown;
 use crate::ui::fit;
+use crate::ui::focus::{self, Part};
+use crate::ui::keyed::{Reply, press};
 use crate::ui::kit::{
     CONTROL_HEIGHT, Element, Look, button_style, fade, hint, input, label, muted, nothing, panel,
     rounded, scroll, strong, symbol, wrapped,
 };
 use crate::ui::style::Style;
+use crate::ui::toolbar::opener;
 use iced::border::{Border, Radius};
 use iced::mouse::{Button, Interaction};
 use iced::widget::{button, column, container, mouse_area, row, space, text, tooltip};
-use iced::{Alignment, Background, Length, Padding, Point};
+use iced::{Alignment, Background, Length, Padding, Point, Rectangle};
 use std::path::Path;
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::{Crumb, Location, crumbs};
@@ -52,7 +56,7 @@ pub fn view(app: &App, width: f32) -> Element<'_> {
         Some(edit) => address(app, pane, edit),
         None => places(app, pane, width),
     };
-    let bar = container(content)
+    let bar = container(area::part(app, Part::Path, content))
         .id(ids::path_bar())
         .width(Length::Fill)
         .height(tall);
@@ -114,7 +118,8 @@ fn completions<'a>(
         } else {
             (Look::Flat, style.text, style.muted)
         };
-        button(
+        press(
+            style,
             container(
                 row![
                     symbol("folder", style.size, tint),
@@ -124,15 +129,16 @@ fn completions<'a>(
                 .align_y(Alignment::Center),
             )
             .center_y(Length::Fill),
+            Some(pane_message(
+                id,
+                PaneMessage::CompletionPicked(path.clone()),
+            )),
         )
         .padding([0.0, PAD])
         .width(Length::Fill)
         .height(tall)
-        .on_press(pane_message(
-            id,
-            PaneMessage::CompletionPicked(path.clone()),
-        ))
-        .style(move |_, status| button_style(style, look, status))
+        .look(look)
+        .pointer_only()
         .into()
     });
     container(
@@ -214,6 +220,10 @@ fn places<'a>(app: &'a App, pane: &'a Pane, width: f32) -> Element<'a> {
 
 fn open_menu(point: Point, entries: Vec<crate::app::menu::MenuEntry>) -> Message {
     Message::Menu(MenuMessage::Open(Menu::new(point, entries)))
+}
+
+fn below(bounds: Rectangle) -> Point {
+    Point::new(bounds.x, bounds.y + bounds.height + INSET + 4.0)
 }
 
 struct Step {
@@ -307,19 +317,22 @@ fn inner_radius(style: Style) -> Radius {
 
 fn hidden_button(app: &App, hidden: Vec<Crumb>, size: f32) -> Element<'_> {
     let style = app.style;
-    let content = button(container(symbol("more", style.size, style.muted)).center(Length::Fill))
-        .padding(0)
-        .width(size)
-        .height(size)
-        .on_press(Message::Nothing)
-        .style(move |_, status| {
-            let mut look = button_style(style, Look::Flat, status);
-            look.border.radius = inner_radius(style);
-            look
-        });
-    let button = anchor(content).on_click(move |bounds| {
+    let face = press(
+        style,
+        container(symbol("more", style.size, style.muted)).center(Length::Fill),
+        Some(Message::Nothing),
+    )
+    .padding(0)
+    .width(size)
+    .height(size)
+    .style(move |_, status| {
+        let mut look = button_style(style, Look::Flat, status);
+        look.border.radius = inner_radius(style);
+        look
+    });
+    let button = opener(style, face, move |bounds| {
         open_menu(
-            Point::new(bounds.x, bounds.y + bounds.height + INSET + 4.0),
+            below(bounds),
             hidden
                 .iter()
                 .map(|crumb| {
@@ -370,26 +383,54 @@ fn crumb(app: &App, step: Step) -> Element<'_> {
         ),
         None => container(face),
     };
-    let button = button(content.center_y(Length::Fill))
-        .padding([0.0, PAD])
-        .height(height(style) - INSET * 2.0)
-        .on_press(Message::Go(OpenIn::Here, Location::Path(path.clone())))
-        .style(move |_, status| {
-            let mut look = button_style(style, Look::Flat, status);
-            if !current && !over && status == button::Status::Active {
-                look.text_color = style.muted;
-            }
-            look.border.radius = inner_radius(style);
-            if over {
-                look.background = Some(Background::Color(fade(style.accent, 0.2)));
-                look.border = Border {
-                    color: style.accent,
-                    width: 1.0,
-                    radius: inner_radius(style),
-                };
-            }
-            look
-        });
+    let target = path.clone();
+    let go = move |open| Message::Go(open, Location::Path(target.clone()));
+    let folder = path.clone();
+    let mut button = press(
+        style,
+        content.center_y(Length::Fill),
+        Some(go(OpenIn::Here)),
+    )
+    .padding([0.0, PAD])
+    .height(height(style) - INSET * 2.0)
+    .leaves()
+    .ring_inside()
+    .on_key(move |stroke| {
+        Some(
+            match app.bound(stroke.key, stroke.modified, stroke.modifiers)? {
+                Command::Open => Reply::Leave(go(OpenIn::Here)),
+                Command::OpenInNewTab => Reply::Leave(go(OpenIn::NewTab)),
+                Command::OpenInNewWindow => Reply::Leave(go(OpenIn::NewWindow)),
+                Command::OpenInOtherPane => Reply::Leave(go(OpenIn::OtherPane)),
+                Command::Rename => {
+                    Reply::Stay(app.rename_message(&SidebarItem::Folder(folder.clone()))?)
+                }
+                Command::Menu => {
+                    Reply::Stay(open_menu(below(stroke.bounds), app.folder_menu(&folder)))
+                }
+                _ => return None,
+            },
+        )
+    })
+    .style(move |_, status| {
+        let mut look = button_style(style, Look::Flat, status);
+        if !current && !over && status == button::Status::Active {
+            look.text_color = style.muted;
+        }
+        look.border.radius = inner_radius(style);
+        if over {
+            look.background = Some(Background::Color(fade(style.accent, 0.2)));
+            look.border = Border {
+                color: style.accent,
+                width: 1.0,
+                radius: inner_radius(style),
+            };
+        }
+        look
+    });
+    if current {
+        button = button.id(focus::here());
+    }
     let button = anchor(button).on_press(move |pressed, point| match pressed {
         Button::Middle => Some(Message::Sidebar(SidebarMessage::OpenBehind(
             SidebarItem::Folder(path.clone()),

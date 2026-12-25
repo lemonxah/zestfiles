@@ -88,6 +88,7 @@ impl App {
                 let tab = self.tab_mut();
                 if tab.panes.len() > 1 {
                     tab.focused = 1 - tab.focused.min(1);
+                    self.effects.push(Effect::Focus(super::ids::nothing()));
                 }
             }
             Command::Cut => self.copy_selection(true),
@@ -280,6 +281,20 @@ impl App {
                 let point = self.menu_point();
                 self.menu = Some(Menu::new(point, self.context_menu()));
             }
+            Command::TabOne
+            | Command::TabTwo
+            | Command::TabThree
+            | Command::TabFour
+            | Command::TabFive
+            | Command::TabSix
+            | Command::TabSeven
+            | Command::TabEight
+            | Command::TabNine => self.go_to_tab(command),
+            Command::MoveTabLeft => self.shift_tab(-1),
+            Command::MoveTabRight => self.shift_tab(1),
+            Command::NextArea => self.step_area(true),
+            Command::PreviousArea => self.step_area(false),
+            Command::Mount => self.release_shown_drive(),
             Command::Cancel => self.cancel(),
         }
     }
@@ -471,6 +486,7 @@ impl App {
         if !self.dialogs.is_empty() {
             match key {
                 Key::Named(Named::Escape) => self.dialog_message(DialogMessage::Close),
+                Key::Named(Named::Enter) if self.asks_by_itself() => {}
                 Key::Named(Named::Enter) => self.dialog_message(DialogMessage::Submit),
                 Key::Named(Named::Tab) => {
                     self.effects.push(Effect::FocusNext(!modifiers.shift()));
@@ -520,6 +536,15 @@ impl App {
             }
             return;
         }
+        if self.pane().rename.is_some() {
+            if *key == Key::Named(Named::Tab) && !modifiers.control() {
+                self.rename_beside(!modifiers.shift());
+                return;
+            }
+            if keys::motion(key).is_some() {
+                return;
+            }
+        }
         let now = Instant::now();
         let typing = self.pane().is_typing(now)
             && !modifiers.control()
@@ -562,11 +587,12 @@ impl App {
             let id = self.pane().id;
             let pane = self.pane_mut();
             let layout = pane.layout(&config);
-            if modifiers.control() && !modifiers.shift() {
-                return;
-            }
             pane.with_selection(|selection, order| {
-                selection.step(order, motion, layout, modifiers.shift());
+                if modifiers.control() && !modifiers.shift() {
+                    selection.move_cursor(order, motion, layout);
+                } else {
+                    selection.step(order, motion, layout, modifiers.shift());
+                }
             });
             self.scroll_to_cursor(id);
             return;

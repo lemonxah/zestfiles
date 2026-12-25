@@ -255,6 +255,15 @@ fn every_command_is_described_with_its_shortcuts() {
 }
 
 #[test]
+fn every_fixed_key_is_described() {
+    let expected: Vec<Vec<String>> = zestfiles::ui::dialogs::preferences::fixed::KEYS
+        .iter()
+        .map(|(title, keys)| vec![title.to_string(), keys.to_string()])
+        .collect();
+    assert_eq!(table(section("### Fixed keys")), expected);
+}
+
+#[test]
 fn the_examples_are_valid() {
     let mut found = 0;
     for example in blocks(section("## Settings"), "toml")

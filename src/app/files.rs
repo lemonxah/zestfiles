@@ -172,9 +172,14 @@ impl App {
         if unchanged || rename.text.is_empty() {
             return;
         }
+        let hold = self.find_pane(id).and_then(|pane| pane.hold.as_ref());
+        let path = match hold {
+            Some(hold) => hold.before_renaming(&rename.path),
+            None => rename.path,
+        };
         self.effects.push(Effect::Rename {
             pane: id,
-            path: rename.path,
+            path,
             name: rename.text,
         });
     }

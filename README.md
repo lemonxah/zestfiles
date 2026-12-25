@@ -22,7 +22,7 @@ A file browser for Wayland, written in Rust with iced. The interface is small, s
 - Own commands in the context menu, with import from Thunar
 - Tags with own names and colours, new files from templates, and git status in lists
 - Launchers (`.desktop`) with their name and icon, and web links (`.url`)
-- Shortcuts for every command can be changed
+- Every dialog, the sidebar, toolbar, path bar and tabs can be used by keyboard. Shortcuts for every command can be changed
 - Settings, themes and icon themes are read again when their files change
 
 ## Install
@@ -141,7 +141,7 @@ New sizes and details change the order of the rows only after the pointer and th
 
 The trash starts with the newest deletion first. In the details view it has its own columns, among them the original folder and the time of deletion.
 
-With `trash-days = 30`, items that were deleted 30 days ago or earlier are removed for good. This happens in the background when a window opens, and when it gets the focus six hours or more after the last time. The first time there is something to remove, and again after the number of days was made smaller, a question says how many items that are. "Cancel" removes nothing and the question comes again later, "Turn off" sets the option to 0. Items whose date of deletion cannot be read stay in the trash.
+With `trash-days = 30`, items that were deleted 30 days ago or earlier are removed for good. This happens in the background when a window opens, and when it gets the focus six hours or more after the last time. The first time there is something to remove, and again after the number of days was made smaller, a question says how many items that are. `Enter` answers it only when a button has the ring. "Cancel" removes nothing and the question comes again later, "Turn off" sets the option to 0. Items whose date of deletion cannot be read stay in the trash.
 
 ### Main menu
 
@@ -238,10 +238,23 @@ The names in the first column are used in `[keys]`.
 | `reopen-tab` | Reopen closed tab | `Ctrl+Shift+T` |
 | `next-tab` | Next tab | `Ctrl+Tab`, `Ctrl+PageDown` |
 | `previous-tab` | Previous tab | `Ctrl+Shift+Tab`, `Ctrl+PageUp` |
+| `tab-one` | Go to tab 1 | `Alt+1` |
+| `tab-two` | Go to tab 2 | `Alt+2` |
+| `tab-three` | Go to tab 3 | `Alt+3` |
+| `tab-four` | Go to tab 4 | `Alt+4` |
+| `tab-five` | Go to tab 5 | `Alt+5` |
+| `tab-six` | Go to tab 6 | `Alt+6` |
+| `tab-seven` | Go to tab 7 | `Alt+7` |
+| `tab-eight` | Go to tab 8 | `Alt+8` |
+| `tab-nine` | Go to tab 9 | `Alt+9` |
+| `move-tab-left` | Move tab left | `Ctrl+Shift+PageUp` |
+| `move-tab-right` | Move tab right | `Ctrl+Shift+PageDown` |
 | `new-window` | New window | `Ctrl+N` |
 | `close-window` | Close window | `Ctrl+Q` |
 | `split-view` | Split view | `F3` |
 | `other-pane` | Switch pane | `F6` |
+| `next-area` | Next area of the window | `F8` |
+| `previous-area` | Previous area of the window | `Shift+F8` |
 | `cut` | Cut | `Ctrl+X` |
 | `copy` | Copy | `Ctrl+C` |
 | `paste` | Paste | `Ctrl+V` |
@@ -289,13 +302,49 @@ The names in the first column are used in `[keys]`.
 | `toggle-status-bar` | Show status bar | |
 | `toggle-thumbnails` | Show thumbnails | |
 | `add-bookmark` | Add bookmark | `Ctrl+B` |
+| `mount` | Mount or unmount drive | `Ctrl+M` |
 | `connect-server` | Connect to server | `Ctrl+K` |
 | `preferences` | Preferences | `Ctrl+,` |
 | `shortcuts` | Keyboard shortcuts | `F1` |
 | `menu` | Context menu | `Menu`, `Shift+F10` |
 | `cancel` | Cancel | `Escape` |
 
-These keys are fixed: the arrow keys, `Home`, `End`, `PageUp` and `PageDown` move the selection and extend it with `Shift`. `Space` shows or hides the preview, `Ctrl+Space` adds or removes the current item. In the details view, `Right` shows the contents of a folder below it and then goes to its first item, and `Left` hides them or goes to the folder that holds the item. Typing letters jumps to a name.
+`mount` acts on the drive or share with the ring in the sidebar, and otherwise on the drive or share of the folder or archive shown. A drive that can be ejected is ejected.
+
+### Fixed keys
+
+These keys cannot be changed. The shortcut page of the preferences (`F1`) lists them too, and finds commands and keys by name.
+
+| What it does | Keys |
+| --- | --- |
+| Move the selection | Arrow keys, Home, End, PageUp, PageDown |
+| Extend the selection | Shift with the keys that move the selection |
+| Move the current item without the selection | Ctrl with the arrow keys, Home and End |
+| Select or unselect the current item | Ctrl+Space |
+| Show or hide the preview | Space |
+| Go to a name | Letters and digits |
+| Open a folder in the details view and go into it, close it and go out of it | Right, Left |
+| Go from the filter or search field to the files | Down, Enter |
+| Rename the next or previous file | Tab, Shift+Tab in the name field |
+| Move inside an area of the window | Arrow keys, Home, End, Tab, Shift+Tab |
+| Go back to the files | Escape in another area |
+| Open or close a folder of the tree or a section of the sidebar | Right, Left |
+| Go to the next or previous control of a dialog | Tab, Shift+Tab |
+| Press the control with the ring | Space, Enter |
+| Change a list or a slider with the ring | Arrow keys, Home, End, PageUp, PageDown |
+
+The current item has a thin outline when it is not selected or when several items are selected.
+
+### Keyboard use without a mouse
+
+- `F8` and `Shift+F8` go to the next and previous area: sidebar, toolbar, path bar, tabs, search and filter bar, running jobs, messages, files. Areas that are not shown are left out
+- A ring in the accent colour marks the control that takes the keys. It appears after a key and goes with a click
+- In the sidebar, `Enter` opens a row, and `Ctrl+Enter`, `Shift+Enter`, `Menu` and `Ctrl+M` open it in a tab or window, show its menu, and mount or unmount it. `F2` renames a bookmark, a folder of the tree or a tag
+- In the path bar, `Enter` opens the folder, `Menu` shows its menu, and `F2` renames it
+- In the tabs, `Enter` goes to the tab, `Ctrl+W` closes the tab with the ring, and `Menu` shows its menu
+- Outside the files, keys that act on selected files do nothing, so that a file is not deleted by mistake
+- In a dialog, a button that deletes or replaces files is never the first one that `Tab` or `Shift+Tab` reaches. `Enter` in a text field confirms the dialog
+- `Tab` in the name field stores the name and goes to the next file. The files are sorted again when renaming ends. If the name is taken, the field stays open
 
 ## Settings
 
@@ -657,6 +706,7 @@ just test
 - Launchers show their name in the list, but sorting, search and renaming use the file name. The file name is shown when the name in the launcher looks like that of another type of file. On network folders the file name is always shown
 - An icon file named by a launcher is shown only when it belongs to an installed program
 - A window has at most 100 tabs
+- The status bar, the headers of the columns and the borders between the panels need a mouse. Zoom, sorting and the parts of the window have commands or are in menus and preferences
 - The activation token of other programs is passed on, but new windows do not use it. The compositor decides about the focus
 
 ## Licence

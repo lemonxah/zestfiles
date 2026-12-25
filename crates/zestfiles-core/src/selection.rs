@@ -127,6 +127,16 @@ impl Selection {
         self.anchor.clone_from(&self.cursor);
     }
 
+    pub fn follow(&mut self, moved: impl Fn(&Path) -> Option<PathBuf>) {
+        let current = |path: PathBuf| moved(&path).unwrap_or(path);
+        self.selected = std::mem::take(&mut self.selected)
+            .into_iter()
+            .map(current)
+            .collect();
+        self.cursor = self.cursor.take().map(current);
+        self.anchor = self.anchor.take().map(current);
+    }
+
     pub fn set_many(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
         let mut first = None;
         self.selected = paths
@@ -268,6 +278,34 @@ impl Selection {
         self.len()
     }
 
+    fn cursor_index(&self, order: &[&Path]) -> Option<usize> {
+        self.cursor
+            .as_deref()
+            .and_then(|path| position(order, path))
+    }
+
+    fn beyond(&self, order: &[&Path], motion: Motion, layout: Layout) -> Option<usize> {
+        let last = order.len().checked_sub(1)?;
+        Some(match (self.cursor_index(order), motion) {
+            (Some(index), _) => target(index, order.len(), motion, layout),
+            (None, Motion::Last) => last,
+            (None, _) => 0,
+        })
+    }
+
+    pub fn move_cursor(
+        &mut self,
+        order: &[&Path],
+        motion: Motion,
+        layout: Layout,
+    ) -> Option<usize> {
+        let index = self.beyond(order, motion, layout)?;
+        self.cursor = Some(order[index].to_path_buf());
+        self.anchor
+            .get_or_insert_with(|| order[index].to_path_buf());
+        Some(index)
+    }
+
     pub fn step(
         &mut self,
         order: &[&Path],
@@ -275,18 +313,8 @@ impl Selection {
         layout: Layout,
         extend: bool,
     ) -> Option<usize> {
-        if order.is_empty() {
-            return None;
-        }
-        let current = self
-            .cursor
-            .as_deref()
-            .and_then(|path| position(order, path));
-        let index = match (current, motion) {
-            (Some(index), _) => target(index, order.len(), motion, layout),
-            (None, Motion::Last) => order.len() - 1,
-            (None, _) => 0,
-        };
+        let current = self.cursor_index(order);
+        let index = self.beyond(order, motion, layout)?;
         if extend && current.is_some() {
             self.extend_to_index(order, index, false);
         } else {
@@ -353,6 +381,23 @@ mod tests {
         paths.iter().map(PathBuf::as_path).collect()
     }
 
+    #[test]
+    fn the_selection_follows_a_renamed_folder() {
+        let old = paths(&["one/a", "one/b", "two"]);
+        let new = paths(&["uno/a", "uno/b", "two"]);
+        let mut selection = Selection::default();
+        selection.set_many(old.clone());
+        let mut wanted = Selection::default();
+        wanted.set_many(new);
+        selection.follow(|path| {
+            let rest = path.strip_prefix("/data/one").ok()?;
+            Some(Path::new("/data/uno").join(rest))
+        });
+        assert_eq!(selection, wanted);
+        selection.follow(|_| None);
+        assert_eq!(selection, wanted);
+    }
+
     fn chosen(selection: &Selection, order: &[&Path]) -> String {
         selection
             .in_order(order)
@@ -391,6 +436,34 @@ mod tests {
         assert_eq!(selection.len(), 1);
         assert!(selection.contains(order[2]) && !selection.contains(order[1]));
         assert_eq!(state(&selection), spots("c", "c"));
+    }
+
+    #[test]
+    fn the_cursor_moves_without_the_selection() {
+        let all = letters(10);
+        let order = order(&all);
+        let mut selection = Selection::default();
+        assert_eq!(selection.move_cursor(&[], Motion::Down, GRID), None);
+        assert_eq!(selection.move_cursor(&order, Motion::Down, GRID), Some(0));
+        assert!(selection.is_empty());
+        assert_eq!(state(&selection), spots("a", "a"));
+
+        selection.set_only(order[1]);
+        assert_eq!(selection.move_cursor(&order, Motion::Down, GRID), Some(5));
+        assert_eq!(selection.move_cursor(&order, Motion::Right, GRID), Some(6));
+        assert_eq!(chosen(&selection, &order), "b");
+        assert_eq!(state(&selection), spots("b", "g"));
+        selection.toggle(order[6]);
+        assert_eq!(chosen(&selection, &order), "b g");
+        assert_eq!(state(&selection), spots("g", "g"));
+
+        selection.move_cursor(&order, Motion::Last, GRID);
+        assert_eq!(chosen(&selection, &order), "b g");
+        selection.step(&order, Motion::Left, GRID, true);
+        assert_eq!(chosen(&selection, &order), "g h i");
+        selection.move_cursor(&order, Motion::First, GRID);
+        selection.step(&order, Motion::Right, GRID, false);
+        assert_eq!(chosen(&selection, &order), "b");
     }
 
     #[test]

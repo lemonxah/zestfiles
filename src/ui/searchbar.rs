@@ -3,6 +3,7 @@ use crate::app::pane::{Pane, Period, SearchForm, SearchState};
 use crate::app::{App, ids, pane_message, panes};
 use crate::ui::anchor::anchor;
 use crate::ui::fit::{line_height, shorten};
+use crate::ui::keyed::press;
 use crate::ui::kit::{
     Element, GAP, Look, SMALL, button_style, check, choice, fade, filled, hint, input, input_style,
     label, muted, nothing, scroll, symbol, symbol_button, text_button, wrapped,
@@ -214,9 +215,8 @@ fn toggle<'a>(
         .size(style.size)
         .font(style.font)
         .wrapping(text::Wrapping::None);
-    let content = button(face)
+    let content = press(style, face, Some(message))
         .padding([6, 10])
-        .on_press(message)
         .style(move |_, status| {
             let mut look = button_style(style, Look::Flat, status);
             if on {

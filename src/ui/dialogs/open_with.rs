@@ -50,6 +50,8 @@ fn program<'a>(app: &App, program: &Program, selected: bool, default: bool) -> E
             program.id.clone(),
         ))),
     )
+    .pointer_only()
+    .into()
 }
 
 pub fn view<'a>(app: &'a App, open: &'a OpenWithDialog) -> Element<'a> {

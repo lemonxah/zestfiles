@@ -1,4 +1,5 @@
 pub mod anchor;
+pub mod area;
 mod choice;
 pub mod dialogs;
 pub mod drag;
@@ -9,6 +10,7 @@ pub mod focus;
 pub mod fresh;
 pub mod icons;
 pub mod jobs;
+pub mod keyed;
 pub mod kit;
 pub mod measure;
 pub mod menu;
@@ -34,6 +36,7 @@ use crate::app::App;
 use crate::app::ids;
 use crate::app::message::{DropZone, Message, SidebarMessage, TabMessage};
 use crate::app::pane::Pane;
+use focus::Part;
 use iced::widget::{column, container, mouse_area, opaque, row, stack};
 use iced::{Color, Length};
 use kit::{Element, filled, nothing};
@@ -47,7 +50,7 @@ pub fn view(app: &App) -> Element<'_> {
 
     let (sidebar, sidebar_edge) = if panels.sidebar > 0.0 {
         (
-            container(sidebar::view(app))
+            container(area::part(app, Part::Sidebar, sidebar::view(app)))
                 .width(panels.sidebar)
                 .height(Length::Fill)
                 .clip(true)
@@ -86,10 +89,10 @@ pub fn view(app: &App) -> Element<'_> {
     };
 
     let main = column![
-        toolbar::view(app),
-        tabs::view(app),
+        area::part(app, Part::Toolbar, toolbar::view(app)),
+        area::part(app, Part::Tabs, tabs::view(app)),
         row![sidebar, sidebar_edge, panes(app), preview_edge, preview].height(Length::Fill),
-        jobs::view(app),
+        area::part(app, Part::Jobs, jobs::view(app)),
         status,
     ];
 
@@ -110,7 +113,7 @@ pub fn view(app: &App) -> Element<'_> {
                             .height(Length::Fill)
                             .style(|_| filled(Color::from_rgba(0.0, 0.0, 0.0, 0.45)))
                     ),
-                    container(opaque(dialogs::view(app, dialog)))
+                    container(opaque(area::dialog(app, dialog)))
                         .id(ids::dialog_layer())
                         .center(Length::Fill)
                         .padding(dialogs::margin(app)),
@@ -122,7 +125,7 @@ pub fn view(app: &App) -> Element<'_> {
         app.menu
             .as_ref()
             .map_or_else(nothing, |open| menu::view(app, open)),
-        toasts::view(app),
+        area::part(app, Part::Notices, toasts::view(app)),
     ]
     .width(Length::Fill)
     .height(Length::Fill)
@@ -175,7 +178,7 @@ fn pane<'a>(app: &'a App, pane: &'a Pane, marked: bool, width: Length) -> Elemen
             .width(Length::Fill)
             .height(if app.tab().panes.len() > 1 { 2.0 } else { 0.0 })
             .style(move |_| filled(accent)),
-        searchbar::view(app, pane),
+        area::search(app, pane, searchbar::view(app, pane)),
         container(files::view(app, pane))
             .id(ids::zone(&DropZone::Pane(pane.id)))
             .width(Length::Fill)

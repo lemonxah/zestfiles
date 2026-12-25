@@ -1572,21 +1572,30 @@ fn extracting_asks_for_a_folder() {
 }
 
 #[test]
-fn tab_moves_only_through_the_fields_of_the_dialog() {
+fn tab_moves_only_through_the_dialog() {
     let mut screen = Screen::new();
     screen.key("ctrl+l");
     screen.command(Command::ConnectServer);
     let fields = [ids::dialog(), ids::dialog_part("name")];
     screen.click("Remember this server");
     screen.click_id(ids::dialog());
-    for round in 0..4 {
-        assert_eq!(focused(&mut screen).as_ref(), Some(&fields[round % 2]));
-        screen.key("tab");
-    }
-    screen.key("shift+tab");
-    assert_eq!(focused(&mut screen).as_ref(), Some(&fields[1]));
-    screen.key("shift+tab");
-    assert_eq!(focused(&mut screen).as_ref(), Some(&fields[0]));
+    let mut round = |key: &str| -> Vec<Id> {
+        let mut seen = Vec::new();
+        loop {
+            screen.key(key);
+            let stops = screen.find_all(|candidate| match candidate {
+                Candidate::Focusable { id, state, .. } if state.is_focused() => Some(id.cloned()),
+                _ => None,
+            });
+            assert_eq!(stops.len(), 1);
+            seen.extend(stops.into_iter().flatten());
+            if seen.last() == Some(&fields[0]) {
+                return seen;
+            }
+        }
+    };
+    assert_eq!(round("tab"), [fields[1].clone(), fields[0].clone()]);
+    assert_eq!(round("shift+tab"), [fields[1].clone(), fields[0].clone()]);
 }
 
 #[test]
@@ -1596,12 +1605,16 @@ fn tab_scrolls_to_a_field_out_of_sight() {
     screen.select(&["alpha.txt"]);
     screen.command(Command::Compress);
     let body = screen.bounds(ids::dialog_body());
-    screen.key("tab");
+    for _ in 0..3 {
+        screen.key("tab");
+    }
     assert_eq!(focused(&mut screen), Some(ids::dialog_secret()));
     let field = screen.bounds(ids::dialog_secret());
     assert!(inside(body, field), "{body:?} {field:?}");
     assert!(field.height > 20.0, "{field:?}");
-    screen.key("tab");
+    for _ in 0..3 {
+        screen.key("shift+tab");
+    }
     let field = screen.bounds(ids::dialog());
     assert!(field.height > 20.0, "{field:?}");
 }

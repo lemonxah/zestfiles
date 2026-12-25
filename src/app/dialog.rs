@@ -73,6 +73,7 @@ pub struct ChooseFolder {
     pub listing: bool,
     pub writable: bool,
     pub problem: Option<String>,
+    pub inside: bool,
 }
 
 impl ChooseFolder {
@@ -85,6 +86,7 @@ impl ChooseFolder {
             listing: true,
             writable: true,
             problem: None,
+            inside: false,
         }
     }
 
@@ -643,6 +645,7 @@ pub enum DialogMessage {
     Step(i32),
     Execute(RunChoice),
     ChooseFolder(PathBuf),
+    ChooseInside(PathBuf),
     ChooseListed(PathBuf, Result<Folders, Failure>),
     ChooseNewFolder,
     PropertiesPage(PropertiesPage),

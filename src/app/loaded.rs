@@ -476,8 +476,11 @@ impl App {
                     }
                 }
             },
-            Loaded::Renamed(pane, result) => match result {
+            Loaded::Renamed(pane, old, result) => match result {
                 Ok((path, change)) => {
+                    if let Change::Moved { from, to } = &change {
+                        self.settle_rename(pane, from, to);
+                    }
                     let moved_on = self.find_pane(pane).is_some_and(|pane| {
                         let old = match &change {
                             Change::Moved { from, .. } => pane.selection.contains(from),
@@ -494,7 +497,13 @@ impl App {
                         _ => self.show_new(pane, &path),
                     }
                 }
-                Err(failure) => self.toast(ToastKind::Error, failure.text),
+                Err(failure) => {
+                    let hold = self.find_pane_mut(pane).and_then(|pane| pane.hold.as_mut());
+                    if let Some(hold) = hold {
+                        hold.not_renamed(&old);
+                    }
+                    self.toast(ToastKind::Error, failure.text);
+                }
             },
             Loaded::BulkRenamed(result) => match result {
                 Ok(changes) => {

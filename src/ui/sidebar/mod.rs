@@ -12,9 +12,12 @@ pub mod tags;
 use crate::app::App;
 use crate::app::menus::section_title;
 use crate::app::message::{DropZone, Message, SidebarMessage};
+use crate::ui::keyed::{Reply, press};
 use crate::ui::kit::{self, Element, nothing};
 use iced::border::Border;
-use iced::widget::{button, column, container, row};
+use iced::keyboard::Key;
+use iced::keyboard::key::Named;
+use iced::widget::{column, container, row};
 use iced::{Alignment, Color, Length, Padding};
 use std::path::Path;
 use zestfiles_core::config::Section;
@@ -116,12 +119,21 @@ fn title(app: &App, section: Section, open: bool) -> Element<'_> {
     ]
     .spacing(4)
     .align_y(Alignment::Center);
+    let toggle = Message::Sidebar(SidebarMessage::ToggleSection(section));
     container(
-        button(content)
+        press(style, content, Some(toggle.clone()))
             .width(Length::Fill)
             .padding([4.0, PADDING])
-            .on_press(Message::Sidebar(SidebarMessage::ToggleSection(section)))
-            .style(move |_, status| kit::button_style(style, kit::Look::Flat, status)),
+            .look(kit::Look::Flat)
+            .ring_inside()
+            .on_key(move |stroke| {
+                let folds = match stroke.key {
+                    Key::Named(Named::ArrowRight) => !open,
+                    Key::Named(Named::ArrowLeft) => open,
+                    _ => false,
+                };
+                (folds && stroke.modifiers.is_empty()).then(|| Reply::Stay(toggle.clone()))
+            }),
     )
     .id(ids::title(section))
     .width(Length::Fill)

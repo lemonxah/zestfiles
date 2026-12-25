@@ -5,6 +5,7 @@ use crate::app::dialog::DialogMessage;
 use crate::app::message::Message;
 use crate::app::tags::{TagDialog, TagForm, TagMessage, colour_id, swatch_id};
 use crate::app::{App, ids};
+use crate::ui::keyed::press;
 use crate::ui::kit::{self, Element, GAP, Look};
 use crate::ui::style::Style;
 use crate::ui::tags::{paint, small_dot};
@@ -114,9 +115,9 @@ fn swatch<'a>(style: Style, form: &TagForm, colour: Colour) -> Element<'a> {
     let chosen = form.colour() == Some(colour);
     let side = (style.size * 1.5).round();
     let content = small_dot(paint(style, colour), side);
-    let button = button(content)
+    let message = edited(form, |form| form.colour = colour.to_string());
+    let button = press(style, content, Some(message))
         .padding(3)
-        .on_press(edited(form, |form| form.colour = colour.to_string()))
         .style(move |_, status| {
             let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
             button::Style {

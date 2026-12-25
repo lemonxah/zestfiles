@@ -53,6 +53,9 @@ impl App {
         };
         let lists = matches!(effect, Effect::List { .. });
         self.effects.push(effect);
+        if let Some(pane) = self.find_pane_mut(id) {
+            pane.tree.listing(lists);
+        }
         if lists {
             self.load_branches(id);
         }
@@ -99,6 +102,7 @@ impl App {
             pane.search = None;
             pane.location_edit = None;
             pane.rename = None;
+            pane.hold = None;
             pane.repository = None;
             pane.counts.clear();
             pane.known = Default::default();
@@ -215,6 +219,9 @@ impl App {
                 if !here.is_empty() && id == current {
                     pane.select_after = here;
                 }
+                if pane.waits_for_renaming() {
+                    continue;
+                }
             }
             self.load(id);
         }
@@ -260,7 +267,11 @@ impl App {
     fn change_view(&mut self, id: PaneId, change: impl FnOnce(&mut super::pane::Pane)) {
         let config = self.config.clone();
         if let Some(pane) = self.find_pane_mut(id) {
+            let order = (pane.sort, pane.group);
             change(pane);
+            if order != (pane.sort, pane.group) {
+                pane.hold = None;
+            }
             pane.arrange(&config);
         }
         self.remember_view(id);
@@ -382,6 +393,7 @@ impl App {
                     return;
                 }
                 pane.slow = false;
+                pane.tree.listing(false);
                 match result {
                     Ok(listing) => {
                         let first = pane.status != Status::Ready;
@@ -496,6 +508,7 @@ impl App {
             PaneMessage::FilterChanged(text) => {
                 if let Some(pane) = self.find_pane_mut(id) {
                     pane.filter = Some(text);
+                    pane.hold = None;
                     pane.arrange(&config);
                 }
                 self.thumbs_stale = true;
@@ -508,6 +521,7 @@ impl App {
                 self.scroll_to_cursor(id);
                 self.thumbs_stale = true;
             }
+            PaneMessage::FieldLeft => self.leave_field(id),
             PaneMessage::LocationEdit => {
                 self.focus_pane(id);
                 self.edit_location();

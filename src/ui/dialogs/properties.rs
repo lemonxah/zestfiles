@@ -2,6 +2,7 @@ use super::sheet::{EDGE, one_line, room, sheet, shorten, slots, small_button, to
 use crate::app::dialog::{DialogMessage, Facts, Properties, PropertiesPage};
 use crate::app::message::Message;
 use crate::app::{App, Thumb, ids};
+use crate::ui::keyed::press;
 use crate::ui::kit::{self, Element, GAP, Look, nothing};
 use crate::ui::measure;
 use crate::ui::style::Style;
@@ -426,7 +427,8 @@ fn tick<'a>(style: Style, state: &'a Properties, bits: u32) -> Element<'a> {
     let filled = set != Some(false);
     let strength = if locked { 0.4 } else { 1.0 };
     container(
-        button(
+        press(
+            style,
             container(kit::symbol(
                 match set {
                     Some(true) => "check",
@@ -437,11 +439,11 @@ fn tick<'a>(style: Style, state: &'a Properties, bits: u32) -> Element<'a> {
                 style.accent_text,
             ))
             .center(Length::Fill),
+            (!locked).then(|| say(DialogMessage::Permission(bits, set != Some(true)))),
         )
         .padding(0)
         .width(size)
         .height(size)
-        .on_press_maybe((!locked).then(|| say(DialogMessage::Permission(bits, set != Some(true)))))
         .style(move |_, status| {
             let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
             button::Style {

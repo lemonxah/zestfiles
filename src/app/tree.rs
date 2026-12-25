@@ -23,6 +23,7 @@ pub struct Tree {
     waiting: HashMap<PathBuf, Instant>,
     depths: Vec<usize>,
     added: usize,
+    listing: bool,
 }
 
 impl Tree {
@@ -58,6 +59,10 @@ impl Tree {
             .collect();
     }
 
+    pub(super) fn listing(&mut self, listing: bool) {
+        self.listing = listing;
+    }
+
     pub(super) fn reopen(&mut self, other: Self) {
         self.open = other.open;
     }
@@ -70,6 +75,10 @@ impl Tree {
     pub(super) fn forget_added(&mut self) {
         self.added = 0;
         self.depths.clear();
+    }
+
+    pub(super) fn hold(&mut self, depths: Vec<usize>) {
+        self.depths = depths;
     }
 
     pub(super) fn grow(
@@ -224,6 +233,8 @@ impl Pane {
         };
         let root = moved_path(&root, from, to).unwrap_or(root);
         self.tree.moved(&root, from, to);
+        self.selection
+            .follow(|path| moved_path(path, from, to).filter(|_| path != from));
     }
 
     pub(super) fn selected_in(&self, folder: &Path) -> bool {
@@ -347,8 +358,10 @@ impl App {
             .filter(|entry| entry.is_dir())
             .map(|entry| entry.path.clone())
             .collect();
-        pane.tree.branches.insert(folder.to_path_buf(), entries);
-        pane.arrange(&config);
+        let known = pane.tree.branches.insert(folder.to_path_buf(), entries);
+        if known.is_none() || !pane.tree.listing {
+            pane.arrange(&config);
+        }
         let wanted: Vec<PathBuf> = pane
             .select_after
             .iter()

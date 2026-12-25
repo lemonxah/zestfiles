@@ -1,5 +1,6 @@
 mod access;
 pub mod archives;
+pub mod areas;
 pub mod cleaning;
 mod columns;
 pub mod commands;
@@ -11,6 +12,7 @@ pub mod errands;
 pub mod files;
 mod folder_menu;
 pub mod folders;
+pub mod hold;
 pub mod ids;
 pub mod inside;
 pub mod jobs;
@@ -643,6 +645,7 @@ impl App {
         }
         self.leave_other_addresses();
         self.close_visits();
+        self.release_holds();
         self.refresh_preview();
         let index = self.active.min(self.tabs.len() - 1);
         for pane in &mut self.tabs[index].panes {

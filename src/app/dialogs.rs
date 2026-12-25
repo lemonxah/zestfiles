@@ -322,6 +322,13 @@ impl App {
                 }
                 return;
             }
+            DialogMessage::ChooseInside(folder) => {
+                self.dialog_message(DialogMessage::ChooseFolder(folder));
+                if let Some(Dialog::Choose(choose)) = self.dialogs.last_mut() {
+                    choose.inside = true;
+                }
+                return;
+            }
             DialogMessage::ChooseListed(folder, result) => {
                 let choose = self
                     .dialogs
@@ -337,6 +344,10 @@ impl App {
                         Ok(found) => {
                             choose.folders = found.list;
                             choose.writable = found.writable;
+                            if std::mem::take(&mut choose.inside) && !choose.folders.is_empty() {
+                                let first = ids::dialog_part("first");
+                                self.effects.push(Effect::Focus(first));
+                            }
                         }
                         Err(failure) => {
                             choose.writable = false;

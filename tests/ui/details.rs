@@ -382,7 +382,7 @@ fn thrown_away(home: &Path) {
     }
 }
 
-fn cleaned(days: u64, accepted: u64) -> Screen {
+pub fn cleaned(days: u64, accepted: u64) -> Screen {
     let mut config = details();
     config.behaviour.trash_days = days;
     let session = Session {
@@ -392,7 +392,7 @@ fn cleaned(days: u64, accepted: u64) -> Screen {
     Screen::start(config, session, thrown_away, |_| Default::default())
 }
 
-fn in_trash(screen: &Screen) -> Vec<String> {
+pub fn in_trash(screen: &Screen) -> Vec<String> {
     let mut names: Vec<String> = screen
         .app
         .env
@@ -406,7 +406,7 @@ fn in_trash(screen: &Screen) -> Vec<String> {
     names
 }
 
-fn asks(screen: &Screen) -> Option<(usize, u64)> {
+pub fn asks(screen: &Screen) -> Option<(usize, u64)> {
     screen.app.dialogs.iter().find_map(|dialog| match dialog {
         Dialog::Confirm(Confirm::OldTrash { items, days }) => Some((*items, *days)),
         _ => None,

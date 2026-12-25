@@ -243,14 +243,15 @@ impl<'a> Tree<'a> {
         } else {
             SidebarItem::Folder(path.to_path_buf())
         };
-        rows.push(
-            Row::new(app, name, item)
-                .icon(icons, symbol)
-                .folder(path)
-                .followed(self.current.is_some() && follow == Some(path))
-                .lead(row![blank(indent(app, depth)), expander, blank(LEAD - EXPANDER)].into())
-                .view(),
-        );
+        let mut entry = Row::new(app, name, item)
+            .icon(icons, symbol)
+            .folder(path)
+            .followed(self.current.is_some() && follow == Some(path))
+            .lead(row![blank(indent(app, depth)), expander, blank(LEAD - EXPANDER)].into());
+        if !leaf {
+            entry = entry.branch(path, open);
+        }
+        rows.push(entry.view());
         for (path, name) in children.into_iter().flatten() {
             self.add(rows, follow, &path, &name, depth + 1);
         }

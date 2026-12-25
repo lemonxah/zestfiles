@@ -2,6 +2,7 @@ use super::item::{Row, action, busy, path_text, secondary, tool};
 use super::{PADDING, ROOMY, ids, note};
 use crate::app::App;
 use crate::app::message::{Message, SidebarItem, SidebarMessage};
+use crate::ui::keyed::keyed;
 use crate::ui::kit::{self, Element, nothing};
 use iced::Padding;
 use iced::widget::{container, tooltip::Position};
@@ -10,17 +11,24 @@ use zestfiles_core::keymap::Command;
 use zestfiles_core::network::{Host, Origin, Protocol, Share, normalise_uri};
 
 pub fn search(app: &App) -> Element<'_> {
-    if app.sidebar.discovering {
-        return busy(app);
-    }
-    container(kit::hint(
-        app.style,
-        tool(app, "view-refresh", SidebarMessage::Discover),
-        "Search the network",
-        Position::Right,
-    ))
-    .id(ids::discover())
-    .into()
+    let running = app.sidebar.discovering;
+    let content: Element<'_> = if running {
+        busy(app)
+    } else {
+        container(kit::hint(
+            app.style,
+            tool(app, "view-refresh", SidebarMessage::Discover),
+            "Search the network",
+            Position::Right,
+        ))
+        .id(ids::discover())
+        .into()
+    };
+    keyed(app.style, content)
+        .ring_inside()
+        .enabled(!running)
+        .on_press(|| Message::Sidebar(SidebarMessage::Discover))
+        .into()
 }
 
 pub fn network(app: &App) -> Vec<Element<'_>> {

@@ -22,6 +22,13 @@ pub enum OldTrash {
 }
 
 impl App {
+    pub(super) fn asks_by_itself(&self) -> bool {
+        matches!(
+            self.dialogs.last(),
+            Some(Dialog::Confirm(Confirm::OldTrash { .. }))
+        )
+    }
+
     fn may_clean_trash(&self) -> bool {
         let days = self.config.behaviour.trash_days;
         let accepted = self.session.trash_days_accepted;
