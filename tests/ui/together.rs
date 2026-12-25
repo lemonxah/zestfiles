@@ -1442,6 +1442,7 @@ fn a_new_name_that_is_listed_before_the_answer_keeps_the_field_and_the_levels() 
             modified: Key::Named(Named::Tab),
             modifiers: Modifiers::empty(),
             text: None,
+            held: false,
         });
     }
     assert_eq!(renamed(&screen).as_deref(), Some("x.txt"));
@@ -1543,6 +1544,7 @@ fn a_folder_and_its_contents_are_renamed_faster_than_the_answers_come() {
             modified: Key::Named(Named::Tab),
             modifiers: Modifiers::empty(),
             text: None,
+            held: false,
         });
     }
     screen.send(Message::Nothing);

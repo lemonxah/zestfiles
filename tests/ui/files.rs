@@ -990,6 +990,13 @@ fn links_and_locks_have_marks() {
             let area = cell(&mut screen, "locked.txt");
             let bounds = mark(&mut screen, "lock", "locked.txt");
             assert!(area.contains(bounds.center()));
+            let message = PaneMessage::Granted {
+                generation: screen.app.pane().generation,
+                folder: screen.home(),
+                paths: [screen.path("locked.txt")].into(),
+            };
+            tell(&mut screen, message);
+            assert!(!has_mark(&mut screen, "lock", "locked.txt"));
         }
     }
 }

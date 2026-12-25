@@ -534,7 +534,7 @@ fn named_tag<'a>(style: Style, (tag, colour): (String, Color)) -> Element<'a> {
 pub(super) fn body<'a>(style: Style, content: Body<'a>, id: Id) -> Element<'a> {
     let small = style.size * SMALL;
     let note = |note: String| {
-        container(shorten::line(style, note).size(small).colour(style.muted))
+        container(kit::wrapped(style, note).size(small).color(style.muted))
             .padding(Padding::from([4.0, MARGIN]))
             .into()
     };

@@ -76,7 +76,9 @@ where
                 state.held = true;
                 shell.capture_event();
             }
-            mouse::Event::ButtonReleased(mouse::Button::Left) if state.held => {
+            mouse::Event::ButtonReleased(mouse::Button::Left) | mouse::Event::CursorLeft
+                if state.held =>
+            {
                 state.held = false;
                 if let Some(done) = self.done.clone() {
                     shell.publish(done);

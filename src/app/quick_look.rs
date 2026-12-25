@@ -227,7 +227,7 @@ pub struct QuickLook {
     pub sheet: Option<Sheet>,
     pub view: View,
     since: Instant,
-    ticket: u64,
+    pub ticket: u64,
     asked: Size,
     asked_whole: bool,
     control: Control,
@@ -308,10 +308,8 @@ impl App {
 
     fn look_at(&mut self, pane: PaneId, entry: Entry, among: Vec<PathBuf>) {
         let control = Control::default();
-        let ticket = self
-            .quick_look
-            .as_ref()
-            .map_or(0, |look| look.ticket.wrapping_add(1));
+        self.looks += 1;
+        let ticket = self.looks;
         let same = self
             .quick_look
             .take()
@@ -554,6 +552,9 @@ impl App {
             (_, Some(Command::CloseWindow), _) => return self.command(Command::CloseWindow),
             _ => return,
         };
+        if self.key_held && matches!(message, QuickLookMessage::Close | QuickLookMessage::Open) {
+            return;
+        }
         self.quick_look_message(message);
     }
 

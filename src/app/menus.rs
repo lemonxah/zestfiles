@@ -904,7 +904,7 @@ impl App {
         entries
     }
 
-    pub fn drop_menu(&self, paths: &[PathBuf], folder: &Path) -> Vec<MenuEntry> {
+    pub fn drop_menu(&self, paths: &[PathBuf], folder: &Path, copy_only: bool) -> Vec<MenuEntry> {
         let perform = |label: &str, icon, action| {
             item(
                 label,
@@ -916,13 +916,17 @@ impl App {
                 }),
             )
         };
-        vec![
-            perform("Move here", "go-jump", DropAction::Move),
+        let mut entries = Vec::new();
+        if !copy_only {
+            entries.push(perform("Move here", "go-jump", DropAction::Move));
+        }
+        entries.extend([
             perform("Copy here", "edit-copy", DropAction::Copy),
             perform("Link here", "insert-link", DropAction::Link),
             MenuEntry::Separator,
             item("Cancel", "", Message::Nothing),
-        ]
+        ]);
+        entries
     }
 }
 

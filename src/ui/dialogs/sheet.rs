@@ -3,6 +3,7 @@ use crate::app::dialog::DialogMessage;
 use crate::app::message::Message;
 use crate::ui::clean::visible;
 use crate::ui::kit::{self, Element, GAP, Look};
+use crate::ui::shorten::ends;
 use iced::widget::{column, container, row, tooltip};
 use iced::{Alignment, Size};
 
@@ -57,14 +58,12 @@ pub fn one_line(text: &str) -> String {
 
 pub fn shorten(text: &str, most: usize) -> String {
     let text = one_line(text);
-    let length = text.chars().count();
-    if length <= most {
+    let letters: Vec<char> = text.chars().collect();
+    if letters.len() <= most {
         return text;
     }
     let kept = most.saturating_sub(1);
-    let end = kept / 2;
-    let start: String = text.chars().take(kept - end).collect();
-    let end: String = text.chars().skip(length - end).collect();
+    let (start, end) = ends(&letters, kept - kept / 2, kept / 2);
     format!("{}…{}", start.trim_end(), end.trim_start())
 }
 
@@ -84,7 +83,7 @@ pub fn small_button<'a>(
         style,
         row![
             kit::symbol(symbol, style.size, colour),
-            kit::label(style, text).color(colour),
+            kit::wrapped(style, text).color(colour),
         ]
         .spacing(GAP)
         .align_y(Alignment::Center),

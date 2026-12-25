@@ -131,7 +131,7 @@ The location bar takes the same locations. `Ctrl+L` starts editing it, and it co
 | Back and forward buttons | Back and forward |
 | Right click or long press on Back or Forward in the toolbar | List of the visited places. A click opens one and keeps the others |
 
-Dropping files moves them on the same disk and copies them to another disk or the network. Hold `Shift` to move, `Ctrl` to copy, and `Ctrl+Shift` or `Alt` to link. With `ask-on-drop = true`, a menu asks when no key is held. Holding files over a tab shows it, and resting on a folder for a second opens it.
+Dropping files moves them on the same disk and copies them to another disk or the network. Hold `Shift` to move, `Ctrl` to copy, and `Ctrl+Shift` or `Alt` to link. With `ask-on-drop = true`, a menu asks when no key is held. Holding files over a tab shows it, and resting on a folder for a second opens it. `Escape` cancels. Files that another program offers only as copies are never moved. Nothing can be dropped while a dialog is open.
 
 ### Copying and moving
 
@@ -140,6 +140,8 @@ Before anything is written, the target is checked:
 - When the free space is too small, a question shows how much is needed and how much is free. Moves on the same file system and copies on the same btrfs or XFS file system need no space. For extracting, the sizes in the list of the archive are added up
 - Files of 4 GiB and more are listed when the target is FAT32, and can be left out. An archive with such a file is not extracted there
 - Names that FAT, exFAT or NTFS do not allow can be changed one by one, or all at once with "Do this for all"
+
+A question about a conflict, a failure, a program that is to be started, a file that is to be replaced by saving, or old items in the trash takes no answer in the first 0.4 seconds, so that a key or a click meant for something else does not answer it.
 
 Items on a drive without a trash can be deleted permanently instead. The question appears before the task starts and only its button confirms it, not `Enter` or a held `Delete` key. When the drive has a usable trash by then, the items go there.
 
@@ -522,9 +524,9 @@ uri = "smb://media/films"
 | `icon-theme` | `"auto"` | Name of an icon theme. `auto` follows the system. See [Icon themes](#icon-themes) |
 | `font` | `"auto"` | Name of a font family. `auto` uses the system font |
 | `font-size` | `14` | Text size, from 8 to 32 |
-| `scale` | `1` | Size of the whole window contents, from 0.5 to 3 |
+| `scale` | `1` | Size of the whole window contents, from 0.5 to 3. The smallest window is 420 x 300, and up to twice as large with a larger scale |
 | `radius` | not set | Rounding of corners, from 0 to 64. When not set, the theme decides |
-| `opacity` | `1` | Opacity of the window background, from 0.2 to 1 |
+| `opacity` | `1` | Opacity of the window background, from 0.2 to 1. The large preview, menus and dialogs are always opaque |
 | `compact-rows` | `false` | Less space between rows in the details and compact views |
 
 ### `[behaviour]`
@@ -611,6 +613,8 @@ This can also be written as `sort = { key = "size" }` in `[view]`.
 Each line gives a command its shortcuts and replaces the default ones: `reload = ["F5", "Ctrl+R"]`, or `reload = "F5"` for one. An empty list removes them. The commands are in the [table of shortcuts](#shortcuts).
 
 A shortcut is a key with any of `Ctrl`, `Alt`, `Shift` and `Super` before it, joined with `+`. Keys are letters, digits, symbols, `F1` to `F24`, and names such as `Enter`, `Escape`, `Space`, `Delete`, `Home`, `PageUp` and `Left`. While the keyboard is set to another alphabet, a shortcut with a letter or digit is on the key that has it on an English keyboard. Where digits need `Shift`, press it too for a shortcut with a digit.
+
+A key that is held repeats only the commands that go through folders, tabs, areas and zoom steps. All other commands run once for each press.
 
 ### `[[servers]]`
 
@@ -814,6 +818,8 @@ Type an address into the location bar, or use "Connect to server" (`Ctrl+K`). Ad
 | PTP (cameras), AFC (iPhone) | the devices in the sidebar | gvfs-gphoto2, gvfs-afc |
 
 On Ubuntu they are all in gvfs-backends and gvfs-fuse, and SFTP needs openssh-client.
+
+An SSH server that is not known yet is shown with its fingerprint. Only the button "Trust and connect" accepts it. `Enter` in one of the fields does not.
 
 A server that does not answer does not stop the window. A folder on it shows "Loading" and can be left, and other commands show "Waiting for" with a button to cancel them. When a folder contains a link to such a server or the place where it is mounted, the folder is listed after a second with an entry without size and date. A drive or server that does not answer shows no free space. Limits:
 

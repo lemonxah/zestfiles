@@ -5,8 +5,9 @@ use crate::ui::files::fit::{Cut, fit};
 use crate::ui::files::names::plain;
 use crate::ui::files::watch::Spinner;
 use crate::ui::kit::{self, Element, Look, SMALL, fade, nothing};
+use crate::ui::shorten;
 use iced::alignment::Horizontal;
-use iced::widget::{Column, container};
+use iced::widget::{column, container};
 use iced::{Alignment, Length, Padding};
 use zestfiles_core::entry::display_name;
 use zestfiles_core::format::count;
@@ -15,6 +16,7 @@ use zestfiles_core::nav::Location;
 
 const WIDEST: f32 = 520.0;
 const TALL: f32 = 14.0;
+const AROUND: f32 = 16.0;
 
 enum Picture {
     Symbol(&'static str),
@@ -140,32 +142,52 @@ pub fn view<'a>(app: &App, pane: &Pane) -> Element<'a> {
             .padding(Padding::default().bottom(12))
             .into()
     };
-    let line = |text: String, lines: usize| {
-        fit(style, text)
-            .lines(lines)
+    let colour = if notice.problem {
+        style.text
+    } else {
+        style.muted
+    };
+    let text: Element<'a> = if shorten::is_sentence(&notice.text) {
+        kit::wrapped(style, notice.text)
+            .color(colour)
+            .align_x(Horizontal::Center)
+            .width(Length::Fill)
+            .into()
+    } else {
+        fit(style, notice.text)
+            .lines(4)
+            .cut(if notice.problem {
+                Cut::Start
+            } else {
+                Cut::Middle
+            })
             .align(Horizontal::Center)
             .width(Length::Fill)
+            .colour(colour)
+            .into()
     };
+    let note = notice.note.map_or_else(nothing, |note| {
+        container(kit::muted(style, note).size(style.size * SMALL))
+            .padding(Padding::default().top(4))
+            .into()
+    });
+    let line = style.size * 1.3;
+    let button = if notice.action.is_some() {
+        line + 24.0
+    } else {
+        0.0
+    };
+    let room = if pane.viewport.height > 0.0 {
+        (pane.viewport.height - 2.0 * AROUND - button).max(line)
+    } else {
+        f32::INFINITY
+    };
+    let said = column![picture, text, note]
+        .align_x(Alignment::Center)
+        .padding(Padding::ZERO.left(AROUND).right(AROUND));
     container(
-        Column::with_children([
-            picture,
-            line(notice.text, 4)
-                .cut(if notice.problem {
-                    Cut::Start
-                } else {
-                    Cut::Middle
-                })
-                .colour(if notice.problem {
-                    style.text
-                } else {
-                    style.muted
-                })
-                .into(),
-            notice.note.map_or_else(nothing, |note| {
-                container(line(note, 1).size(style.size * SMALL).colour(style.muted))
-                    .padding(Padding::default().top(4))
-                    .into()
-            }),
+        column![
+            container(kit::scroll(style, said)).max_height(room),
             notice.action.map_or_else(nothing, |(label, message)| {
                 container(kit::text_button(
                     style,
@@ -176,11 +198,11 @@ pub fn view<'a>(app: &App, pane: &Pane) -> Element<'a> {
                 .padding(Padding::default().top(12))
                 .into()
             }),
-        ])
+        ]
         .align_x(Alignment::Center)
         .max_width(WIDEST),
     )
-    .padding(16)
+    .padding(Padding::ZERO.top(AROUND).bottom(AROUND))
     .center(Length::Fill)
     .into()
 }

@@ -1,6 +1,6 @@
 use iced::keyboard::key::{Named, Physical};
 use iced::keyboard::{Key, Modifiers};
-use zestfiles_core::keymap::Shortcut;
+use zestfiles_core::keymap::{Command, Shortcut};
 use zestfiles_core::selection::Motion;
 
 fn named(key: Named) -> Option<String> {
@@ -90,6 +90,23 @@ pub fn shortcuts(key: &Key, modified: &Key, modifiers: Modifiers) -> Vec<Shortcu
         found.push(make(symbol.to_string(), false));
     }
     found
+}
+
+pub fn repeats(command: Command) -> bool {
+    matches!(
+        command,
+        Command::Back
+            | Command::Forward
+            | Command::Up
+            | Command::NextTab
+            | Command::PreviousTab
+            | Command::MoveTabLeft
+            | Command::MoveTabRight
+            | Command::NextArea
+            | Command::PreviousArea
+            | Command::ZoomIn
+            | Command::ZoomOut
+    )
 }
 
 pub fn motion(key: &Key) -> Option<Motion> {

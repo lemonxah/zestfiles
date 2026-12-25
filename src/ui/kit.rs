@@ -42,6 +42,10 @@ pub fn mix(first: Color, second: Color, amount: f32) -> Color {
     }
 }
 
+pub fn solid(colour: Color) -> Color {
+    Color { a: 1.0, ..colour }
+}
+
 pub fn label<'a>(style: Style, content: impl text::IntoFragment<'a>) -> Text<'a> {
     text(content)
         .size(style.size)
@@ -190,7 +194,7 @@ pub fn button_style(style: Style, look: Look, status: button::Status) -> button:
             } else {
                 style.danger
             },
-            style.background,
+            solid(style.background),
             Color::TRANSPARENT,
         ),
     };

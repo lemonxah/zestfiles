@@ -9,7 +9,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 use zestfiles::app::dialog::{
     ChooseFor, Confirm, Connect, Dialog, DialogMessage, Folders, NewItem, Password, PasswordFor,
     RenameForm, RenameMode, list_row,
@@ -32,7 +32,7 @@ use zestfiles_core::network::{Host, Protocol, Server, Support};
 use zestfiles_core::places::{Bookmark, write_bookmarks};
 use zestfiles_core::rename::{Case, Part, Place};
 
-const LONG: &str = "Quarterly report with a name that is far too long to fit into any dialog of a sensible width and then goes on for a while.txt";
+pub const LONG: &str = "Quarterly report with a name that is far too long to fit into any dialog of a sensible width and then goes on for a while.txt";
 
 fn top(screen: &Screen) -> &Dialog {
     screen.app.dialogs.last().expect("an open dialog")
@@ -223,6 +223,20 @@ fn a_conflict_can_be_solved_with_another_name() {
     assert!(closed(&screen));
     assert_eq!(read(&screen, "Music/copy.txt"), "alpha\n");
     assert_eq!(read(&screen, "Music/alpha.txt"), "old");
+}
+
+#[test]
+fn another_name_answers_only_one_conflict() {
+    let mut screen = clash();
+    screen.send(Message::Dialog(DialogMessage::ForAll(true)));
+    fill(&mut screen, ids::dialog_part("name"), "copy.txt");
+    screen.click("Rename");
+    assert!(screen.shows("“beta.txt” already exists"));
+    assert!(read(&screen, "Music/copy.txt") == "alpha\n");
+    screen.send(Message::Dialog(DialogMessage::ForAll(true)));
+    screen.click("Skip");
+    assert!(closed(&screen));
+    assert_eq!(read(&screen, "Music/beta.txt"), "old");
 }
 
 #[test]
@@ -1365,6 +1379,14 @@ fn an_unknown_server_is_trusted_only_on_request() {
         question: "The fingerprint is SHA256:abc".into(),
     }));
     assert!(screen.shows("The fingerprint is SHA256:abc"));
+    screen.key("enter");
+    assert_eq!(connections(&screen).len(), 1);
+    assert!(screen.shows("The fingerprint is SHA256:abc"));
+    screen.hasty = true;
+    screen.app.asked_since = Some(Instant::now() + Duration::from_secs(3600));
+    screen.click("Trust and connect");
+    assert_eq!(connections(&screen).len(), 1);
+    screen.hasty = false;
     screen.click("Trust and connect");
     assert!(matches!(
         connections(&screen)[..],
@@ -1379,6 +1401,32 @@ fn an_unknown_server_is_trusted_only_on_request() {
             }
         ]
     ));
+}
+
+#[test]
+fn a_question_about_a_server_ends_when_the_address_changes() {
+    let mut screen = Screen::new();
+    screen.command(Command::ConnectServer);
+    screen.write("sftp://server/");
+    screen.key("enter");
+    screen.send(Message::Loaded(Loaded::UnknownHost {
+        uri: "sftp://server/".into(),
+        question: "The fingerprint is SHA256:abc".into(),
+    }));
+    assert!(screen.shows("Trust and connect"));
+    screen.click_id(ids::dialog());
+    screen.write("other");
+    assert!(connect(&screen).question.is_none());
+    assert!(!screen.shows("Trust and connect"));
+    screen.key("enter");
+    assert!(connections(&screen).iter().all(|effect| matches!(
+        effect,
+        Effect::Connect {
+            accept_host: false,
+            ..
+        }
+    )));
+    assert_eq!(connections(&screen).len(), 2);
 }
 
 #[test]
@@ -2055,7 +2103,7 @@ pub fn awkward() -> String {
     format!("line\nbreak \"quoted\" 🎉🎉 {}", "W".repeat(140))
 }
 
-const OPENINGS: [Opening; 17] = [
+pub const OPENINGS: [Opening; 17] = [
     ("conflict", |screen| {
         paste(screen, &[LONG], "ctrl+v");
         assert!(matches!(top(screen), Dialog::Conflict { .. }));
@@ -2178,7 +2226,7 @@ const OPENINGS: [Opening; 17] = [
     }),
 ];
 
-fn crowded(config: Config) -> Screen {
+pub fn crowded(config: Config) -> Screen {
     Screen::with(config, |home| {
         sample(home);
         write(home.join(LONG), "x");

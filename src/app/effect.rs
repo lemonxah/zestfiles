@@ -1306,6 +1306,30 @@ fn job(
     emit(Message::Job(id, JobMessage::Done(Box::new(done))));
 }
 
+fn granted(
+    pane: PaneId,
+    generation: Generation,
+    folder: &Path,
+    entries: &[Entry],
+    env: &Env,
+) -> Option<Message> {
+    if env.outside.is_remote(folder) {
+        return None;
+    }
+    let paths = super::access::granted(entries, |path| zestfiles_core::common::is_writable(path));
+    (!paths.is_empty()).then(|| {
+        let folder = folder.to_path_buf();
+        Message::Pane(
+            pane,
+            PaneMessage::Granted {
+                generation,
+                folder,
+                paths,
+            },
+        )
+    })
+}
+
 fn list(location: &Location, control: &Control, env: &Env) -> Result<Listing, Error> {
     let plain = |entries| Listing {
         entries,
@@ -1434,11 +1458,15 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             watch: _,
         } => {
             let result = list(&location, &control, env);
-            let named = match (&location, &result) {
-                (Location::Path(folder), Ok(listing)) => leftovers::named(folder, &listing.entries),
-                _ => None,
+            let (named, granted) = match (&location, &result) {
+                (Location::Path(folder), Ok(listing)) => (
+                    leftovers::named(folder, &listing.entries),
+                    granted(pane, generation, folder, &listing.entries, env),
+                ),
+                _ => (None, None),
             };
             if !control.is_cancelled() {
+                granted.into_iter().for_each(|message| emit(message));
                 emit(Message::Pane(
                     pane,
                     PaneMessage::Listed(generation, result.map(Box::new).map_err(Failure::from)),
@@ -1467,7 +1495,12 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
                 .as_ref()
                 .ok()
                 .and_then(|entries| leftovers::named(&folder, entries));
+            let granted = result
+                .as_ref()
+                .ok()
+                .and_then(|entries| granted(pane, generation, &folder, entries, env));
             if !control.is_cancelled() {
+                granted.into_iter().for_each(|message| emit(message));
                 emit(Message::Pane(
                     pane,
                     PaneMessage::Branched {

@@ -28,41 +28,41 @@ pub fn list<'a>(page: Page<'a>) -> Element<'a> {
             to.filter(|to| *to < tags.len())
                 .map(|to| page.change(|config| config.tags.swap(index, to)))
         };
-        row![
+        let name = row![
             small_dot(paint(style, tag.colour), style.size * 1.2),
             shorten::line(style, label(&tag.name)).width(Length::Fill),
-            row![
-                part(
-                    "up",
-                    tool(app, "go-up", "Move up", swap(index.checked_sub(1)))
-                ),
-                part(
-                    "down",
-                    tool(app, "go-down", "Move down", swap(Some(index + 1)))
-                ),
-                part(
-                    "edit",
-                    tool(
-                        app,
-                        "document-edit",
-                        "Edit",
-                        Some(say(TagMessage::Edit(tag.name.clone()))),
-                    )
-                ),
-                part(
-                    "remove",
-                    tool(
-                        app,
-                        "edit-delete",
-                        "Remove",
-                        Some(say(TagMessage::Remove(tag.name.clone()))),
-                    )
-                ),
-            ],
         ]
         .spacing(12)
-        .align_y(Alignment::Center)
-        .into()
+        .align_y(Alignment::Center);
+        let tools = row![
+            part(
+                "up",
+                tool(app, "go-up", "Move up", swap(index.checked_sub(1)))
+            ),
+            part(
+                "down",
+                tool(app, "go-down", "Move down", swap(Some(index + 1)))
+            ),
+            part(
+                "edit",
+                tool(
+                    app,
+                    "document-edit",
+                    "Edit",
+                    Some(say(TagMessage::Edit(tag.name.clone()))),
+                )
+            ),
+            part(
+                "remove",
+                tool(
+                    app,
+                    "edit-delete",
+                    "Remove",
+                    Some(say(TagMessage::Remove(tag.name.clone()))),
+                )
+            ),
+        ];
+        page.tooled(name.into(), tools.into())
     });
     container(
         column![

@@ -23,10 +23,13 @@ use zestfiles_core::instance::{self, Instance};
 use zestfiles_core::moved;
 use zestfiles_core::session::Session;
 
+const MOST_SCALED: f32 = 2.0;
+
 pub struct Shell {
     pub app: App,
     runtime: Runtime,
     drag: NativeDrag,
+    scale: f32,
     answer: Arc<Mutex<Option<Answer>>>,
     window: Option<window::Id>,
     meeting: Option<PathBuf>,
@@ -36,7 +39,7 @@ pub struct Shell {
 pub fn translate(event: &Event, status: event::Status, id: window::Id) -> Option<Message> {
     match event {
         Event::Keyboard(keyboard::Event::KeyPressed {
-            key: Key::Named(Named::Enter | Named::Space | Named::Delete),
+            key: Key::Named(Named::Enter | Named::Space | Named::Delete | Named::Escape),
             repeat: true,
             ..
         }) => None,
@@ -46,6 +49,7 @@ pub fn translate(event: &Event, status: event::Status, id: window::Id) -> Option
             physical_key,
             modifiers,
             text,
+            repeat,
             ..
         }) if status == event::Status::Ignored || *key == Key::Named(Named::Escape) => {
             Some(Message::Key {
@@ -53,6 +57,7 @@ pub fn translate(event: &Event, status: event::Status, id: window::Id) -> Option
                 modified: modified_key.clone(),
                 modifiers: *modifiers,
                 text: text.as_ref().map(ToString::to_string),
+                held: *repeat,
             })
         }
         Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
@@ -105,9 +110,11 @@ impl Shell {
         let runtime = Runtime::new(env.clone(), emit);
         let app = App::new(env, config, session, start);
         let drag = NativeDrag::default();
-        drag.set_scale(app.config.appearance.scale);
+        let scale = app.config.appearance.scale;
+        drag.set_scale(scale);
         let shell = Self {
             app,
+            scale,
             runtime,
             drag,
             answer: Arc::default(),
@@ -170,8 +177,21 @@ impl Shell {
         self.app.now = Instant::now();
         self.app.handle(message);
         self.listen();
-        self.drag.set_scale(self.app.config.appearance.scale);
-        self.perform()
+        let limited = self.rescale();
+        Task::batch([limited, self.perform()])
+    }
+
+    fn rescale(&mut self) -> Task<Message> {
+        let scale = self.app.config.appearance.scale;
+        self.drag.set_scale(scale);
+        let old = std::mem::replace(&mut self.scale, scale);
+        match self
+            .window
+            .filter(|_| old != scale && !self.app.leaving.small)
+        {
+            Some(id) => window::set_min_size(id, Some(least(scale))),
+            None => Task::none(),
+        }
     }
 
     fn opened(&mut self, id: window::Id) -> Task<Message> {
@@ -328,11 +348,17 @@ pub fn choose(request: Box<Request>) -> Result<Option<Answer>, Box<dyn std::erro
     Ok(lock(&answer).take())
 }
 
+fn least(scale: f32) -> Size {
+    let part = scale.clamp(1.0, MOST_SCALED) / scale;
+    Size::new(420.0 * part, 300.0 * part)
+}
+
 pub fn settings(size: Size, small: bool, scale: f32) -> window::Settings {
-    let fixed = small.then(|| Size::new(size.width * scale, size.height * scale));
+    let scaled = |size: Size| Size::new(size.width * scale, size.height * scale);
+    let fixed = small.then(|| scaled(size));
     window::Settings {
         size,
-        min_size: Some(fixed.unwrap_or(Size::new(420.0, 300.0))),
+        min_size: Some(fixed.unwrap_or(scaled(least(scale)))),
         max_size: fixed,
         resizable: !small,
         transparent: true,
@@ -408,9 +434,10 @@ fn open(
     display()?;
     let session = start.session(&env);
     let size = Size::new(session.width, session.height);
+    let scale = config.appearance.scale;
     let first = Mutex::new(Some((env, config, session, start, warnings)));
 
-    let mut settings = settings(size, false, 1.0);
+    let mut settings = settings(size, false, scale);
     if choosing {
         settings.platform_specific.application_id = "zestfiles-chooser".into();
     }

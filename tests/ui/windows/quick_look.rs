@@ -9,7 +9,8 @@ use std::path::Path;
 use std::time::Duration;
 use zestfiles::app::effect::Effect;
 use zestfiles::app::ids;
-use zestfiles::app::quick_look::{self, QuickLook};
+use zestfiles::app::message::Message;
+use zestfiles::app::quick_look::{self, QuickLook, QuickLookMessage};
 use zestfiles_core::keymap::Command;
 
 pub fn paint(path: impl AsRef<Path>, width: u32, height: u32, colour: [u8; 3]) {
@@ -92,6 +93,44 @@ fn the_same_keys_close_it() {
     screen.menu_on("b.png");
     screen.choose("Large preview");
     assert_eq!(shown(&screen), "b.png");
+}
+
+fn answer_late(screen: &mut Screen, ticket: u64) {
+    let answers = [
+        QuickLookMessage::Read(ticket, Err("an old answer".into())),
+        QuickLookMessage::Drawn {
+            ticket,
+            whole: false,
+            picture: Err("an old answer".into()),
+        },
+    ];
+    for answer in answers {
+        screen.send(Message::QuickLook(answer));
+    }
+}
+
+#[test]
+fn an_answer_for_a_file_that_was_shown_before_is_ignored() {
+    let mut screen = Screen::with(plain(), gallery);
+    let whole = |screen: &Screen, name: &str| {
+        assert_eq!(shown(screen), name);
+        assert!(look(screen).preview.as_ref().unwrap().is_ok(), "{name}");
+        assert!(look(screen).fitted.is_some(), "{name}");
+    };
+    screen.click_file("a.png");
+    screen.key("shift+space");
+    let first = look(&screen).ticket;
+    screen.key("right");
+    let second = look(&screen).ticket;
+    answer_late(&mut screen, first);
+    whole(&screen, "b.png");
+    screen.key("escape");
+    screen.click_file("a.png");
+    screen.key("shift+space");
+    for old in [first, second] {
+        answer_late(&mut screen, old);
+        whole(&screen, "a.png");
+    }
 }
 
 #[test]

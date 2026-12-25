@@ -1,4 +1,4 @@
-mod access;
+pub mod access;
 pub mod again;
 pub mod archives;
 pub mod areas;
@@ -69,8 +69,11 @@ use iced::{Point, Size};
 use jobs::Job;
 use lookups::{Lookup, Purpose, Reason, Waiting};
 use menu::{Menu, MenuMessage};
-use message::{DropAction, DropZone, Failure, Message, PaneId, PaneMessage, SidebarItem};
+use message::{
+    DropAction, DropZone, Failure, JobMessage, Message, PaneId, PaneMessage, SidebarItem,
+};
 use pane::Pane;
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -152,6 +155,12 @@ pub struct Drag {
     pub edge: Option<(PaneId, f32)>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stopped {
+    Own,
+    Foreign,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct DropTarget {
     pub zone: DropZone,
@@ -185,6 +194,7 @@ pub struct Sidebar {
     pub tree_open: HashSet<PathBuf>,
     pub tree: HashMap<PathBuf, Vec<(PathBuf, String)>>,
     pub followed: Option<PathBuf>,
+    pub marked: Cell<bool>,
 }
 
 pub struct App {
@@ -204,6 +214,9 @@ pub struct App {
     pub journal: Journal,
     pub dialogs: Vec<Dialog>,
     list_closed: bool,
+    key_held: bool,
+    pub asked_since: Option<Instant>,
+    stopped_drag: Option<Stopped>,
     pub menu: Option<Menu>,
     pub toasts: Vec<Toast>,
     pub clipboard: Option<Files>,
@@ -238,6 +251,7 @@ pub struct App {
     pub leaving: closing::Closing,
     leftovers: HashSet<PathBuf>,
     renaming: usize,
+    looks: u64,
     awake: KeepAwake,
     pub chooser: Option<Box<chooser::Chooser>>,
     effects: Vec<Effect>,
@@ -288,6 +302,9 @@ impl App {
             journal: Journal::default(),
             dialogs: Vec::new(),
             list_closed: false,
+            key_held: false,
+            asked_since: None,
+            stopped_drag: None,
             menu: None,
             toasts: Vec::new(),
             clipboard: None,
@@ -321,6 +338,7 @@ impl App {
             leaving: closing::Closing::default(),
             leftovers: HashSet::new(),
             renaming: 0,
+            looks: 0,
             awake: KeepAwake::No,
             chooser: None,
             effects: Vec::new(),
@@ -538,8 +556,9 @@ impl App {
         if scrolls {
             Some(Duration::from_millis(16))
         } else if self.drag.is_some()
-            || !self.jobs.is_empty()
-            || !self.toasts.is_empty()
+            || self.jobs.iter().any(|job| job.moves(self.now))
+            || self.leaving.stopping.is_some()
+            || self.toasts.iter().any(|toast| !self.keeps(toast))
             || self.awaits_preview()
             || self.is_unsorted()
             || self.awaits_folders()
@@ -552,6 +571,10 @@ impl App {
         } else {
             None
         }
+    }
+
+    fn keeps(&self, toast: &Toast) -> bool {
+        toast.kind == ToastKind::Error && (self.leaving.small || self.is_finishing())
     }
 
     pub fn take_effects(&mut self) -> Vec<Effect> {
@@ -576,8 +599,10 @@ impl App {
                 modified,
                 modifiers,
                 text,
+                held,
             } => {
                 self.modifiers = modifiers;
+                self.key_held = held;
                 if self.leaving.small && self.dialogs.is_empty() {
                     self.small_key(&key, &modified, modifiers);
                 } else {
@@ -618,11 +643,9 @@ impl App {
             Message::KeepRunning => self.keep_running(),
             Message::ShowFiles => self.show_files(),
             Message::Tick => {
-                let now = self.now;
-                let kept = self.leaving.small || self.is_finishing();
-                self.toasts.retain(|toast| {
-                    toast.expires > now || (kept && toast.kind == ToastKind::Error)
-                });
+                let mut toasts = std::mem::take(&mut self.toasts);
+                toasts.retain(|toast| toast.expires > self.now || self.keeps(toast));
+                self.toasts = toasts;
                 self.drag_waits();
                 self.pull_bands();
                 self.sort_known();
@@ -686,6 +709,10 @@ impl App {
             Message::Sidebar(message) => self.sidebar_message(message),
             Message::Dialog(message) => self.dialog_message(message),
             Message::Menu(message) => self.menu_message(message),
+            Message::Job(_, JobMessage::Cancel)
+            | Message::ToastAction(_)
+            | Message::ToastOther(_)
+                if self.strikes_twice() => {}
             Message::Job(id, message) => self.job_message(id, message),
             Message::Drag(message) => self.drag_message(message),
             Message::CloseToast(id) => self.toasts.retain(|toast| toast.id != id),
@@ -721,6 +748,9 @@ impl App {
     }
 
     fn refocus(&mut self, dialogs: usize) {
+        if self.dialogs.len() > dialogs {
+            self.asked_since = Some(self.now);
+        }
         let focused = self
             .effects
             .iter()

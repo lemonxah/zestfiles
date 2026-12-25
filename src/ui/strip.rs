@@ -249,7 +249,10 @@ impl Widget<Message, Theme, iced::Renderer> for Strip<'_> {
         let Event::Mouse(event) = event else {
             return;
         };
-        if *event == mouse::Event::ButtonReleased(Button::Left) {
+        if matches!(
+            event,
+            mouse::Event::ButtonReleased(Button::Left) | mouse::Event::CursorLeft
+        ) {
             state.held = None;
             return;
         }

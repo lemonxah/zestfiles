@@ -12,6 +12,7 @@ use std::borrow::Cow;
 type Plain = paragraph::Plain<<iced::Renderer as iced::advanced::text::Renderer>::Paragraph>;
 
 const LONGEST: usize = 2000;
+const SENTENCE: usize = 200;
 
 pub struct Shorten<'a> {
     text: Cow<'a, str>,
@@ -118,6 +119,18 @@ impl<'a> Shorten<'a> {
     }
 }
 
+pub fn is_sentence(content: &str) -> bool {
+    content.chars().nth(SENTENCE).is_none()
+}
+
+pub fn height(style: Style, content: &str, width: f32) -> f32 {
+    let content = tidy(content.into());
+    <<iced::Renderer as iced::advanced::text::Renderer>::Paragraph>::with_text(
+        line(style, "").lines(2).shape(&content, width),
+    )
+    .min_height()
+}
+
 pub fn tidy(content: Cow<'_, str>) -> Cow<'_, str> {
     clean(content)
 }
@@ -135,7 +148,12 @@ fn joins(letter: char) -> bool {
 
 fn cut(letters: &[char], keep: usize, middle: bool, tail: &str) -> String {
     let after = if middle { keep * 2 / 5 } else { 0 };
-    let mut start = keep - after;
+    let (first, last) = ends(letters, keep - after, after);
+    format!("{}…{}{tail}", first.trim_end(), last.trim_start())
+}
+
+pub fn ends(letters: &[char], before: usize, after: usize) -> (String, String) {
+    let mut start = before;
     while start > 0 && start < letters.len() && joins(letters[start]) {
         start -= 1;
     }
@@ -145,7 +163,7 @@ fn cut(letters: &[char], keep: usize, middle: bool, tail: &str) -> String {
     }
     let first: String = letters[..start].iter().collect();
     let last: String = letters[end..].iter().collect();
-    format!("{}…{}{tail}", first.trim_end(), last.trim_start())
+    (first, last)
 }
 
 #[derive(Default)]

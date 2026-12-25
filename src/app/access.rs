@@ -6,11 +6,14 @@ use super::message::{DropAction, Generation, Message, PaneId};
 use super::pane::Pane;
 use super::{App, ToastKind};
 use std::collections::{BTreeSet, HashSet};
+use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use zestfiles_core::Entry;
+use std::sync::LazyLock;
 use zestfiles_core::clipboard::Offer;
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
+use zestfiles_core::{Entry, Kind};
 
 fn changes_entries(command: Command) -> bool {
     matches!(
@@ -37,6 +40,56 @@ fn needs_folder(command: Command) -> bool {
 
 pub(super) fn read_only(folder: &Path) -> String {
     format!("{} is read-only", folder.display())
+}
+
+struct Identity {
+    user: u32,
+    groups: Vec<u32>,
+}
+
+static IDENTITY: LazyLock<Identity> = LazyLock::new(|| {
+    let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let ids = |name: &str| -> Vec<u32> {
+        status
+            .lines()
+            .find_map(|line| line.strip_prefix(name))
+            .map(|line| {
+                line.split_whitespace()
+                    .filter_map(|id| id.parse().ok())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let own = fs::metadata("/proc/self").ok();
+    let mut groups = ids("Groups:");
+    groups.extend(own.as_ref().map(MetadataExt::gid));
+    Identity {
+        user: own.map_or(0, |own| own.uid()),
+        groups,
+    }
+});
+
+pub fn may_change(entry: &Entry) -> bool {
+    let who = &*IDENTITY;
+    let needed = if who.user == 0 {
+        return true;
+    } else if entry.uid == who.user {
+        0o200
+    } else if who.groups.contains(&entry.gid) {
+        0o020
+    } else {
+        0o002
+    };
+    entry.mode & needed != 0
+}
+
+pub(super) fn granted(entries: &[Entry], writable: impl Fn(&Path) -> bool) -> HashSet<PathBuf> {
+    entries
+        .iter()
+        .filter(|entry| entry.kind != Kind::BrokenLink && !may_change(entry))
+        .filter(|entry| writable(&entry.path))
+        .map(|entry| entry.path.clone())
+        .collect()
 }
 
 impl Pane {
@@ -315,4 +368,34 @@ fn pastes(message: &Message) -> bool {
         Message::Command(Command::Paste | Command::PasteLink | Command::PasteInto)
             | Message::Folder(FolderMessage::Paste(_))
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn only_locked_files_that_can_be_written_are_granted() {
+        let folder = tempfile::tempdir().unwrap();
+        for (name, mode) in [("open", 0o666), ("listed", 0o444), ("locked", 0o444)] {
+            let path = folder.path().join(name);
+            fs::write(&path, "x").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        }
+        let read = |name: &str| {
+            let mut entry = zestfiles_core::entry::read(folder.path().join(name)).unwrap();
+            entry.uid = IDENTITY.user + 1;
+            entry.gid = IDENTITY.groups.iter().max().unwrap_or(&0) + 1;
+            entry
+        };
+        let entries = ["open", "listed", "locked"].map(read);
+        let found = granted(&entries, |path| !path.ends_with("locked"));
+        let expected = if IDENTITY.user == 0 {
+            HashSet::new()
+        } else {
+            HashSet::from([folder.path().join("listed")])
+        };
+        assert_eq!(found, expected);
+    }
 }

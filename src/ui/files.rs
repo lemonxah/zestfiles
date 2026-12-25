@@ -206,7 +206,11 @@ fn rename<'a>(
             None => (item::INSET, cell.width - item::INSET * 2.0),
         };
         let before = MARGIN + place::lead(app, pane, index, room) + icon + GAP - 8.0;
-        let width = (room - before - 4.0).max(wide.min(cell.width - start - before - 4.0));
+        let needed = crate::ui::fit::width(style, &rename.text) + style.size * 2.0;
+        let most = wide
+            .min(needed.max(style.size * 6.0))
+            .min(cell.width - start - before - 4.0);
+        let width = (room - before - 4.0).max(most);
         let vertical = ((cell.height - 2.0 - line) / 2.0).clamp(0.0, 4.0);
         let height = line + vertical * 2.0;
         (

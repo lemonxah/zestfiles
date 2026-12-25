@@ -226,7 +226,9 @@ impl Widget<Message, Theme, iced::Renderer> for Grip {
                     shell.capture_event();
                 }
             }
-            mouse::Event::ButtonReleased(mouse::Button::Left) if state.held.is_some() => {
+            mouse::Event::ButtonReleased(mouse::Button::Left) | mouse::Event::CursorLeft
+                if state.held.is_some() =>
+            {
                 state.held = None;
                 shell.publish(Message::Pane(self.pane, PaneMessage::ResizeColumnDone));
                 shell.capture_event();

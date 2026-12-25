@@ -7,7 +7,8 @@ mod wheel;
 use crate::support::{Screen, plain, sample, test_env, write};
 use iced::futures::StreamExt;
 use iced::futures::executor::block_on;
-use iced::{Size, window};
+use iced::{Size, Task};
+use iced_test::runtime::{Action, task, window};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -16,7 +17,7 @@ use zestfiles::app::effect::Effect;
 use zestfiles::app::message::{Message, OpenIn, PaneMessage};
 use zestfiles::app::windows::{WindowMessage, request};
 use zestfiles::app::{Start, Tab};
-use zestfiles::shell::Shell;
+use zestfiles::shell::{Shell, settings};
 use zestfiles_core::config::{Config, OpenFoldersIn, StartIn, ViewMode};
 use zestfiles_core::instance::{self, Request};
 use zestfiles_core::keymap::Command;
@@ -183,6 +184,57 @@ fn the_window_with_the_last_focus_gets_the_folder() {
     assert!(!hand("/nobody"));
 }
 
+fn sizes(task: Task<Message>) -> Vec<Size> {
+    let Some(actions) = task::into_stream(task) else {
+        return Vec::new();
+    };
+    block_on(actions.collect::<Vec<_>>())
+        .into_iter()
+        .filter_map(|action| match action {
+            Action::Window(window::Action::SetMinSize(_, size)) => size,
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_larger_scale_makes_the_smallest_window_larger() {
+    for (scale, factor) in [(0.5, 1.0), (1.0, 1.0), (1.25, 1.25), (2.0, 2.0), (3.0, 2.0)] {
+        let least = settings(Size::new(1100.0, 720.0), false, scale).min_size;
+        assert_eq!(
+            least,
+            Some(Size::new(420.0 * factor, 300.0 * factor)),
+            "{scale}"
+        );
+    }
+    let root = tempfile::tempdir().unwrap();
+    let meeting = instance::folder_in(root.path(), OsStr::new("wayland-1"));
+    let mut running = Running::new(root.path(), "one", &meeting);
+    let _ = running
+        .shell
+        .update(Message::Opened(iced::window::Id::unique()));
+    let mut config = running.shell.app.config.clone();
+    config.appearance.scale = 2.0;
+    let task = running.shell.update(Message::Configure(Box::new(config)));
+    assert_eq!(sizes(task), [Size::new(420.0, 300.0)]);
+    assert!(sizes(running.shell.update(Message::Nothing)).is_empty());
+}
+
+#[test]
+fn events_of_a_window_that_was_replaced_are_ignored() {
+    let root = tempfile::tempdir().unwrap();
+    let meeting = instance::folder_in(root.path(), OsStr::new("wayland-1"));
+    let mut running = Running::new(root.path(), "one", &meeting);
+    let [old, new] = [(); 2].map(|()| iced::window::Id::unique());
+    let _ = running.shell.update(Message::Opened(old));
+    let _ = running.shell.update(Message::Opened(new));
+    let press = || Box::new(Message::Command(Command::NewTab));
+    let _ = running.shell.update(Message::From(old, press()));
+    assert_eq!(running.shell.app.tabs.len(), 1);
+    let _ = running.shell.update(Message::From(new, press()));
+    assert_eq!(running.shell.app.tabs.len(), 2);
+}
+
 pub fn moved(screen: &Screen) -> MovedTab {
     let found = screen
         .performed
@@ -300,7 +352,7 @@ fn the_only_tab_cannot_move_to_a_new_window() {
 fn messages_of_another_window_are_ignored() {
     let root = tempfile::tempdir().unwrap();
     let mut shell = Running::new(root.path(), "one", root.path()).shell;
-    let (own, other) = (window::Id::unique(), window::Id::unique());
+    let [own, other] = [(); 2].map(|()| iced::window::Id::unique());
     let _ = shell.update(Message::Opened(own));
     let resized =
         |id, width| Message::From(id, Box::new(Message::Resized(Size::new(width, 500.0))));

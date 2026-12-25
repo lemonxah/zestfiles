@@ -1,4 +1,6 @@
-use super::item::{Row, action, action_width, boxed, icon_size, path_text, secondary, small_size};
+use super::item::{
+    Row, action, action_width, boxed, icon_size, marks, path_text, secondary, small_size,
+};
 use super::{PADDING, ROOMY, note};
 use crate::app::App;
 use crate::app::message::{SidebarItem, SidebarMessage};
@@ -45,7 +47,7 @@ fn icon(kind: DeviceKind) -> (Vec<String>, &'static str) {
 
 fn view_device<'a>(app: &'a App, device: &'a Device, usage: Option<&Usage>) -> Element<'a> {
     let item = SidebarItem::Device(Box::new(device.clone()));
-    let current = app.is_current_place(&item);
+    let current = marks(app, &item);
     let units = app.config.view.units;
     let mounted = device.mount.is_some();
     let running = app.sidebar.busy.contains(&device.node);
@@ -95,7 +97,7 @@ fn view_device<'a>(app: &'a App, device: &'a Device, usage: Option<&Usage>) -> E
     }
 
     let (names, symbol) = icon(device.kind);
-    let mut view = Row::new(app, &device.label, item).icon(names, symbol);
+    let mut view = Row::marked(app, &device.label, item, current).icon(names, symbol);
     if let Some(mount) = &device.mount {
         view = view.folder(mount);
     }

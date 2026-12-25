@@ -176,9 +176,13 @@ impl Widget<Message, Theme, iced::Renderer> for Carry<'_> {
                 ..
             }) if state.held.is_some_and(|held| held.moved) => {
                 state.held = None;
+                shell.publish(Message::ListClosed);
                 shell.capture_event();
                 shell.request_redraw();
                 return;
+            }
+            Event::Mouse(mouse::Event::CursorLeft) if state.held.take().is_some() => {
+                shell.request_redraw();
             }
             _ => {}
         }

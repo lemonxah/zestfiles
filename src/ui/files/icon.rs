@@ -1,6 +1,6 @@
 use crate::app::{App, Thumb};
 use crate::ui::icons::Icon;
-use crate::ui::kit::{self, Element, fade, mix};
+use crate::ui::kit::{self, Element, fade, mix, solid};
 use iced::ContentFit;
 use iced::widget::{image, svg};
 use zestfiles_core::search::TypeFilter;
@@ -71,7 +71,7 @@ pub fn icon<'a>(app: &App, entry: &Entry, size: f32, strength: f32) -> Element<'
             let colour = if entry.is_dir() {
                 style.accent
             } else {
-                mix(style.text, style.background, 0.3)
+                mix(style.text, solid(style.background), 0.3)
             };
             kit::symbol(stand_in(entry), size, fade(colour, strength))
         }

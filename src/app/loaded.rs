@@ -532,6 +532,7 @@ impl App {
             }
             Loaded::UnknownHost { uri, question } => {
                 self.connect_dialog(uri).question = Some(question);
+                self.asked_since = Some(self.now);
             }
             Loaded::Support(support) => self.sidebar.support = support,
             Loaded::Unlocked { node, open, result } => {

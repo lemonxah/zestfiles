@@ -442,7 +442,7 @@ impl App {
 
     fn cancel(&mut self) {
         let id = self.pane().id;
-        if self.menu.take().is_some() || self.drag.take().is_some() {
+        if self.menu.take().is_some() || self.stop_drag() {
             return;
         }
         let pane = self.pane_mut();
@@ -516,7 +516,7 @@ impl App {
                         .any(|shortcut| {
                             self.keymap.command(shortcut) == Some(Command::CloseWindow)
                         });
-                    if closes {
+                    if closes && !self.key_held {
                         self.command(Command::CloseWindow);
                     }
                 }
@@ -589,6 +589,9 @@ impl App {
             .iter()
             .find_map(|shortcut| self.keymap.command(shortcut))
         {
+            if self.key_held && !keys::repeats(command) {
+                return;
+            }
             if matches!(command, Command::Undo | Command::Redo) {
                 self.effects.push(Effect::UnlessTyping(command));
             } else {
@@ -601,7 +604,9 @@ impl App {
                 .is_some_and(|shortcut| shortcuts.contains(&shortcut))
         });
         if let Some(action) = action.cloned() {
-            self.run_action(Box::new(action));
+            if !self.key_held {
+                self.run_action(Box::new(action));
+            }
             return;
         }
         if let Some(motion) = keys::motion(key) {

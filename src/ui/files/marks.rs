@@ -1,4 +1,5 @@
 use crate::app::App;
+use crate::app::access::may_change;
 use crate::app::ids;
 use crate::app::pane::Pane;
 use crate::ui::files::fit::fit;
@@ -8,55 +9,11 @@ use crate::ui::tags::{colour, dot};
 use iced::border::{Border, Radius};
 use iced::widget::{Space, column, container, row, space};
 use iced::{Alignment, Color, Length, Padding};
-use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
-use std::sync::LazyLock;
 use zestfiles_core::nav::Location;
 use zestfiles_core::{Entry, Kind, vcs};
 
 const MOST_TAGS: usize = 4;
-
-struct Identity {
-    user: u32,
-    groups: Vec<u32>,
-}
-
-static IDENTITY: LazyLock<Identity> = LazyLock::new(|| {
-    let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
-    let ids = |name: &str| -> Vec<u32> {
-        status
-            .lines()
-            .find_map(|line| line.strip_prefix(name))
-            .map(|line| {
-                line.split_whitespace()
-                    .filter_map(|id| id.parse().ok())
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    let own = fs::metadata("/proc/self").ok();
-    let mut groups = ids("Groups:");
-    groups.extend(own.as_ref().map(MetadataExt::gid));
-    Identity {
-        user: own.map_or(0, |own| own.uid()),
-        groups,
-    }
-});
-
-fn may_change(entry: &Entry) -> bool {
-    let who = &*IDENTITY;
-    let needed = if who.user == 0 {
-        return true;
-    } else if entry.uid == who.user {
-        0o200
-    } else if who.groups.contains(&entry.gid) {
-        0o020
-    } else {
-        0o002
-    };
-    entry.mode & needed != 0
-}
 
 pub struct Marks {
     pub link: bool,
@@ -76,7 +33,8 @@ impl Marks {
         let locked = entry.kind != Kind::BrokenLink
             && pane.trashed.is_empty()
             && (pane.writable || elsewhere)
-            && !may_change(entry);
+            && !may_change(entry)
+            && !pane.granted.contains(&entry.path);
         Self {
             link: entry.is_symlink(),
             broken: entry.kind == Kind::BrokenLink,

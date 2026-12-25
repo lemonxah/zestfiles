@@ -67,8 +67,8 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a> {
                         "Also those from the command line"
                     ),
                     vec![
-                        named(OpenFoldersIn::Window, "Open in a new window"),
-                        named(OpenFoldersIn::Tab, "Open in a new tab"),
+                        named(OpenFoldersIn::Window, "In a new window"),
+                        named(OpenFoldersIn::Tab, "In a new tab"),
                     ],
                     behaviour.open_folders_in,
                     |config, open| config.behaviour.open_folders_in = open,
@@ -191,7 +191,7 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a> {
                         "One by one is faster on hard disks and USB drives"
                     ),
                     vec![
-                        named(OneAtATime::Auto, "Depends on the disk"),
+                        named(OneAtATime::Auto, "Automatic"),
                         named(OneAtATime::Always, "One by one"),
                         named(OneAtATime::Never, "At the same time"),
                     ],

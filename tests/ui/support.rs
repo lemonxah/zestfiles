@@ -7,7 +7,7 @@ use iced::{Event, Point, Rectangle, Size, event, keyboard};
 use iced_test::core::renderer::Headless;
 use iced_test::core::widget::Operation;
 use iced_test::core::{Font, Pixels, clipboard, renderer as drawing, window};
-use iced_test::runtime::user_interface::{Cache, UserInterface};
+use iced_test::runtime::user_interface::{self, Cache, UserInterface};
 use iced_test::selector::{Candidate, Selector};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -47,6 +47,7 @@ pub struct Screen {
     pub by_hand: bool,
     pub holds: Option<fn(&Effect) -> bool>,
     pub held: Vec<Effect>,
+    pub hasty: bool,
     pub runtime: Runtime,
     pub receiver: Receiver<Message>,
     renderer: iced::Renderer,
@@ -212,6 +213,7 @@ impl Screen {
             by_hand: false,
             holds: None,
             held: Vec::new(),
+            hasty: false,
             runtime,
             receiver,
             renderer,
@@ -247,6 +249,9 @@ impl Screen {
 
     pub fn dispatch(&mut self, message: Message) {
         self.app.now = Instant::now();
+        if !self.hasty {
+            self.app.asked_since = None;
+        }
         self.app.handle(message);
         self.perform();
     }
@@ -383,6 +388,38 @@ impl Screen {
             operation::Outcome::Some(found) => found,
             _ => Vec::new(),
         }
+    }
+
+    pub fn pointed(&mut self, area: Rectangle, step: usize) -> Vec<Point> {
+        let points: Vec<Point> = (0..area.height as usize)
+            .step_by(step)
+            .flat_map(|y| {
+                (0..area.width as usize)
+                    .step_by(step)
+                    .map(move |x| Point::new(area.x + x as f32 + 0.5, area.y + y as f32 + 0.5))
+            })
+            .collect();
+        self.interface(|interface, renderer| {
+            points
+                .into_iter()
+                .filter(|point| {
+                    let (state, _) = interface.update(
+                        &[],
+                        mouse::Cursor::Available(*point),
+                        renderer,
+                        &mut clipboard::Null,
+                        &mut Vec::new(),
+                    );
+                    matches!(
+                        state,
+                        user_interface::State::Updated {
+                            mouse_interaction: mouse::Interaction::Pointer,
+                            ..
+                        }
+                    )
+                })
+                .collect()
+        })
     }
 
     pub fn settle(&mut self) {

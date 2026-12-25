@@ -13,7 +13,7 @@ use zestfiles::app::menu::MenuEntry;
 use zestfiles::app::message::{DragMessage, DropAction, Message};
 use zestfiles::app::{App, Start};
 use zestfiles::shell::{self, Shell};
-use zestfiles_core::chooser::{Answer, Choice, Filter, Mode, Request, Rule, load_session};
+use zestfiles_core::chooser::{Answer, Choice, Filter, Mode, Reply, Request, Rule, load_session};
 use zestfiles_core::config::Config;
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
@@ -360,6 +360,29 @@ fn an_existing_file_is_replaced_only_after_a_question() {
     assert_eq!(chosen(&screen), [screen.path("beta.txt")]);
     let contents = std::fs::read_to_string(screen.path("beta.txt")).unwrap();
     assert_eq!(contents, "beta beta\n");
+}
+
+#[test]
+fn an_answer_to_an_older_name_is_ignored() {
+    let mut screen = choosing(saving("alpha.txt"));
+    screen.send(Message::Chooser(ChooserMessage::Accept));
+    assert!(asks_to_replace(&screen.app));
+    let mut checks = screen.performed.iter().filter_map(|effect| match effect {
+        Effect::CheckChoice(number, _) => Some(*number),
+        _ => None,
+    });
+    let old = checks.next_back().expect("a check of the name");
+    screen.key("escape");
+    screen.send(Message::Chooser(ChooserMessage::Name("second.txt".into())));
+    let first = screen.path("alpha.txt");
+    screen.send(Message::Chooser(ChooserMessage::Checked(
+        old,
+        Reply::Ready(vec![first]),
+    )));
+    assert!(!screen.exited);
+    assert!(screen.app.chooser.as_ref().unwrap().outcome.is_none());
+    screen.send(Message::Chooser(ChooserMessage::Accept));
+    assert_eq!(chosen(&screen), [screen.path("second.txt")]);
 }
 
 #[test]

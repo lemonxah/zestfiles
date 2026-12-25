@@ -557,6 +557,47 @@ fn the_current_place_is_highlighted_in_every_theme() {
 }
 
 #[test]
+fn a_folder_with_two_rows_is_highlighted_once() {
+    for (tree, sections, wanted) in [
+        (false, vec![Section::Places, Section::Bookmarks], 0),
+        (false, vec![Section::Bookmarks, Section::Places], 0),
+        (true, vec![Section::Places, Section::Bookmarks], 0),
+        (true, vec![Section::Bookmarks, Section::Places], 1),
+    ] {
+        let mut config = plain();
+        config.interface.tree = tree;
+        config.interface.sections = sections;
+        let mut screen = Screen::with(config, sample);
+        screen.resize(900.0, 1600.0);
+        let bookmark = Bookmark::for_path(&screen.path("Music"));
+        screen.app.sidebar.bookmarks = vec![bookmark];
+        if !tree {
+            screen.app.sidebar.places.push(Place {
+                label: "Music".into(),
+                icon: "folder-music".into(),
+                path: screen.path("Music"),
+            });
+        }
+        screen.go(screen.path("Music"));
+        screen.move_to(Point::new(800.0, 1500.0));
+        let rows = all_at(&mut screen, "Music");
+        let image = shot(&mut screen);
+        let selection = screen.app.style.selection;
+        let marked: Vec<bool> = rows
+            .iter()
+            .map(|row| same(ground(&image, *row), selection))
+            .collect();
+        let mut expected = vec![false; 2];
+        expected[wanted] = true;
+        assert_eq!(marked, expected, "tree {tree}");
+        screen.app.sidebar.collapsed.insert(Section::Places);
+        let row = at(&mut screen, "Music");
+        let image = shot(&mut screen);
+        assert!(same(ground(&image, row), selection), "tree {tree}, folded");
+    }
+}
+
+#[test]
 fn a_row_under_the_pointer_is_marked() {
     let mut screen = only(Section::Places);
     let row = at(&mut screen, "Music");
@@ -1115,8 +1156,16 @@ fn only_devices_that_can_be_removed_have_an_eject_button() {
     };
     let mut devices = screen.app.sidebar.devices.clone();
     devices.push((home, None));
+    let system = Device {
+        system: true,
+        ejectable: true,
+        mount: Some("/mnt/system".into()),
+        ..device("sdg1", DeviceKind::Internal)
+    };
+    devices.push((system, None));
     screen.send(Message::Loaded(Loaded::Devices(devices)));
     for (name, wanted) in [
+        ("sdg1", false),
         ("nvme0n1p2", false),
         ("sda1", true),
         ("sdb1", true),

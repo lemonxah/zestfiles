@@ -84,8 +84,26 @@ impl App {
                 self.dismiss();
                 return;
             }
+            DialogMessage::Submit
+            | DialogMessage::Resolve(_)
+            | DialogMessage::Reply(_)
+            | DialogMessage::Recover(_)
+            | DialogMessage::Execute(_)
+                if self.is_unread() =>
+            {
+                return;
+            }
             DialogMessage::Submit => {
                 self.submit();
+                return;
+            }
+            DialogMessage::TrustServer => {
+                if let Some(Dialog::Connect(connect)) = self.dialogs.last()
+                    && connect.question.is_some()
+                    && !self.has_just_changed()
+                {
+                    self.connect_as_typed(connect.clone(), true);
+                }
                 return;
             }
             DialogMessage::Tag(message) => {
@@ -214,6 +232,19 @@ impl App {
                     properties.facts = Some(*facts);
                     self.refresh_applications();
                 }
+                return;
+            }
+            DialogMessage::ActionRemoved(_) | DialogMessage::ServerRemoved(_)
+                if self.strikes_twice() =>
+            {
+                return;
+            }
+            DialogMessage::ServerRemoved(index) => {
+                self.change_config(|config| {
+                    if index < config.servers.len() {
+                        config.servers.remove(index);
+                    }
+                });
                 return;
             }
             DialogMessage::ActionRemoved(index) => {
@@ -674,6 +705,23 @@ impl App {
         }
     }
 
+    fn connect_as_typed(&mut self, connect: Connect, trusted: bool) {
+        if connect.busy || connect.uri.trim().is_empty() {
+            return;
+        }
+        match zestfiles_core::network::normalise_uri(&connect.uri) {
+            Ok(uri) => {
+                let credentials = connect.ask_credentials.then_some(connect.credentials);
+                self.connect_with(uri, credentials, trusted, OpenIn::Here);
+            }
+            Err(error) => {
+                if let Some(Dialog::Connect(open)) = self.dialogs.last_mut() {
+                    open.problem = Some(error.to_string());
+                }
+            }
+        }
+    }
+
     fn submit(&mut self) {
         let Some(dialog) = self.dialogs.last().cloned() else {
             return;
@@ -833,24 +881,8 @@ impl App {
                 }
             }
             Dialog::Connect(connect) => {
-                if connect.busy || connect.uri.trim().is_empty() {
-                    return;
-                }
-                match zestfiles_core::network::normalise_uri(&connect.uri) {
-                    Ok(uri) => {
-                        let credentials = connect.ask_credentials.then_some(connect.credentials);
-                        self.connect_with(
-                            uri,
-                            credentials,
-                            connect.question.is_some(),
-                            OpenIn::Here,
-                        );
-                    }
-                    Err(error) => {
-                        if let Some(Dialog::Connect(open)) = self.dialogs.last_mut() {
-                            open.problem = Some(error.to_string());
-                        }
-                    }
+                if connect.question.is_none() {
+                    self.connect_as_typed(connect, false);
                 }
             }
             Dialog::OpenWith(open) => {

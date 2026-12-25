@@ -1,4 +1,4 @@
-use super::item::{Row, blank, icon_size, line_height, tool_style};
+use super::item::{Row, blank, icon_size, line_height, marks, tool_style};
 use super::sort::sort;
 use super::{PADDING, ids, note};
 use crate::app::App;
@@ -263,10 +263,12 @@ impl<'a> Tree<'a> {
         } else {
             SidebarItem::Folder(path.to_path_buf())
         };
-        let mut entry = Row::new(app, name, item)
+        let followed = self.current.is_some() && follow == Some(path);
+        let current = (followed && app.is_current_place(&item)) || marks(app, &item);
+        let mut entry = Row::marked(app, name, item, current)
             .icon(icons, symbol)
             .folder(path)
-            .followed(self.current.is_some() && follow == Some(path))
+            .followed(followed)
             .lead(row![blank(indent(app, depth)), expander, blank(LEAD - EXPANDER)].into());
         if !leaf {
             entry = entry.branch(path, open);

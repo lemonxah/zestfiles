@@ -1,6 +1,7 @@
 use super::page::Page;
 use crate::app::ids;
 use crate::ui::kit::{self, Element};
+use iced::widget::text::Wrapping;
 use iced::widget::{column, container, row};
 use iced::{Alignment, Length, Padding};
 
@@ -81,7 +82,9 @@ pub fn view<'a>(page: Page<'a>, filter: &str) -> Option<Element<'a>> {
     }
     Some(
         container(column![
-            kit::small(style, "These keys cannot be changed").font(kit::strong(style)),
+            kit::small(style, "These keys cannot be changed")
+                .font(kit::strong(style))
+                .wrapping(Wrapping::Word),
             column(rows),
         ])
         .id(ids::setting("fixed-keys"))
