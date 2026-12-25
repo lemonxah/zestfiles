@@ -660,6 +660,38 @@ mod tests {
     }
 
     #[test]
+    fn a_menu_that_opens_below_the_pointer_needs_a_second_click() {
+        let window = Size::new(300.0, 200.0);
+        let corner = at(&menu(), Point::new(150.0, 190.0));
+        let row = levels(&corner, window)[0].rows[2].1;
+        let place = Point::new(150.0, row.center_y());
+        let mut menu = at(&menu(), place);
+        let shown = levels(&menu, window);
+        assert_eq!(spot(&shown, place), Spot::Row(vec![2]));
+        for button in [Button::Left, Button::Right] {
+            let release = pointer(Kind::Release(button), place);
+            assert!(menu.pointer(&shown, release).is_none());
+        }
+        menu.pointer(&shown, pointer(Kind::Press(Button::Left), place));
+        assert!(matches!(
+            menu.pointer(&shown, pointer(Kind::Release(Button::Left), place)),
+            Some(MenuMessage::Choose(_))
+        ));
+    }
+
+    #[test]
+    fn enter_does_not_choose_a_disabled_entry_under_the_pointer() {
+        let mut menu = menu();
+        menu.open = vec![2];
+        assert_eq!(menu.get(&[2]).map(MenuEntry::label), Some("off"));
+        assert_eq!(menu.key(MenuKey::Enter), None);
+        menu.open = vec![3, 0];
+        assert_eq!(menu.key(MenuKey::Enter), None);
+        menu.open = vec![0];
+        assert_eq!(menu.key(MenuKey::Enter), Some(vec![0]));
+    }
+
+    #[test]
     fn a_press_outside_closes_and_one_inside_does_not() {
         let mut menu = at(&menu(), Point::new(100.0, 100.0));
         let shown = levels(&menu, WINDOW);

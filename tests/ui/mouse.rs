@@ -145,6 +145,24 @@ fn the_wheel_scrolls_and_with_control_it_zooms() {
 }
 
 #[test]
+fn the_wheel_with_control_does_not_scroll_at_the_largest_zoom() {
+    let mut screen = many(600);
+    let point = screen.empty_point();
+    screen.move_to(point);
+    screen.hold(Modifiers::CTRL);
+    for _ in 0..40 {
+        screen.wheel(1.0);
+    }
+    screen.hold(Modifiers::empty());
+    screen.wheel(-5.0);
+    let before = (screen.app.pane().zoom, screen.app.pane().offset);
+    assert!(before.1 > 0.0);
+    screen.hold(Modifiers::CTRL);
+    screen.wheel(1.0);
+    assert_eq!((screen.app.pane().zoom, screen.app.pane().offset), before);
+}
+
+#[test]
 fn dragging_onto_a_folder_moves_the_file() {
     let mut screen = Screen::new();
     let to = screen.file_point("Music");

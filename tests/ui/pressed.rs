@@ -205,6 +205,16 @@ fn the_middle_button_opens_folders_only() {
 }
 
 #[test]
+fn a_held_key_opens_the_large_preview_once() {
+    let mut screen = Screen::new();
+    screen.click_file("alpha.txt");
+    held_key(&mut screen, Key::Named(Named::Space), Modifiers::SHIFT, 5);
+    assert!(screen.app.quick_look.is_some());
+    held_key(&mut screen, Key::Named(Named::Space), Modifiers::SHIFT, 5);
+    assert!(screen.app.quick_look.is_none());
+}
+
+#[test]
 fn a_drop_on_a_dialog_does_not_reach_the_folder_behind_it() {
     let mut screen = Screen::new();
     let file = outside(&screen);
