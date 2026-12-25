@@ -457,6 +457,7 @@ impl App {
             PaneMessage::ResizeColumnDone => self.save_config(),
             PaneMessage::ToggleColumn(column) => self.toggle_column(id, column),
             PaneMessage::MoveColumn { column, by } => self.move_column(id, column, by),
+            PaneMessage::PlaceColumn { column, after } => self.place_column(id, column, after),
             PaneMessage::ColumnMenu(point) => {
                 self.menu = Some(Menu::new(point, self.column_menu()));
             }

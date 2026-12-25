@@ -663,3 +663,114 @@ fn a_shortened_value_of_a_column_is_shown_in_full() {
     let note = screen.bounds(ids::full_name());
     assert!(note.y > point.y);
 }
+
+fn head(screen: &mut Screen, column: Column) -> Point {
+    let id = screen.app.pane().id;
+    screen.bounds(ids::column(id, column)).center()
+}
+
+fn chosen(columns: &[ColumnWidth]) -> Vec<Column> {
+    columns.iter().map(|entry| entry.column).collect()
+}
+
+fn carry(screen: &mut Screen, column: Column, to: Point) {
+    let from = head(screen, column);
+    screen.move_to(from);
+    screen.press(Button::Left);
+    screen.move_to(from + Vector::new(8.0, 0.0));
+    screen.move_to(to);
+}
+
+#[test]
+fn a_column_is_moved_by_dragging_its_header() {
+    let mut screen = Screen::with(
+        with_columns(&[Column::Name, Column::Size, Column::Modified, Column::Type]),
+        sample,
+    );
+    let order = screen.names();
+    let to = head(&mut screen, Column::Size) - Vector::new(10.0, 0.0);
+    carry(&mut screen, Column::Type, to);
+    assert_eq!(
+        chosen(&screen.app.config.view.columns),
+        [Column::Name, Column::Size, Column::Modified, Column::Type]
+    );
+    screen.release(Button::Left);
+    let expected = [Column::Name, Column::Type, Column::Size, Column::Modified];
+    assert_eq!(chosen(&screen.app.config.view.columns), expected);
+    assert_eq!(screen.names(), order);
+    assert_eq!(screen.app.pane().sort.key, SortKey::Name);
+    let shown: Vec<f32> = expected
+        .iter()
+        .map(|column| head(&mut screen, *column).x)
+        .collect();
+    assert!(shown.is_sorted(), "{shown:?}");
+    let to = head(&mut screen, Column::Modified) + Vector::new(400.0, 0.0);
+    carry(&mut screen, Column::Name, to);
+    screen.release(Button::Left);
+    assert_eq!(
+        chosen(&screen.app.config.view.columns),
+        [Column::Type, Column::Size, Column::Modified, Column::Name]
+    );
+    screen.wait("the saved settings", |app| {
+        std::fs::read_to_string(&app.env.config_file)
+            .is_ok_and(|text| text.find("\"modified\"") < text.rfind("\"name\""))
+    });
+}
+
+#[test]
+fn a_click_on_a_header_still_sorts() {
+    let mut screen = Screen::with(with_columns(&[Column::Name, Column::Size]), sample);
+    let point = head(&mut screen, Column::Size);
+    screen.move_to(point);
+    screen.press(Button::Left);
+    screen.move_to(point + Vector::new(3.0, 1.0));
+    screen.release(Button::Left);
+    assert_eq!(screen.app.pane().sort.key, SortKey::Size);
+    assert_eq!(
+        chosen(&screen.app.config.view.columns),
+        [Column::Name, Column::Size]
+    );
+}
+
+#[test]
+fn a_column_stays_when_it_is_dropped_at_its_place_or_cancelled() {
+    let mut screen = Screen::with(
+        with_columns(&[Column::Name, Column::Size, Column::Modified]),
+        sample,
+    );
+    let columns = screen.app.config.view.columns.clone();
+    let from = head(&mut screen, Column::Size);
+    carry(&mut screen, Column::Size, from + Vector::new(20.0, 0.0));
+    screen.release(Button::Left);
+    assert_eq!(screen.app.pane().sort.key, SortKey::Name);
+    let to = head(&mut screen, Column::Modified) + Vector::new(30.0, 0.0);
+    carry(&mut screen, Column::Size, to);
+    screen.key("escape");
+    screen.release(Button::Left);
+    assert_eq!(screen.app.config.view.columns, columns);
+    assert_eq!(screen.app.pane().sort.key, SortKey::Name);
+    screen.click_at(to, Button::Left);
+    assert_eq!(screen.app.pane().sort.key, SortKey::Modified);
+}
+
+#[test]
+fn columns_of_the_trash_are_moved_on_their_own() {
+    let mut screen = Screen::with(details(), thrown_away);
+    let columns = screen.app.config.view.columns.clone();
+    let id = screen.app.pane().id;
+    screen.app.navigate(id, Location::Trash);
+    screen.command(Command::Reload);
+    let to = head(&mut screen, Column::Location) - Vector::new(10.0, 0.0);
+    carry(&mut screen, Column::Deleted, to);
+    screen.release(Button::Left);
+    assert_eq!(
+        chosen(&screen.app.config.view.trash_columns),
+        [
+            Column::Name,
+            Column::Deleted,
+            Column::Location,
+            Column::Size
+        ]
+    );
+    assert_eq!(screen.app.config.view.columns, columns);
+}

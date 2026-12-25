@@ -67,4 +67,24 @@ impl App {
             }
         });
     }
+
+    pub(super) fn place_column(&mut self, id: PaneId, column: Column, after: Option<Column>) {
+        if after == Some(column) {
+            return;
+        }
+        self.change_columns(id, |columns| {
+            let at = |columns: &[ColumnWidth], column| {
+                columns.iter().position(|entry| entry.column == column)
+            };
+            if at(columns, Column::Name).is_none() {
+                columns.insert(0, Column::Name.into());
+            }
+            let Some(from) = at(columns, column) else {
+                return;
+            };
+            let entry = columns.remove(from);
+            let to = after.map_or(Some(0), |after| at(columns, after).map(|at| at + 1));
+            columns.insert(to.unwrap_or(from), entry);
+        });
+    }
 }

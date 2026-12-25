@@ -1,3 +1,4 @@
+mod carry;
 mod columns;
 mod empty;
 mod fit;
