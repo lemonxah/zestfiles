@@ -547,8 +547,9 @@ impl App {
         if scrolls {
             Some(Duration::from_millis(16))
         } else if self.drag.is_some()
-            || !self.jobs.is_empty()
-            || !self.toasts.is_empty()
+            || self.jobs.iter().any(|job| job.moves(self.now))
+            || self.leaving.stopping.is_some()
+            || self.toasts.iter().any(|toast| !self.keeps(toast))
             || self.awaits_preview()
             || self.is_unsorted()
             || self.awaits_folders()
@@ -561,6 +562,10 @@ impl App {
         } else {
             None
         }
+    }
+
+    fn keeps(&self, toast: &Toast) -> bool {
+        toast.kind == ToastKind::Error && (self.leaving.small || self.is_finishing())
     }
 
     pub fn take_effects(&mut self) -> Vec<Effect> {
@@ -629,11 +634,9 @@ impl App {
             Message::KeepRunning => self.keep_running(),
             Message::ShowFiles => self.show_files(),
             Message::Tick => {
-                let now = self.now;
-                let kept = self.leaving.small || self.is_finishing();
-                self.toasts.retain(|toast| {
-                    toast.expires > now || (kept && toast.kind == ToastKind::Error)
-                });
+                let mut toasts = std::mem::take(&mut self.toasts);
+                toasts.retain(|toast| toast.expires > self.now || self.keeps(toast));
+                self.toasts = toasts;
                 self.drag_waits();
                 self.pull_bands();
                 self.sort_known();

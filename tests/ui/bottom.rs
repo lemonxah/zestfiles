@@ -392,6 +392,24 @@ fn a_paused_job_waits_until_it_is_resumed() {
 }
 
 #[test]
+fn nothing_ticks_while_the_only_task_rests() {
+    let mut screen = Screen::new();
+    let id = paused_copy(&mut screen);
+    assert!(screen.shows("Paused"));
+    assert_eq!(screen.app.tick_every(), None);
+    screen.app.jobs[0].started = screen.app.now;
+    assert!(!screen.app.jobs[0].visible(screen.app.now));
+    assert!(screen.app.tick_every().is_some());
+    screen.app.jobs[0].started -= Duration::from_secs(1);
+    screen.app.jobs[0].paused = false;
+    assert!(screen.app.tick_every().is_some());
+    screen.app.jobs[0].queued = true;
+    assert_eq!(screen.app.tick_every(), None);
+    screen.click_id(jobs::cancel_id(id));
+    screen.wait("the job to stop", |app| app.jobs.is_empty());
+}
+
+#[test]
 fn a_job_is_cancelled_with_its_button() {
     let mut screen = Screen::new();
     let id = paused_copy(&mut screen);

@@ -103,6 +103,10 @@ impl Job {
     pub fn visible(&self, now: Instant) -> bool {
         self.waiting || self.queued || now.duration_since(self.started) > Duration::from_millis(400)
     }
+
+    pub(super) fn moves(&self, now: Instant) -> bool {
+        !(self.waiting || self.queued || self.paused) || !self.visible(now)
+    }
 }
 
 impl App {
