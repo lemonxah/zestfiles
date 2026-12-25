@@ -291,7 +291,7 @@ pub enum Loaded {
     Icons(Arc<IconTheme>),
     Apps(Arc<Apps>),
     Places {
-        bookmarks: Vec<Bookmark>,
+        bookmarks: Result<Vec<Bookmark>, Failure>,
         trash_empty: bool,
     },
     MissingPlaces(HashSet<PathBuf>),

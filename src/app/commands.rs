@@ -557,7 +557,7 @@ impl App {
         let fits = entry.size > 0 && entry.size <= view.thumbnail_limit_mb.saturating_mul(1 << 20);
         let near = view.remote_thumbnails || !zestfiles_core::network::is_remote(&entry.path);
         (fits && near && !entry.is_dir() && self.env.thumbnailer.supports(&entry.mime)).then(|| {
-            let width = self.config.interface.preview_width * self.config.appearance.scale;
+            let width = self.panels().preview * self.config.appearance.scale;
             thumbs::Size::for_pixels(width.ceil() as u32)
         })
     }

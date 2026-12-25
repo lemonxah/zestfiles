@@ -43,7 +43,7 @@ fn view_device<'a>(app: &'a App, device: &'a Device, usage: Option<&Usage>) -> E
     let units = app.config.view.units;
     let mounted = device.mount.is_some();
     let running = app.sidebar.busy.contains(&device.node);
-    let crowded = device.locked && app.config.interface.sidebar_width < ROOMY;
+    let crowded = device.locked && app.panels().sidebar < ROOMY;
     let target = || Box::new(device.clone());
     let leave = if crowded || mounted && !app.can_unmount(device) {
         None
@@ -60,7 +60,7 @@ fn view_device<'a>(app: &'a App, device: &'a Device, usage: Option<&Usage>) -> E
                 0.0
             };
             let taken = PADDING * 5.0 + icon_size(app) + end;
-            let room = app.config.interface.sidebar_width - taken;
+            let room = app.panels().sidebar - taken;
             view_usage(app, usage, current, room)
         }
         _ => nothing(),

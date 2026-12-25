@@ -277,8 +277,10 @@ fn the_last_session_comes_back() {
 fn a_fresh_window_ignores_the_session() {
     let mut config = plain();
     config.behaviour.start_in = StartIn::LastSession;
-    let mut session = Session::default();
-    session.tabs = vec![Default::default(), Default::default()];
+    let mut session = Session {
+        tabs: vec![Default::default(), Default::default()],
+        ..Session::default()
+    };
     let screen = Screen::start(config, session, sample, |home| zestfiles::app::Start {
         locations: vec![home.join("Music").display().to_string()],
         ..Default::default()

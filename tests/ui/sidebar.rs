@@ -1501,7 +1501,8 @@ fn the_smallest_window_with_the_largest_font_still_works() {
     let middle = area(&mut screen).center();
     screen.move_to(middle);
     for _ in 0..100 {
-        if shows(&mut screen, "Connect to server") || shows(&mut screen, "Connect to se…") {
+        let labels = labels(&mut screen);
+        if labels.iter().any(|text| text.starts_with("Connect")) {
             break;
         }
         screen.wheel(-1.0);
@@ -1812,4 +1813,24 @@ fn colours_follow_the_theme_at_once() {
         assert!(same(ground(&image, row), style.selection));
         assert!(same(pixel(&image, Point::new(3.0, row.y)), style.sidebar));
     }
+}
+
+#[test]
+fn a_bookmarks_file_that_cannot_be_read_is_not_overwritten() {
+    let mut screen = Screen::new();
+    let file = screen.app.env.bookmarks_file.clone();
+    std::fs::create_dir_all(&file).unwrap();
+    screen.send(Message::Sidebar(SidebarMessage::Refresh));
+    assert_eq!(screen.toasts().len(), 1);
+    let folder = screen.path("Music");
+    screen.send(Message::Sidebar(SidebarMessage::AddBookmark(
+        folder.clone(),
+    )));
+    assert!(screen.app.sidebar.bookmarks.is_empty());
+    assert!(!screen.did(|effect| matches!(effect, Effect::SaveBookmarks(_))));
+    std::fs::remove_dir(&file).unwrap();
+    screen.send(Message::Sidebar(SidebarMessage::Refresh));
+    screen.send(Message::Sidebar(SidebarMessage::AddBookmark(folder)));
+    assert_eq!(screen.app.sidebar.bookmarks.len(), 1);
+    assert!(file.is_file());
 }

@@ -1,9 +1,9 @@
-use super::App;
 use super::dialog::{Dialog, Password, PasswordFor};
 use super::effect::Effect;
 use super::ids;
 use super::menu::Menu;
 use super::message::{OpenIn, SidebarItem, SidebarMessage};
+use super::{App, ToastKind};
 use std::path::{Path, PathBuf};
 use zestfiles_core::devices::Device;
 use zestfiles_core::nav::Location;
@@ -47,8 +47,16 @@ impl App {
     }
 
     pub(super) fn save_bookmarks(&mut self, bookmarks: Vec<Bookmark>) {
+        if let Some(problem) = self.sidebar.bookmarks_problem.clone() {
+            self.toast(ToastKind::Error, problem);
+            return;
+        }
         self.sidebar.bookmarks.clone_from(&bookmarks);
         self.effects.push(Effect::SaveBookmarks(bookmarks));
+    }
+
+    pub fn can_eject(&self, device: &Device) -> bool {
+        device.ejectable && !device.system && (device.mount.is_none() || self.can_unmount(device))
     }
 
     pub fn can_unmount(&self, device: &Device) -> bool {

@@ -342,8 +342,10 @@ fn add_job(screen: &mut Screen, title: &str, steps: &[(u64, Progress)]) -> u64 {
     let start = Instant::now() - Duration::from_secs(20);
     let id = 9_000 + screen.app.jobs.len() as u64;
     let (mut job, _) = Job::new(id, title.into(), JobSpec::EmptyTrash, start);
+    let last = steps.last().map_or(0, |(second, _)| *second);
+    let first = Instant::now() - Duration::from_secs(last);
     for (second, progress) in steps {
-        job.update(progress.clone(), start + Duration::from_secs(*second));
+        job.update(progress.clone(), first + Duration::from_secs(*second));
     }
     screen.app.jobs.push(job);
     screen.app.now = Instant::now();

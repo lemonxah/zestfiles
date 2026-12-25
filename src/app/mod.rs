@@ -12,6 +12,7 @@ pub mod menu;
 pub mod menus;
 pub mod message;
 pub mod pane;
+pub mod panels;
 mod panes;
 pub mod pointer;
 mod sidebar;
@@ -113,6 +114,7 @@ pub struct DropTarget {
 pub struct Sidebar {
     pub places: Vec<Place>,
     pub bookmarks: Vec<Bookmark>,
+    pub bookmarks_problem: Option<String>,
     pub trash_empty: bool,
     pub trash_items: Option<usize>,
     pub devices: Vec<(Device, Option<Usage>)>,
@@ -626,9 +628,8 @@ impl App {
     fn close(&mut self) {
         self.closing = true;
         self.store_session();
-        if let Err(error) = zestfiles_core::session::save(&self.env.session_file, &self.session) {
-            self.toast(ToastKind::Error, error.to_string());
-        }
+        self.effects
+            .push(Effect::SaveSession(Box::new(self.session.clone())));
         self.effects.push(Effect::Exit);
     }
 

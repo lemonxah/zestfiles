@@ -299,7 +299,18 @@ impl App {
                 bookmarks,
                 trash_empty,
             } => {
-                self.sidebar.bookmarks = bookmarks;
+                match bookmarks {
+                    Ok(bookmarks) => {
+                        self.sidebar.bookmarks = bookmarks;
+                        self.sidebar.bookmarks_problem = None;
+                    }
+                    Err(failure) => {
+                        if self.sidebar.bookmarks_problem.as_ref() != Some(&failure.text) {
+                            self.toast(ToastKind::Error, failure.text.clone());
+                        }
+                        self.sidebar.bookmarks_problem = Some(failure.text);
+                    }
+                }
                 self.sidebar.trash_empty = trash_empty;
             }
             Loaded::MissingPlaces(missing) => self.sidebar.missing = missing,

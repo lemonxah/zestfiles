@@ -163,6 +163,7 @@ impl Shell {
                 Task::none()
             }
             Effect::Exit => {
+                self.runtime.finish_saves();
                 self.drag.disconnect();
                 iced::exit()
             }

@@ -621,7 +621,7 @@ fn with_bookmark(screen: &mut Screen, path: &Path) -> String {
     let bookmark = Bookmark::for_path(path);
     let uri = bookmark.uri.clone();
     screen.send(Message::Loaded(Loaded::Places {
-        bookmarks: vec![bookmark],
+        bookmarks: Ok(vec![bookmark]),
         trash_empty: true,
     }));
     uri

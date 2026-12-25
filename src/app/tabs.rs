@@ -17,14 +17,9 @@ impl App {
     }
 
     fn estimated_viewport(&self) -> Size {
-        let interface = &self.config.interface;
-        let mut width = self.window.width;
-        if interface.sidebar {
-            width -= interface.sidebar_width;
-        }
-        if interface.preview {
-            width -= interface.preview_width;
-        }
+        let panels = self.panels();
+        let width =
+            self.window.width - panels.beside(panels.sidebar) - panels.beside(panels.preview);
         Size::new(
             width.max(200.0),
             (self.window.height - super::TOOLBAR_HEIGHT - super::STATUS_HEIGHT).max(100.0),

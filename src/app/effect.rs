@@ -383,6 +383,17 @@ impl Runtime {
         }
     }
 
+    pub fn finish_saves(&self) {
+        let _turn = lock(&self.saves.turn);
+        loop {
+            let next = lock(&self.saves.waiting).pop_front();
+            let Some(save) = next else {
+                break;
+            };
+            work(save, &self.env, &self.emit, &self.watcher);
+        }
+    }
+
     pub fn run(&self, effect: Effect) {
         match effect {
             Effect::Thumbnails(wanted) => self.thumbnails(wanted),
@@ -1153,8 +1164,12 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
             }
         }
         Effect::LoadPlaces => {
-            let bookmarks = places::read_bookmarks(&env.bookmarks_file).unwrap_or_default();
-            let folders: Vec<PathBuf> = bookmarks.iter().filter_map(Bookmark::path).collect();
+            let bookmarks = places::read_bookmarks(&env.bookmarks_file).map_err(Failure::from);
+            let folders: Vec<PathBuf> = bookmarks
+                .iter()
+                .flatten()
+                .filter_map(Bookmark::path)
+                .collect();
             loaded(Loaded::Places {
                 bookmarks,
                 trash_empty: env.trash.is_empty(),
@@ -1190,7 +1205,10 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         }
         Effect::Discover => {
             if env.system {
-                let mut hosts = network::discover(&Control::default()).unwrap_or_default();
+                let mut hosts = network::discover(&Control::default()).unwrap_or_else(|error| {
+                    saved(Err(error));
+                    Vec::new()
+                });
                 if let Ok(text) = std::fs::read_to_string(env.home.join(".ssh/config")) {
                     hosts.extend(network::ssh_hosts(&text));
                 }

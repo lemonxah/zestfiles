@@ -259,7 +259,7 @@ impl<'a> Tree<'a> {
 
 fn indent(app: &App, depth: usize) -> f32 {
     let taken = PADDING * 5.0 + LEAD + icon_size(app) + NAME;
-    let room = (app.config.interface.sidebar_width - taken).max(0.0);
+    let room = (app.panels().sidebar - taken).max(0.0);
     (depth as f32 * STEP).min(room)
 }
 

@@ -42,3 +42,17 @@ fn a_file_to_show_that_is_gone_still_opens_its_folder() {
     assert_eq!(screen.names(), ["letter.txt", "notes.md"]);
     assert!(screen.selected().is_empty());
 }
+
+#[test]
+fn a_narrow_window_gives_the_files_room_before_the_panels() {
+    let mut config = plain();
+    config.interface.preview = true;
+    let mut screen = Screen::with(config, sample);
+    for width in [420.0, 520.0, 640.0, 900.0] {
+        screen.resize(width, 400.0);
+        assert!(screen.app.pane().area().width >= 200.0, "{width}");
+        let point = screen.file_point("Documents");
+        assert!((0.0..width).contains(&point.x), "{width}");
+    }
+    assert!(screen.app.config.interface.preview);
+}

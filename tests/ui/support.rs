@@ -349,6 +349,9 @@ impl Screen {
     pub fn resize(&mut self, width: f32, height: f32) {
         self.size = Size::new(width, height);
         self.interact(Event::Window(window::Event::Resized(self.size)));
+        self.interact(Event::Window(
+            window::Event::RedrawRequested(Instant::now()),
+        ));
     }
 
     pub fn move_to(&mut self, point: Point) {

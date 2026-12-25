@@ -173,10 +173,10 @@ fn amounts(app: &App, job: &Job, moving: bool, room: f32) -> String {
         parts.push("Working".into());
     }
     if moving {
-        if let Some(speed) = job.speed().filter(|_| room >= 40.0) {
+        if let Some(speed) = job.speed(app.now).filter(|_| room >= 40.0) {
             parts.push(format!("{}/s", size(speed, units)));
         }
-        if let Some(left) = job.remaining().filter(|_| room >= 28.0) {
+        if let Some(left) = job.remaining(app.now).filter(|_| room >= 28.0) {
             parts.push(format!("{} left", duration(left)));
         }
     }

@@ -105,7 +105,7 @@ fn protocol(protocol: Protocol) -> &'static str {
 
 fn view_host<'a>(app: &'a App, host: Host) -> Element<'a> {
     let label = protocol(host.protocol);
-    let end = if label.is_empty() || app.config.interface.sidebar_width < ROOMY {
+    let end = if label.is_empty() || app.panels().sidebar < ROOMY {
         nothing()
     } else {
         container(kit::small(app.style, label).color(secondary(app, false)))

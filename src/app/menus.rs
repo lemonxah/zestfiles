@@ -774,11 +774,14 @@ impl App {
                     .when(self.can_unmount(device)),
                 );
                 if device.ejectable {
-                    entries.push(sidebar(
-                        "Eject",
-                        "media-eject",
-                        SidebarMessage::Eject(device.clone()),
-                    ));
+                    entries.push(
+                        sidebar(
+                            "Eject",
+                            "media-eject",
+                            SidebarMessage::Eject(device.clone()),
+                        )
+                        .when(self.can_eject(device)),
+                    );
                 }
             }
             SidebarItem::Share(share) => {

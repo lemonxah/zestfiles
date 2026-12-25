@@ -1,7 +1,8 @@
-use crate::support::{Screen, plain, sample};
+use crate::support::{Screen, plain, sample, write};
 use iced::Point;
 use zestfiles::app::menu::{Menu, MenuMessage};
 use zestfiles::app::message::Message;
+use zestfiles_core::config::ViewMode;
 
 fn folder() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/pictures")
@@ -20,5 +21,43 @@ fn menus() {
         let path = screen.app.menu.as_ref().unwrap().find("Sort by").unwrap();
         screen.send(Message::Menu(MenuMessage::Hover(path)));
         screen.picture(folder().join(format!("menu-{theme}.png")));
+    }
+}
+
+#[test]
+#[ignore = "writes pictures to target/pictures"]
+fn windows() {
+    for (theme, mode) in [
+        ("dark", ViewMode::Icons),
+        ("dark", ViewMode::Details),
+        ("light", ViewMode::Compact),
+    ] {
+        let mut config = plain();
+        config.appearance.theme = theme.into();
+        config.view.mode = mode;
+        config.interface.preview = mode == ViewMode::Icons;
+        let mut screen = Screen::with(config, |home| {
+            sample(home);
+            for name in [
+                "Report 2026.pdf",
+                "budget.ods",
+                "bundle.zip",
+                "song.flac",
+                "clip.mkv",
+                "main.rs",
+                "notes with a rather long name that needs two lines.txt",
+            ] {
+                write(home.join(name), name.repeat(200));
+            }
+            image::RgbImage::from_fn(640, 400, |x, y| {
+                image::Rgb([(x / 3) as u8, (y / 2) as u8, 140])
+            })
+            .save(home.join("gradient.png"))
+            .unwrap();
+        });
+        screen.system_icons();
+        screen.select(&["gradient.png"]);
+        screen.settle();
+        screen.picture(folder().join(format!("window-{theme}-{mode:?}.png")));
     }
 }
