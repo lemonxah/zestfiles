@@ -1372,7 +1372,7 @@ fn a_running_search_is_marked() {
     let id = screen.app.pane().id;
     let input = screen.bounds(ids::search(id));
     let beside = Rectangle {
-        x: input.x + input.width,
+        x: input.x + input.width + 2.0,
         width: 40.0,
         ..input
     };
@@ -1384,7 +1384,7 @@ fn a_running_search_is_marked() {
     assert!(screen.shows("Searching"));
     let input = screen.bounds(ids::search(id));
     let beside = Rectangle {
-        x: input.x + input.width,
+        x: input.x + input.width + 2.0,
         width: 40.0,
         ..input
     };

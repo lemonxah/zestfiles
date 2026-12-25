@@ -130,12 +130,11 @@ fn title(app: &App, section: Section, open: bool) -> Element<'_> {
 
 fn note<'a>(app: &App, text: &str) -> Element<'a> {
     let style = app.style;
-    container(short::short(
-        text,
-        style.size * kit::SMALL,
-        style.font,
-        Some(kit::fade(style.muted, 0.8)),
-    ))
+    container(
+        kit::wrapped(style, text.to_owned())
+            .size(style.size * kit::SMALL)
+            .color(kit::fade(style.muted, 0.8)),
+    )
     .padding([4.0, PADDING])
     .width(Length::Fill)
     .into()

@@ -86,10 +86,7 @@ pub fn small<'a>(style: Style, content: impl text::IntoFragment<'a>) -> Text<'a>
 }
 
 pub fn strong(style: Style) -> Font {
-    Font {
-        weight: iced::font::Weight::Semibold,
-        ..style.font
-    }
+    style.strong
 }
 
 pub fn heading<'a>(style: Style, content: impl text::IntoFragment<'a>) -> Text<'a> {

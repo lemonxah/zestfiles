@@ -157,7 +157,7 @@ impl Menu {
                 break;
             };
             let width = width(entries)
-                .clamp(NARROWEST, WIDEST)
+                .clamp(NARROWEST, WIDEST.max(size * 30.0))
                 .min(window.width - 2.0 * MARGIN)
                 .max(1.0);
             let beside = levels.last().and_then(|parent: &Level| {

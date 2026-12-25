@@ -1,3 +1,4 @@
+use crate::ui::weight;
 use iced::{Color, Font};
 use zestfiles_core::config::Config;
 use zestfiles_core::theme::{Rgba, Theme};
@@ -23,6 +24,7 @@ pub struct Style {
     pub shadow: Color,
     pub radius: f32,
     pub font: Font,
+    pub strong: Font,
     pub size: f32,
 }
 
@@ -48,6 +50,7 @@ fn font(name: &str) -> Font {
 impl Style {
     pub fn new(theme: &Theme, config: &Config) -> Self {
         let appearance = &config.appearance;
+        let (font, strong) = weight::pair(font(&appearance.font));
         let see_through = |mut colour: Color| {
             colour.a *= appearance.opacity;
             colour
@@ -71,7 +74,8 @@ impl Style {
             danger: colour(theme.danger),
             shadow: colour(theme.shadow),
             radius: appearance.radius.unwrap_or(theme.radius),
-            font: font(&appearance.font),
+            font,
+            strong,
             size: appearance.font_size,
         }
     }

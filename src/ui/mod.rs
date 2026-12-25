@@ -27,6 +27,7 @@ pub mod symbols;
 pub mod tabs;
 pub mod toasts;
 pub mod toolbar;
+mod weight;
 
 use crate::app::App;
 use crate::app::ids;

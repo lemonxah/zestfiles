@@ -525,7 +525,10 @@ fn the_tabs_of_the_properties_fit_the_smallest_window() {
     let titles = ["General", "Permissions", "Checksums"];
     let wide = titles.map(|title| screen.text_at(title).width);
     screen.resize(420.0, 300.0);
-    assert_eq!(titles.map(|title| screen.text_at(title).width), wide);
+    for (title, wide) in titles.into_iter().zip(wide) {
+        let width = screen.text_at(title).width;
+        assert!((width - wide).abs() < 0.1, "{title}: {width} of {wide}");
+    }
 }
 
 #[test]

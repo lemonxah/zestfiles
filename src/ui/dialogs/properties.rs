@@ -3,6 +3,7 @@ use crate::app::dialog::{DialogMessage, Facts, Properties, PropertiesPage};
 use crate::app::message::Message;
 use crate::app::{App, Thumb, ids};
 use crate::ui::kit::{self, Element, GAP, Look, nothing};
+use crate::ui::measure;
 use crate::ui::style::Style;
 use iced::border::{Border, Radius};
 use iced::widget::{button, column, container, image, row, space};
@@ -18,7 +19,6 @@ use zestfiles_core::{Entry, Kind, icons, mime};
 const WIDTH: f32 = 37.0;
 const HEIGHT: f32 = 42.0;
 const LABEL: f32 = 8.0;
-const TABS: f32 = 15.0;
 const NAME_LIMIT: usize = 160;
 
 #[derive(Clone, PartialEq)]
@@ -86,8 +86,12 @@ pub fn view<'a>(app: &'a App, state: &'a Properties) -> Element<'a> {
 }
 
 fn tabs<'a>(app: &'a App, state: &'a Properties) -> Element<'a> {
-    let size = app.style.size;
-    let spare = room(app, WIDTH, HEIGHT).width - 2.0 * EDGE - 8.0 - size * TABS;
+    let titles = ["General", "Permissions", "Checksums"];
+    let text: f32 = titles
+        .iter()
+        .map(|title| measure::width(app.style, title, app.style.size).ceil())
+        .sum();
+    let spare = room(app, WIDTH, HEIGHT).width - 2.0 * EDGE - 8.0 - text;
     let tab = |page: PropertiesPage, title: &'static str| {
         kit::text_button(
             app.style,
@@ -99,7 +103,7 @@ fn tabs<'a>(app: &'a App, state: &'a Properties) -> Element<'a> {
             },
             Some(say(DialogMessage::PropertiesPage(page))),
         )
-        .padding([6.0, (spare / 6.0).clamp(4.0, 12.0)])
+        .padding([6.0, (spare / 6.0).clamp(1.0, 12.0)])
     };
     let single_file = matches!(state.entries.as_slice(), [entry] if entry.kind == Kind::File);
     row![

@@ -12,7 +12,7 @@ check:
 
 [doc("Run all tests")]
 test:
-    cargo test --workspace --locked
+    cargo test --workspace --locked --no-fail-fast
 
 [doc("Build the release binary")]
 build:
