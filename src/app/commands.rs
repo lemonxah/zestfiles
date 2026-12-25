@@ -500,6 +500,20 @@ impl App {
             ));
             return;
         }
+        if let Some(edit) = &self.pane().location_edit
+            && *key == Key::Named(Named::Tab)
+            && !modifiers.control()
+        {
+            let picked = edit.completions.get(edit.highlighted.unwrap_or(0));
+            if let Some(text) = picked.cloned() {
+                let id = self.pane().id;
+                self.handle(Message::Pane(
+                    id,
+                    super::message::PaneMessage::CompletionPicked(text),
+                ));
+            }
+            return;
+        }
         let now = Instant::now();
         let typing = self.pane().is_typing(now)
             && !modifiers.control()

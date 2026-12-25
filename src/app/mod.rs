@@ -13,10 +13,11 @@ pub mod menus;
 pub mod message;
 pub mod pane;
 pub mod panels;
-mod panes;
+pub mod panes;
 pub mod pointer;
 mod sidebar;
 mod tabs;
+pub mod toolbar;
 
 use crate::ui::icons::Icons;
 use crate::ui::style::Style;
@@ -596,6 +597,7 @@ impl App {
         if self.closing {
             return;
         }
+        self.leave_other_addresses();
         self.refresh_preview();
         let index = self.active.min(self.tabs.len() - 1);
         for pane in &mut self.tabs[index].panes {
@@ -650,6 +652,7 @@ impl App {
 
     fn menu_message(&mut self, message: MenuMessage) {
         match message {
+            MenuMessage::Open(menu) => self.menu = Some(menu),
             MenuMessage::Close => self.menu = None,
             MenuMessage::Pointer(pointer) => {
                 let levels = self.menu_levels();

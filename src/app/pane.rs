@@ -28,6 +28,55 @@ pub struct SearchState {
     pub running: bool,
     pub found: usize,
     pub problem: Option<String>,
+    pub form: SearchForm,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SearchForm {
+    pub open: bool,
+    pub least: String,
+    pub most: String,
+    pub period: Period,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Period {
+    #[default]
+    Any,
+    Hour,
+    Day,
+    Week,
+    Month,
+    Year,
+    BeforeMonth,
+    BeforeYear,
+}
+
+impl Period {
+    pub const ALL: [Self; 8] = [
+        Self::Any,
+        Self::Hour,
+        Self::Day,
+        Self::Week,
+        Self::Month,
+        Self::Year,
+        Self::BeforeMonth,
+        Self::BeforeYear,
+    ];
+
+    pub fn limits(self, now: SystemTime) -> (Option<SystemTime>, Option<SystemTime>) {
+        let ago = |days: u64| now.checked_sub(Duration::from_secs(days * 86_400));
+        match self {
+            Self::Any => (None, None),
+            Self::Hour => (now.checked_sub(Duration::from_secs(3600)), None),
+            Self::Day => (ago(1), None),
+            Self::Week => (ago(7), None),
+            Self::Month => (ago(30), None),
+            Self::Year => (ago(365), None),
+            Self::BeforeMonth => (None, ago(30)),
+            Self::BeforeYear => (None, ago(365)),
+        }
+    }
 }
 
 impl SearchState {

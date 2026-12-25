@@ -65,6 +65,7 @@ pub struct Menu {
 
 #[derive(Clone, Debug)]
 pub enum MenuMessage {
+    Open(Menu),
     Close,
     Hover(Vec<usize>),
     Choose(Vec<usize>),

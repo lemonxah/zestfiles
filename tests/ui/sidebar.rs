@@ -1803,7 +1803,13 @@ fn the_home_folder_is_not_opened_twice_in_the_tree() {
         folder.push(part);
     }
     assert_eq!(folder, home);
-    let shown = screen.find_all(|candidate| candidate.id().cloned());
+    let sidebar = area(&mut screen);
+    let shown: Vec<Id> = screen
+        .find_all(|candidate| Some((candidate.id()?.clone(), candidate.bounds())))
+        .into_iter()
+        .filter(|(_, bounds)| bounds.x < sidebar.x + sidebar.width && bounds.y >= sidebar.y)
+        .map(|(id, _)| id)
+        .collect();
     let count = |wanted: Id| shown.iter().filter(|id| **id == wanted).count();
     assert_eq!(count(zone(&DropZone::Folder(home.clone()))), 2);
     assert_eq!(count(ids::expander(&home)), 1);
