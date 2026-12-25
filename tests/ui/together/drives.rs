@@ -66,7 +66,7 @@ fn choosing(network: &Arc<Network>, request: impl FnOnce(&Path) -> Request) -> S
 
 fn answered(network: &Network, screen: &mut Screen) {
     network.answer();
-    screen.wait("the server", |_| network.held() == 0);
+    screen.settle();
 }
 
 fn waiting(screen: &Screen) -> Vec<String> {

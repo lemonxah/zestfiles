@@ -37,8 +37,12 @@ impl Network {
     }
 
     pub fn answer(&self) {
-        self.state().silent.clear();
+        let mut state = self.state();
+        state.silent.clear();
         self.changed.notify_all();
+        while state.held > 0 {
+            state = self.changed.wait(state).unwrap();
+        }
     }
 
     pub fn held(&self) -> usize {
@@ -71,6 +75,7 @@ impl Outside for Network {
                 state = self.changed.wait(state).unwrap();
             }
             state.held -= 1;
+            self.changed.notify_all();
         }
     }
 }
