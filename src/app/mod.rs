@@ -156,6 +156,7 @@ pub struct Sidebar {
     pub searches: Vec<SavedSearch>,
     pub searches_problem: Option<String>,
     pub trash_empty: bool,
+    pub trash_folders: Vec<PathBuf>,
     pub trash_items: Option<usize>,
     pub devices: Vec<(Device, Option<Usage>)>,
     pub drives: drives::Drives,
@@ -925,14 +926,14 @@ impl App {
             self.env.bookmarks_file.clone(),
             self.env.searches_file(),
         ];
-        paths.extend(
-            self.env
-                .trash
-                .folders()
-                .into_iter()
-                .map(|trash| trash.join("files")),
-        );
+        let trash = self.sidebar.trash_folders.iter();
+        paths.extend(trash.map(|folder| folder.join("files")));
         paths
+    }
+
+    pub(crate) fn is_in_trash(&self, path: &Path) -> bool {
+        let mut folders = self.sidebar.trash_folders.iter();
+        folders.any(|folder| path.starts_with(folder) && path != folder)
     }
 
     pub fn is_current_place(&self, item: &SidebarItem) -> bool {

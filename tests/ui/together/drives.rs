@@ -11,12 +11,13 @@ use crate::tree::{details, rows, toggle};
 use iced::mouse::Button;
 use iced::{Event, Point, window};
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use zestfiles::app::dialog::{Dialog, DialogMessage};
 use zestfiles::app::drives::DriveTask;
-use zestfiles::app::effect::Effect;
+use zestfiles::app::effect::{Effect, MOUNTS};
 use zestfiles::app::message::{
     DragMessage, DropAction, DropZone, Loaded, Message, OpenIn, SidebarItem, SidebarMessage,
 };
@@ -30,6 +31,7 @@ use zestfiles_core::nav::Location;
 use zestfiles_core::network::{Host, Origin, Protocol, Share};
 use zestfiles_core::places::{self, Bookmark, write_bookmarks};
 use zestfiles_core::session::Session;
+use zestfiles_core::trash::Trash;
 
 fn files(home: &Path) {
     sample(home);
@@ -672,4 +674,67 @@ fn recent_files_on_a_server_are_opened_and_shown_where_they_are() {
     answered(&network, &mut screen);
     assert_eq!(shown_folder(&screen), screen.path("Music"));
     fs::remove_file(screen.path("nas/report.txt")).unwrap();
+}
+
+#[test]
+fn the_trash_of_a_drive_comes_and_goes_with_the_drive() {
+    let mounted = Arc::new(Mutex::new(Vec::new()));
+    let source = mounted.clone();
+    let own = |home: &Path| {
+        let user = fs::metadata(home).unwrap().uid();
+        home.join(format!("stick/.Trash-{user}"))
+    };
+    let files = |home: &Path| {
+        sample(home);
+        let own = own(home);
+        write(own.join("files/old.txt"), "old");
+        bundle(&own.join("files"), "old.zip", None);
+        for name in ["old.txt", "old.zip"] {
+            let text = format!("[Trash Info]\nPath={name}\nDeletionDate=2026-01-02T03:04:05\n");
+            write(own.join(format!("info/{name}.trashinfo")), &text);
+        }
+    };
+    let mut screen = Screen::with_env(plain(), files, |env| {
+        env.trash = Trash::following(env.home.join("trash"), move || {
+            source.lock().unwrap().clone()
+        });
+    });
+    let own = own(&screen.home());
+    let watches = |screen: &Screen| {
+        let mut effects = screen.performed.iter().rev();
+        effects.find_map(|effect| match effect {
+            Effect::Watch(paths) => Some(paths.contains(&own.join("files"))),
+            _ => None,
+        })
+    };
+    let mount = |screen: &mut Screen, mounts: Vec<PathBuf>| {
+        *mounted.lock().unwrap() = mounts;
+        screen.send(Message::Loaded(Loaded::Changed(vec![MOUNTS.into()])));
+    };
+    go(&mut screen, Location::Trash);
+    assert!(screen.names().is_empty() && screen.app.sidebar.trash_empty);
+    assert_ne!(watches(&screen), Some(true));
+
+    let stick = screen.path("stick");
+    mount(&mut screen, vec![stick]);
+    let mut shown = screen.names();
+    shown.sort();
+    assert_eq!(shown, ["old.txt", "old.zip"]);
+    assert!(!screen.app.sidebar.trash_empty);
+    assert_eq!(watches(&screen), Some(true));
+    check_menus(&mut screen, "trash of a drive", &["old.txt", "old.zip"]);
+    screen.open_file("old.zip");
+    assert!(inside(&screen).is_some());
+    screen.menu_on("top.txt");
+    assert_eq!(enabled(&screen, "Extract here"), Some(false));
+    screen.key("escape");
+    go(&mut screen, Location::Trash);
+    fs::remove_file(own.join("files/old.txt")).unwrap();
+    screen.send(Message::Loaded(Loaded::Changed(vec![own.join("files")])));
+    assert_eq!(screen.names(), ["old.zip"]);
+
+    mount(&mut screen, Vec::new());
+    assert!(screen.names().is_empty() && screen.app.sidebar.trash_empty);
+    assert_eq!(watches(&screen), Some(false));
+    assert!(own.join("files/old.zip").exists());
 }

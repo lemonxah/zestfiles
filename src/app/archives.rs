@@ -289,7 +289,7 @@ impl App {
 
     pub(super) fn beside(&self, pane: &Pane) -> Option<PathBuf> {
         self.real_folder(pane)
-            .filter(|folder| !self.env.trash.contains(folder))
+            .filter(|folder| !self.is_in_trash(folder))
     }
 
     pub(super) fn is_nested(&self, file: &Path) -> bool {
@@ -450,7 +450,7 @@ impl App {
         self.open_files(files);
         match next {
             Next::Open { from, folders } => {
-                let trashed = archives.iter().any(|file| self.env.trash.contains(file));
+                let trashed = archives.iter().any(|file| self.is_in_trash(file));
                 let folders = folders.into_iter().map(Location::Path);
                 if self.config.behaviour.archives == Archives::Extract && !trashed {
                     self.extract(archives, &Destination::OwnFolder);

@@ -217,7 +217,7 @@ impl App {
             .env
             .themes
             .join(format!("{}.toml", self.config.appearance.theme));
-        let trash = self.env.trash.folders();
+        let trash = self.sidebar.trash_folders.clone();
         let mut folders = Vec::new();
         for path in paths {
             if *path == self.env.config_file {
@@ -295,6 +295,22 @@ impl App {
         }
     }
 
+    fn trash_folders_found(&mut self, folders: Vec<PathBuf>) {
+        if self.sidebar.trash_folders == folders {
+            return;
+        }
+        self.sidebar.trash_folders = folders;
+        self.effects.push(Effect::Watch(self.watched()));
+        let panes = self.tabs.iter().flat_map(|tab| &tab.panes);
+        let shown: Vec<PaneId> = panes
+            .filter(|pane| *pane.location() == Location::Trash)
+            .map(|pane| pane.id)
+            .collect();
+        for id in shown {
+            self.load(id);
+        }
+    }
+
     pub(super) fn loaded(&mut self, loaded: Loaded) {
         match loaded {
             Loaded::Changed(paths) => self.changed(&paths),
@@ -349,6 +365,7 @@ impl App {
                 self.sidebar.trash_empty = trash_empty;
             }
             Loaded::MissingPlaces(missing) => self.sidebar.missing = missing,
+            Loaded::TrashFolders(folders) => self.trash_folders_found(folders),
             Loaded::Searches(searches) => self.searches_loaded(searches),
             Loaded::Devices(devices) => self.devices_loaded(devices),
             Loaded::Templates(templates) => self.sidebar.templates = templates,

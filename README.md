@@ -149,7 +149,7 @@ New sizes and details change the order of the rows only after the pointer and th
 
 ### Trash
 
-The trash starts with the newest deletion first. In the details view it has its own columns, among them the original folder and the time of deletion.
+The trash starts with the newest deletion first. In the details view it has its own columns, among them the original folder and the time of deletion. Items that were deleted on another drive are in a trash folder on that drive, and are listed while it is mounted.
 
 With `trash-days = 30`, items that were deleted 30 days ago or earlier are removed for good. This happens in the background when a window opens, and when it gets the focus six hours or more after the last time. The first time there is something to remove, and again after the number of days was made smaller, a question says how many items that are. `Enter` answers it only when a button has the ring. "Cancel" removes nothing and the question comes again later, "Turn off" sets the option to 0. Items whose date of deletion cannot be read stay in the trash.
 

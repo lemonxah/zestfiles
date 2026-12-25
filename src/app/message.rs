@@ -357,6 +357,7 @@ pub enum Loaded {
         trash_empty: bool,
     },
     MissingPlaces(HashSet<PathBuf>),
+    TrashFolders(Vec<PathBuf>),
     Searches(Result<Vec<SavedSearch>, Failure>),
     Devices(Vec<(Device, Option<Usage>)>),
     Templates(Vec<PathBuf>),

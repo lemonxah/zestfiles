@@ -1068,6 +1068,7 @@ fn load_places(bookmarks: Result<Vec<Bookmark>, Failure>, saves: usize, env: &En
         .flatten()
         .filter_map(Bookmark::path)
         .collect();
+    loaded(Loaded::TrashFolders(env.trash.folders()));
     loaded(Loaded::Places {
         bookmarks,
         saves,

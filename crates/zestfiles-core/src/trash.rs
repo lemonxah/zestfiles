@@ -10,11 +10,13 @@ use crate::{Control, Entry, Error, IoContext, Result, entry, mime};
 use chrono::{DateTime, Local, NaiveDateTime, TimeZone};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode, percent_encode};
 use std::ffi::{OsStr, OsString};
+use std::fmt;
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 const INFO: &str = ".trashinfo";
@@ -41,10 +43,10 @@ pub struct TrashedEntry {
     pub entry: Entry,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct Trash {
     home: PathBuf,
-    mounts: Vec<PathBuf>,
+    mounts: Arc<dyn Fn() -> Vec<PathBuf> + Send + Sync>,
 }
 
 struct Store {
@@ -412,24 +414,71 @@ fn device_of(path: &Path) -> io::Result<u64> {
     }
 }
 
+fn stores_for(
+    mounts: &[PathBuf],
+    real: &Path,
+    here: u64,
+    device: Device<'_>,
+) -> Vec<(Store, PathBuf)> {
+    let mut tops: Vec<(&PathBuf, &Path)> = mounts
+        .iter()
+        .filter(|top| device(top).is_ok_and(|found| found == here))
+        .filter_map(|top| {
+            let inner = real.strip_prefix(top.canonicalize().ok()?).ok()?;
+            Some((top, inner))
+        })
+        .collect();
+    tops.sort_by_key(|(_, inner)| inner.components().count());
+    tops.into_iter()
+        .flat_map(|(top, inner)| {
+            mount_stores(top, user())
+                .into_iter()
+                .map(|store| (store, inner.to_path_buf()))
+        })
+        .collect()
+}
+
+fn system_mounts() -> Vec<PathBuf> {
+    let text = fs::read("/proc/self/mountinfo").unwrap_or_default();
+    parse_mounts(&String::from_utf8_lossy(&text))
+}
+
+impl fmt::Debug for Trash {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Trash")
+            .field("home", &self.home)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Trash {
     pub fn system() -> Self {
-        Self {
-            home: home_trash(std::env::var_os("XDG_DATA_HOME"), std::env::home_dir()),
-            mounts: parse_mounts(
-                &fs::read("/proc/self/mountinfo")
-                    .map(|text| String::from_utf8_lossy(&text).into_owned())
-                    .unwrap_or_default(),
-            ),
-        }
+        let home = home_trash(std::env::var_os("XDG_DATA_HOME"), std::env::home_dir());
+        Self::following(home, system_mounts)
     }
 
     pub fn with(home: PathBuf, mounts: Vec<PathBuf>) -> Self {
-        Self { home, mounts }
+        Self::following(home, move || mounts.clone())
+    }
+
+    pub fn following(
+        home: PathBuf,
+        mounts: impl Fn() -> Vec<PathBuf> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            home,
+            mounts: Arc::new(mounts),
+        }
     }
 
     pub fn folders(&self) -> Vec<PathBuf> {
-        self.stores().into_iter().map(|store| store.root).collect()
+        self.folders_on(&(self.mounts)())
+    }
+
+    fn folders_on(&self, mounts: &[PathBuf]) -> Vec<PathBuf> {
+        let stores = self.stores_on(mounts).into_iter();
+        stores.map(|store| store.root).collect()
     }
 
     pub fn contains(&self, path: &Path) -> bool {
@@ -446,8 +495,12 @@ impl Trash {
     }
 
     fn stores(&self) -> Vec<Store> {
+        self.stores_on(&(self.mounts)())
+    }
+
+    fn stores_on(&self, mounts: &[PathBuf]) -> Vec<Store> {
         let mut stores = vec![self.home_store()];
-        for top in &self.mounts {
+        for top in mounts {
             stores.extend(mount_stores(top, user()));
         }
         stores.retain(|store| store.is_sound(&store.root));
@@ -468,7 +521,8 @@ impl Trash {
         let parent = path.parent().unwrap_or(Path::new("/"));
         let folder = parent.canonicalize().at(parent)?;
         let real = folder.join(name);
-        self.check_place(&path, &real)?;
+        let mounts = (self.mounts)();
+        self.check_place(&path, &real, &mounts)?;
         let climbs = path
             .components()
             .any(|part| matches!(part, Component::ParentDir));
@@ -487,7 +541,7 @@ impl Trash {
                 Attempt::Unusable => {}
             }
         }
-        for (store, recorded) in self.stores_for(&real, here, device) {
+        for (store, recorded) in stores_for(&mounts, &real, here, device) {
             if let Attempt::Done(item) = store.accept(&path, &recorded, now, rename)? {
                 return Ok(item);
             }
@@ -502,29 +556,9 @@ impl Trash {
         )))
     }
 
-    fn stores_for(&self, real: &Path, here: u64, device: Device<'_>) -> Vec<(Store, PathBuf)> {
-        let mut tops: Vec<(&PathBuf, &Path)> = self
-            .mounts
-            .iter()
-            .filter(|top| device(top).is_ok_and(|found| found == here))
-            .filter_map(|top| {
-                let inner = real.strip_prefix(top.canonicalize().ok()?).ok()?;
-                Some((top, inner))
-            })
-            .collect();
-        tops.sort_by_key(|(_, inner)| inner.components().count());
-        tops.into_iter()
-            .flat_map(|(top, inner)| {
-                mount_stores(top, user())
-                    .into_iter()
-                    .map(|store| (store, inner.to_path_buf()))
-            })
-            .collect()
-    }
-
-    fn check_place(&self, path: &Path, real: &Path) -> Result<()> {
+    fn check_place(&self, path: &Path, real: &Path, mounts: &[PathBuf]) -> Result<()> {
         let home = self.home.clone();
-        for root in self.folders().into_iter().chain([home]) {
+        for root in self.folders_on(mounts).into_iter().chain([home]) {
             let root = root.canonicalize().unwrap_or(root);
             if real.starts_with(&root) {
                 return Err(Error::Invalid(format!(
@@ -670,6 +704,7 @@ mod tests {
     use super::*;
     use crate::Kind;
     use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::sync::Mutex;
     use std::time::Duration;
     use tempfile::{TempDir, tempdir};
 
@@ -766,6 +801,48 @@ mod tests {
         assert!(!exists(&item.info));
         assert!(place.trash.is_empty());
         assert!(place.trash.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn drives_are_used_from_the_moment_they_are_mounted_until_they_are_gone() {
+        let mut place = place();
+        let mounted = Arc::new(Mutex::new(Vec::new()));
+        let source = mounted.clone();
+        place.trash = Trash::following(place.base.join("data/Trash"), move || {
+            source.lock().unwrap().clone()
+        });
+        let refused = |result: Result<TrashItem>| {
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains("no usable trash folder"), "{error}");
+        };
+        let path = place.file("disk/a.txt", "a");
+        refused(place.put_on_disk(&path));
+
+        mounted.lock().unwrap().push(place.base.join("disk"));
+        let item = place.put_on_disk(&path).unwrap();
+        assert_eq!(item.file, place.own().join("files/a.txt"));
+        assert_eq!(place.trash.folders(), [place.own()]);
+        assert!(place.trash.contains(&item.file) && !place.trash.is_empty());
+        assert_eq!(place.trash.list().unwrap()[0].item, item);
+        let later = SystemTime::now() + Duration::from_secs(3 * 86400);
+        assert_eq!(place.trash.older_than(1, later).unwrap().len(), 1);
+
+        mounted.lock().unwrap().clear();
+        assert!(place.trash.folders().is_empty() && place.trash.is_empty());
+        assert!(place.trash.list().unwrap().is_empty());
+        assert!(!place.trash.contains(&item.file));
+        assert!(place.trash.older_than(1, later).unwrap().is_empty());
+        assert_eq!(place.trash.empty(&Control::new()).unwrap(), 0);
+        assert!(place.trash.erase(&item, &Control::new()).is_err());
+        assert!(place.trash.restore(&item).is_err());
+        let other = place.file("disk/b.txt", "b");
+        refused(place.put_on_disk(&other));
+        assert_eq!(names(place.own().join("files")), ["a.txt"]);
+
+        mounted.lock().unwrap().push(place.base.join("disk"));
+        assert_eq!(place.trash.restore(&item).unwrap(), path);
+        place.put_on_disk(&other).unwrap();
+        assert_eq!(place.trash.empty(&Control::new()).unwrap(), 1);
     }
 
     #[test]
