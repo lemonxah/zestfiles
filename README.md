@@ -145,7 +145,7 @@ A question about a conflict, a failure, a program that is to be started, a file 
 
 Items on a drive without a trash can be deleted permanently instead. The question appears before the task starts and only its button confirms it, not `Enter` or a held `Delete` key. When the drive has a usable trash by then, the items go there.
 
-When a name is taken, a question offers to replace the existing item, to keep both, to skip the new one, and to merge two folders. Undo does not bring back what was replaced. Items that the same task has just put there are replaced only after a question of their own, also after "Do this for all". An item that another program changed while the new one was copied is not replaced, and the task reports it.
+When a name is taken, a question offers to replace the existing item, to keep both, to skip the new one, and to merge two folders. Undo does not bring back what was replaced. Items that the same task has just put there are replaced only after a question of their own, also after "Do this for all". An item that another program put there while the new one was copied is not replaced, and the task reports it.
 
 Moving to another drive removes the original after its copy is complete and written to the drive.
 
