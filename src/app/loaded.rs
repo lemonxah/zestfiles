@@ -586,6 +586,7 @@ impl App {
                 self.toast(ToastKind::Info, text);
                 self.effects.push(Effect::LoadDevices);
             }
+            Loaded::NoDevices(problem) => self.no_devices(&problem),
             Loaded::Tagged { files, problems } => self.tagged(files, &problems),
         }
     }

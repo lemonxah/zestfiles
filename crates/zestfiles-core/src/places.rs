@@ -1,3 +1,4 @@
+use crate::common::read_settings;
 use crate::{Entry, Error, IoContext, Kind, Result, entry, network};
 use chrono::{DateTime, SecondsFormat, Utc};
 use quick_xml::escape::escape;
@@ -91,7 +92,8 @@ pub fn templates_dir() -> Option<PathBuf> {
 }
 
 fn user_dirs_text() -> Vec<u8> {
-    fs::read(config_dir().join("user-dirs.dirs")).unwrap_or_default()
+    let found = read_settings(&config_dir().join("user-dirs.dirs"));
+    found.ok().flatten().unwrap_or_default()
 }
 
 fn user_dir(home: &Path, text: &[u8], key: &str) -> Option<PathBuf> {
@@ -229,11 +231,7 @@ pub fn bookmarks_file() -> PathBuf {
 }
 
 pub fn read_bookmarks(file: &Path) -> Result<Vec<Bookmark>> {
-    let bytes = match fs::read(file) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error).at(file),
-    };
+    let bytes = read_settings(file)?.unwrap_or_default();
     Ok(parse_bookmarks(&String::from_utf8_lossy(&bytes)))
 }
 
@@ -1244,6 +1242,9 @@ XDG_DESKTOP_DIR="$HOME/Later"
     fn unreadable_bookmarks_are_an_error_not_an_empty_list() {
         let dir = tempdir().unwrap();
         assert!(matches!(read_bookmarks(dir.path()), Err(Error::Io { .. })));
+        let pipe = dir.path().join("bookmarks");
+        rustix::fs::mkfifoat(rustix::fs::CWD, &pipe, rustix::fs::Mode::RUSR).unwrap();
+        assert!(matches!(read_bookmarks(&pipe), Err(Error::Io { .. })));
     }
 
     #[test]

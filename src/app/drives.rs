@@ -21,6 +21,7 @@ const FAREWELL: Duration = Duration::from_secs(12);
 pub struct Drives {
     known: Option<HashMap<PathBuf, HashSet<PathBuf>>>,
     ours: HashMap<PathBuf, (Instant, Option<u64>)>,
+    unreadable: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -157,6 +158,13 @@ pub(super) fn work(task: DriveTask, env: &Env, emit: &Emit) {
 }
 
 impl App {
+    pub(super) fn no_devices(&mut self, problem: &str) {
+        if !std::mem::replace(&mut self.sidebar.drives.unreadable, true) {
+            let text = format!("Drives cannot be listed: {problem}");
+            self.toast(ToastKind::Error, text);
+        }
+    }
+
     pub(super) fn devices_loaded(&mut self, devices: Vec<(Device, Option<Usage>)>) {
         let mut present: HashMap<PathBuf, HashSet<PathBuf>> = HashMap::new();
         for (device, _) in devices.iter().filter(|(device, _)| announced(device)) {
@@ -166,6 +174,7 @@ impl App {
                 .insert(device.node.clone());
         }
         self.sidebar.devices = devices;
+        self.sidebar.drives.unreadable = false;
         let Some(known) = self.sidebar.drives.known.replace(present.clone()) else {
             return;
         };

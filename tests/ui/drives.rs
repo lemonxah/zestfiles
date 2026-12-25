@@ -94,6 +94,21 @@ fn finish_mount(screen: &mut Screen, device: &Device, path: &Path, open: bool) {
 }
 
 #[test]
+fn a_missing_program_for_drives_is_told_once() {
+    let mut screen = screen(OnConnect::Show);
+    let missing = || Message::Loaded(Loaded::NoDevices("lsblk is not installed".into()));
+    let told = "Drives cannot be listed: lsblk is not installed";
+    screen.send(missing());
+    assert_eq!(screen.toasts(), [told]);
+    screen.app.toasts.clear();
+    screen.send(missing());
+    assert!(screen.toasts().is_empty());
+    devices(&mut screen, &[internal()]);
+    screen.send(missing());
+    assert_eq!(screen.toasts(), [told]);
+}
+
+#[test]
 fn a_new_drive_is_offered_once_with_buttons() {
     let mut screen = screen(OnConnect::Show);
     attach(&screen, "sdq", 41, "");

@@ -1820,8 +1820,9 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
         }
         Effect::LoadDevices => {
             if env.system {
-                let Ok(devices) = devices::list(&Control::default()) else {
-                    return;
+                let devices = match devices::list(&Control::default()) {
+                    Ok(devices) => devices,
+                    Err(error) => return loaded(Loaded::NoDevices(error.to_string())),
                 };
                 let usages = drives::usages(&devices);
                 loaded(Loaded::Devices(devices.into_iter().zip(usages).collect()));
