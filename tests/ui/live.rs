@@ -132,17 +132,12 @@ fn look(screen: &mut Screen) -> image::RgbaImage {
             window::Event::RedrawRequested(Instant::now()),
         ));
     }
-    let free = screen.texts().into_iter().find_map(|(text, bounds)| {
-        let known = text.ends_with(" free");
-        known.then_some(bounds.y as u32)
-    });
-    let mut picture = screen.pixels();
-    for y in free.unwrap_or(picture.height())..picture.height() {
-        for x in 0..picture.width() {
-            picture.put_pixel(x, y, image::Rgba([0; 4]));
-        }
+    let tabs = screen.app.tabs.iter_mut();
+    for pane in tabs.flat_map(|tab| tab.panes.iter_mut()) {
+        pane.usage = None;
     }
-    picture
+    assert!(!screen.shows_part(" free"));
+    screen.pixels()
 }
 
 fn difference(one: &image::RgbaImage, other: &image::RgbaImage) -> Vec<(u32, u32)> {
