@@ -23,7 +23,7 @@ use zestfiles_core::actions::Action;
 use zestfiles_core::chooser::Mode;
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
-use zestfiles_core::search::{Query, SavedSearch, Scope};
+use zestfiles_core::search::{Hit, Query, SavedSearch, Scope};
 use zestfiles_core::session::Session;
 use zestfiles_core::undo::Change;
 
@@ -306,6 +306,52 @@ fn a_late_answer_of_a_bulk_rename_does_not_replace_a_newer_selection() {
         } else {
             assert_eq!(selected, ["new alpha.txt", "new gamma.md"]);
         }
+    }
+}
+
+#[test]
+fn old_and_unwanted_answers_about_levels_are_dropped() {
+    let mut screen = Screen::with(details(), nested);
+    toggle(&mut screen, "one");
+    let names = screen.names();
+    let (id, generation) = (screen.app.pane().id, screen.app.pane().generation);
+    let file = zestfiles_core::entry::read(screen.path("two/b.txt")).unwrap();
+    let mut answer = |generation, folder: &str| {
+        let folder = screen.path(folder);
+        let result = Ok(vec![file.clone()]);
+        screen.send(Message::Pane(
+            id,
+            PaneMessage::Branched {
+                generation,
+                folder,
+                result,
+            },
+        ));
+        screen.app.pane().find(&file.path).is_some()
+    };
+    assert!(!answer(generation - 1, "one"));
+    assert!(!answer(generation, "two"));
+    screen.hold_back(|effect| matches!(effect, Effect::Branch { .. }));
+    toggle(&mut screen, "two");
+    assert_eq!(screen.names(), names);
+    screen.let_go();
+    assert!(screen.names().len() > names.len());
+    toggle(&mut screen, "two");
+    assert_eq!(screen.names(), names);
+}
+
+#[test]
+fn hits_of_an_older_search_are_dropped() {
+    let mut screen = Screen::new();
+    search(&mut screen, "alpha");
+    screen.settle();
+    let (id, generation) = (screen.app.pane().id, screen.app.pane().generation);
+    let entry = zestfiles_core::entry::read(screen.path("beta.txt")).unwrap();
+    let hits = vec![Hit { entry, line: None }];
+    for (generation, shown) in [(generation - 1, 1), (generation, 2)] {
+        let message = PaneMessage::SearchHits(generation, hits.clone());
+        screen.send(Message::Pane(id, message));
+        assert_eq!(screen.app.pane().len(), shown);
     }
 }
 

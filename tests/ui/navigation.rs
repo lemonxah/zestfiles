@@ -99,6 +99,19 @@ fn a_missing_address_is_reported_and_stays() {
 }
 
 #[test]
+fn a_filter_ends_with_its_folder() {
+    let mut screen = Screen::new();
+    let id = screen.app.pane().id;
+    screen.command(Command::Filter);
+    screen.send(Message::Pane(id, PaneMessage::FilterChanged("alp".into())));
+    assert_eq!(screen.names(), ["alpha.txt"]);
+    screen.go(screen.path("Documents"));
+    assert_eq!(screen.names(), ["letter.txt", "notes.md"]);
+    screen.go(screen.home());
+    assert_eq!(screen.names().len(), 6);
+}
+
+#[test]
 fn views_of_folders_are_only_remembered_when_wanted() {
     for wanted in [false, true] {
         let mut config = plain();

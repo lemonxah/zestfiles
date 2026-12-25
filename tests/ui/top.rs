@@ -1168,6 +1168,19 @@ fn a_right_click_on_a_tab_opens_its_menu() {
 }
 
 #[test]
+fn a_closed_tab_comes_back_at_its_place() {
+    for index in 0..3 {
+        let names = ["Documents", "Music", "Pictures"];
+        let mut screen = with_tabs(&names);
+        screen.send(Message::Tab(TabMessage::Close(index)));
+        assert_eq!(screen.app.tabs.len(), 2);
+        screen.command(Command::ReopenTab);
+        assert_eq!(titles(&screen), names, "{index}");
+        assert_eq!(here(&screen), screen.path(names[index]));
+    }
+}
+
+#[test]
 fn the_active_tab_stays_when_others_are_closed_or_moved() {
     let mut screen = with_tabs(&["Documents", "Music", "Pictures"]);
     screen.send(Message::Tab(TabMessage::Select(1)));

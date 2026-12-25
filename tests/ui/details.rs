@@ -11,9 +11,9 @@ use zestfiles::app::effect::Effect;
 use zestfiles::app::effect::reads::Wanted;
 use zestfiles::app::ids;
 use zestfiles::app::known::REST;
-use zestfiles::app::message::{DropZone, Message};
+use zestfiles::app::message::{DropZone, Message, PaneMessage};
 use zestfiles::ui::files::DELAY;
-use zestfiles_core::config::{Column, ColumnWidth, Config, FolderSizes, ViewMode};
+use zestfiles_core::config::{COLUMN_WIDTH, Column, ColumnWidth, Config, FolderSizes, ViewMode};
 use zestfiles_core::format::{self, DateStyle, Units};
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
@@ -723,6 +723,24 @@ fn a_column_is_moved_by_dragging_its_header() {
         std::fs::read_to_string(&app.env.config_file)
             .is_ok_and(|text| text.find("\"modified\"") < text.rfind("\"name\""))
     });
+}
+
+#[test]
+fn the_name_stays_and_widths_have_limits() {
+    let mut screen = Screen::with(with_columns(&[Column::Name, Column::Size]), sample);
+    let id = screen.app.pane().id;
+    for column in [Column::Name, Column::Size] {
+        screen.send(Message::Pane(id, PaneMessage::ToggleColumn(column)));
+        let columns = chosen(&screen.app.config.view.columns);
+        assert!(columns.contains(&Column::Name), "{column:?}");
+    }
+    assert_eq!(chosen(&screen.app.config.view.columns), [Column::Name]);
+    for (wish, allowed) in [(1.0e9, *COLUMN_WIDTH.end()), (-5.0, *COLUMN_WIDTH.start())] {
+        let message = PaneMessage::ResizeColumn(Column::Name, wish);
+        screen.send(Message::Pane(id, message));
+        let width = screen.app.config.view.columns[0].width;
+        assert!((width - allowed).abs() < 0.01, "{width}");
+    }
 }
 
 #[test]

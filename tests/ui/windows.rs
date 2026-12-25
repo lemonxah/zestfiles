@@ -296,6 +296,16 @@ fn the_only_tab_cannot_move_to_a_new_window() {
 }
 
 #[test]
+fn a_closing_window_takes_no_more_folders() {
+    let mut screen = Screen::new();
+    asked(&mut screen, &starts(&["Music"]));
+    let tabs = screen.app.tabs.len();
+    screen.app.closing = true;
+    asked(&mut screen, &starts(&["Documents"]));
+    assert_eq!(screen.app.tabs.len(), tabs);
+}
+
+#[test]
 fn closing_a_window_with_several_tabs_asks() {
     let mut screen = Screen::new();
     screen.command(Command::NewTab);

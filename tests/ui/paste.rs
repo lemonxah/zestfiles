@@ -658,7 +658,15 @@ fn copies_go_to_the_last_targets_bookmarks_and_drives() {
     let bookmarks = ["Documents", ""].map(|name| Bookmark::for_path(&screen.path(name)));
     places::write_bookmarks(&screen.app.env.bookmarks_file, &bookmarks).unwrap();
     screen.send(Message::Sidebar(SidebarMessage::Refresh));
-    screen.app.sidebar.devices = vec![(drive("Stick", &stick), None)];
+    let mut system = drive("Disk", &screen.path("Pictures"));
+    system.system = true;
+    screen.app.sidebar.devices = vec![(drive("Stick", &stick), None), (system, None)];
+    let gone = screen.path("Documents");
+    screen.app.sidebar.missing.insert(gone.clone());
+    screen.menu_on("alpha.txt");
+    assert!(!labels_in(&screen, "Copy to").contains(&"Documents".to_string()));
+    screen.key("escape");
+    screen.app.sidebar.missing.remove(&gone);
     screen.menu_on("alpha.txt");
     assert_eq!(
         labels_in(&screen, "Copy to"),
