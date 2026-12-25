@@ -1,3 +1,4 @@
+use crate::app::chooser::ChooserMessage;
 use crate::app::dialog::{DialogMessage, Facts, Folders, ModeChange};
 use crate::app::message::{
     DropAction, DropZone, Dropped, Failure, Generation, JobDone, JobId, JobMessage, Listing,
@@ -32,7 +33,7 @@ use zestfiles_core::trash::{Trash, TrashItem};
 use zestfiles_core::undo::{self, Record};
 use zestfiles_core::watch::Watcher;
 use zestfiles_core::{
-    Control, Entry, Error, Kind, Progress, actions, apps, entry, icons, preview, process,
+    Control, Entry, Error, Kind, Progress, actions, apps, chooser, entry, icons, preview, process,
     properties, tags, theme, vcs,
 };
 
@@ -205,6 +206,7 @@ pub enum Effect {
     Discover,
     SaveBookmarks(Vec<Bookmark>),
     SaveSession(Box<Session>),
+    CheckChoice(u64, zestfiles_core::chooser::Ask),
     ClearRecent,
     Tree(PathBuf, bool),
     Mount(Box<Device>, OpenIn),
@@ -1271,6 +1273,10 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         }
         Effect::SaveBookmarks(bookmarks) => {
             saved(places::write_bookmarks(&env.bookmarks_file, &bookmarks));
+        }
+        Effect::CheckChoice(number, ask) => {
+            let reply = chooser::check(&ask, &env.home);
+            emit(Message::Chooser(ChooserMessage::Checked(number, reply)));
         }
         Effect::SaveSession(session) => saved(session::save(&env.session_file, &session)),
         Effect::ClearRecent => saved(places::clear_recent(&env.recent_file)),

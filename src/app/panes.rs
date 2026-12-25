@@ -146,6 +146,7 @@ impl App {
         match parse_input(text, &current, &self.env.home) {
             Input::Location(location) => self.navigate(id, location),
             Input::File(path) => {
+                self.chooser_typed(&path);
                 if let Some(parent) = path.parent() {
                     self.navigate(id, Location::Path(parent.to_path_buf()));
                     if let Some(pane) = self.find_pane_mut(id) {

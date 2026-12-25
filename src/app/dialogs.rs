@@ -650,6 +650,7 @@ impl App {
                         self.start_job(JobSpec::EmptyTrash);
                     }
                     Confirm::Close { .. } => self.handle(Message::CloseNow),
+                    Confirm::Overwrite(path) => self.finish_choosing(vec![path]),
                 }
             }
             Dialog::New(new) => {

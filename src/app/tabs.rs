@@ -29,6 +29,7 @@ impl App {
     fn new_pane(&mut self, location: Location) -> Pane {
         let mut pane = Pane::new(next_id(), location, &self.config, self.estimated_viewport());
         pane.apply_view(&self.session, &self.config);
+        pane.wanted = self.chooser.as_ref().map(|chooser| chooser.wanted());
         pane
     }
 
@@ -201,6 +202,10 @@ impl App {
 
     pub fn go(&mut self, open: OpenIn, location: Location) {
         match open {
+            _ if self.chooser.is_some() => {
+                let id = self.pane().id;
+                self.navigate(id, location);
+            }
             OpenIn::Here => {
                 let id = self.pane().id;
                 self.navigate(id, location);

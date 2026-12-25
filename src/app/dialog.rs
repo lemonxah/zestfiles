@@ -18,6 +18,7 @@ pub enum Confirm {
     Delete(Vec<PathBuf>),
     EmptyTrash,
     Close { jobs: usize },
+    Overwrite(PathBuf),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -2,13 +2,16 @@ use crate::app::Start;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use zestfiles_core::chooser::{self, Parsed, Request};
 use zestfiles_core::nav::normalise;
 use zestfiles_core::places::{path_to_uri, uri_to_path};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Run {
     Window(Start),
+    Choose(Box<Request>),
     Service,
+    Portal,
     Print(String),
     Fail(String),
 }
@@ -24,7 +27,9 @@ Options:
   -n, --new-window       Do not restore the last session
   -s, --select PATH      Open the folder of PATH and select it
   -p, --properties PATH  Show the properties of PATH
+      --choose           Choose a file, see zestfiles --choose --help
       --service          Answer org.freedesktop.FileManager1 on the session bus
+      --portal           Show the file dialogs of other programs, for the portal
   -h, --help             Print this text
   -V, --version          Print the version
 ";
@@ -52,8 +57,16 @@ pub fn text(argument: OsString, current: &Path) -> String {
 pub fn parse(arguments: impl IntoIterator<Item = String>, current: &Path) -> Run {
     let mut start = Start::default();
     let mut service = false;
+    let mut portal = false;
     let mut literal = false;
-    let mut arguments = arguments.into_iter();
+    let mut arguments = arguments.into_iter().peekable();
+    if arguments.next_if(|first| first == "--choose").is_some() {
+        return match chooser::parse(arguments, current) {
+            Ok(Parsed::Help) => Run::Print(chooser::HELP.into()),
+            Ok(Parsed::Request(request)) => Run::Choose(request),
+            Err(text) => Run::Fail(text),
+        };
+    }
     while let Some(argument) = arguments.next() {
         if literal || !argument.starts_with('-') || argument == "-" {
             start.locations.push(argument);
@@ -70,7 +83,9 @@ pub fn parse(arguments: impl IntoIterator<Item = String>, current: &Path) -> Run
                 return Run::Print(format!("zestfiles {}\n", env!("CARGO_PKG_VERSION")));
             }
             "-n" | "--new-window" => start.fresh = true,
+            "--choose" => return Run::Fail("--choose must be the first option".into()),
             "--service" => service = true,
+            "--portal" => portal = true,
             "-s" | "--select" | "-p" | "--properties" => {
                 let Some(path) = attached.or_else(|| arguments.next()) else {
                     return Run::Fail(format!("{name} needs a path"));
@@ -81,7 +96,9 @@ pub fn parse(arguments: impl IntoIterator<Item = String>, current: &Path) -> Run
             _ => return Run::Fail(format!("unknown option {name}")),
         }
     }
-    if service {
+    if portal {
+        Run::Portal
+    } else if service {
         Run::Service
     } else {
         Run::Window(start)
@@ -213,5 +230,27 @@ mod tests {
     #[test]
     fn the_service_is_its_own_mode() {
         assert_eq!(run(&["--service"]), Run::Service);
+        assert_eq!(run(&["--portal"]), Run::Portal);
+    }
+
+    #[test]
+    fn choosing_has_its_own_options() {
+        let Run::Choose(request) = run(&["--choose", "--multiple", "sub"]) else {
+            panic!("no chooser");
+        };
+        assert!(request.multiple);
+        assert_eq!(request.folder, Some("/work/sub".into()));
+        assert_eq!(
+            run(&["--choose", "--help"]),
+            Run::Print(chooser::HELP.into())
+        );
+        assert_eq!(
+            run(&["--choose", "--select=x"]),
+            Run::Fail("unknown option --select".into())
+        );
+        assert_eq!(
+            run(&["/tmp", "--choose"]),
+            Run::Fail("--choose must be the first option".into())
+        );
     }
 }

@@ -37,7 +37,7 @@ pub fn runnable(entry: &Entry) -> bool {
 }
 
 impl App {
-    fn entries_for(&self, paths: &[PathBuf]) -> Vec<Entry> {
+    pub(super) fn entries_for(&self, paths: &[PathBuf]) -> Vec<Entry> {
         let pane = self.pane();
         paths
             .iter()
@@ -50,6 +50,10 @@ impl App {
     }
 
     pub fn open_paths(&mut self, paths: &[PathBuf]) {
+        if self.chooser.is_some() {
+            self.choose_paths(paths);
+            return;
+        }
         let entries = self.entries_for(paths);
         let (folders, files): (Vec<Entry>, Vec<Entry>) =
             entries.into_iter().partition(Entry::is_dir);

@@ -1,3 +1,4 @@
+use crate::app::chooser::ChooserMessage;
 use crate::app::dialog::DialogMessage;
 use crate::app::menu::MenuMessage;
 use crate::app::pane::SearchForm;
@@ -110,6 +111,7 @@ pub enum Message {
     ToastAction(u64),
     Configure(Box<Config>),
     Loaded(Loaded),
+    Chooser(ChooserMessage),
 }
 
 #[derive(Clone, Debug)]

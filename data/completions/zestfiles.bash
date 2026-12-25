@@ -8,7 +8,7 @@ _zestfiles() {
         -s | --select | -p | --properties | =) return ;;
     esac
     if [[ $word == -* ]]; then
-        mapfile -t COMPREPLY < <(compgen -W '-n --new-window -s --select -p --properties --service -h --help -V --version' -- "$word")
+        mapfile -t COMPREPLY < <(compgen -W '-n --new-window -s --select -p --properties --choose --service --portal -h --help -V --version' -- "$word")
     elif [[ -n $word && -z $(compgen -f -- "$word") ]]; then
         mapfile -t COMPREPLY < <(compgen -W 'trash: recent: network:' -- "$word")
     fi

@@ -43,7 +43,7 @@ fn square(style: Style) -> f32 {
 
 pub fn view(app: &App) -> Element<'_> {
     let style = app.style;
-    let mut items = app.config.interface.toolbar.clone();
+    let mut items = app.toolbar_items();
     if app.pane().location_edit.is_some() && !items.contains(&ToolbarItem::Location) {
         items.push(ToolbarItem::Location);
     }

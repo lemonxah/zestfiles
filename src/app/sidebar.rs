@@ -68,6 +68,9 @@ impl App {
     }
 
     pub fn shows_place(&self, location: &Location) -> bool {
+        if self.chooser.is_some() && *location == Location::Trash {
+            return false;
+        }
         !self
             .config
             .interface

@@ -113,6 +113,7 @@ impl Screen {
         let env = Arc::new(test_env(&root));
         files(&env.home);
         let start = start(&env.home);
+        let env = Arc::new(start.env(test_env(&root)));
         let (sender, receiver) = channel();
         let sender = Mutex::new(sender);
         let emit: Emit = Arc::new(move |message| {

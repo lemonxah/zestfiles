@@ -82,7 +82,10 @@ impl App {
             }
             Kind::Wheel(amount) => self.zoom(id, if amount > 0.0 { 1 } else { -1 }),
             Kind::DoubleClick => {
-                if config.behaviour.single_click || modifiers.control() || modifiers.shift() {
+                if (config.behaviour.single_click && !self.clicked_before(path.as_deref()))
+                    || modifiers.control()
+                    || modifiers.shift()
+                {
                     return;
                 }
                 if let Some(pane) = self.find_pane_mut(id) {
@@ -287,7 +290,7 @@ impl App {
                 pane.selection.set_only(&press.path);
             }
             if single && !modifiers.control() && !modifiers.shift() {
-                self.open_paths(&[press.path]);
+                self.open_clicked(press.path);
             }
         }
     }
@@ -461,6 +464,9 @@ impl App {
                     }
                     Some(Dropped::Files(paths, action)) => {
                         let own = self.drop_drag().is_some_and(|drag| drag.own);
+                        if !own && self.show_dropped(&paths) {
+                            return;
+                        }
                         if let Some(target) = target {
                             self.dropped(&target, paths, (!own).then_some(action));
                         }

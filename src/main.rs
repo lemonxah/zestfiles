@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::process::ExitCode;
 use zestfiles::cli::{self, Run};
 
@@ -15,6 +16,27 @@ fn main() -> ExitCode {
             eprintln!("zestfiles: {text}\nRun zestfiles --help for the options.");
             ExitCode::from(2)
         }
+        Run::Choose(request) => match zestfiles::shell::choose(request) {
+            Ok(Some(answer)) => match writeln!(std::io::stdout(), "{}", answer.to_line()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("zestfiles: {error}");
+                    ExitCode::from(2)
+                }
+            },
+            Ok(None) => ExitCode::from(1),
+            Err(error) => {
+                eprintln!("zestfiles: {error}");
+                ExitCode::from(2)
+            }
+        },
+        Run::Portal => match zestfiles::portal::run() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("zestfiles: {error}");
+                ExitCode::FAILURE
+            }
+        },
         Run::Service => match zestfiles::service::run() {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {

@@ -1,5 +1,6 @@
 pub mod anchor;
 mod choice;
+pub mod chooser;
 pub mod dialogs;
 pub mod drag;
 pub mod dropdown;
@@ -77,7 +78,7 @@ pub fn view(app: &App) -> Element<'_> {
     } else {
         (nothing(), nothing())
     };
-    let status = if interface.status_bar {
+    let status = if interface.status_bar && !chooser::is_short(app) {
         statusbar::view(app)
     } else {
         nothing()
@@ -89,6 +90,7 @@ pub fn view(app: &App) -> Element<'_> {
         row![sidebar, sidebar_edge, panes(app), preview_edge, preview].height(Length::Fill),
         jobs::view(app),
         status,
+        chooser::view(app),
     ];
 
     stack![

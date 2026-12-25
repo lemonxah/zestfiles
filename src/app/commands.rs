@@ -32,6 +32,9 @@ fn locked(entries: &[Entry]) -> Option<String> {
 
 impl App {
     pub fn command(&mut self, command: Command) {
+        if self.chooser_command(command) {
+            return;
+        }
         let id = self.pane().id;
         match command {
             Command::Open => self.open_selected(OpenIn::Here),
@@ -516,6 +519,9 @@ impl App {
                     super::message::PaneMessage::CompletionPicked(text),
                 ));
             }
+            return;
+        }
+        if self.chooser_key(key, modifiers) {
             return;
         }
         let now = Instant::now();

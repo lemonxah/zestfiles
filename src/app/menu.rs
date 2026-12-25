@@ -412,7 +412,7 @@ pub fn shortcut_size(size: f32) -> f32 {
     size * 0.86
 }
 
-fn tidy(entries: Vec<MenuEntry>) -> Vec<MenuEntry> {
+pub(super) fn tidy(entries: Vec<MenuEntry>) -> Vec<MenuEntry> {
     let mut tidy: Vec<MenuEntry> = Vec::with_capacity(entries.len());
     for entry in entries {
         let separator = matches!(entry, MenuEntry::Separator);

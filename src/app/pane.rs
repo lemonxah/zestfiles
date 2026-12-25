@@ -4,6 +4,7 @@ use iced::{Point, Rectangle, Size};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
+use zestfiles_core::chooser::Wanted;
 use zestfiles_core::config::{Config, ViewMode};
 use zestfiles_core::devices::Usage;
 use zestfiles_core::nav::{History, Location};
@@ -159,6 +160,7 @@ pub struct Pane {
     pub band: Option<Band>,
     pub select_after: Vec<PathBuf>,
     pub positions: HashMap<Location, (f32, Option<PathBuf>)>,
+    pub wanted: Option<Wanted>,
     typed: Option<(String, Instant)>,
 }
 
@@ -198,6 +200,7 @@ impl Pane {
             band: None,
             select_after: Vec::new(),
             positions: HashMap::new(),
+            wanted: None,
             typed: None,
         };
         pane.zoom = default_zoom(pane.mode, config);
@@ -277,6 +280,9 @@ impl Pane {
             self.group,
             SystemTime::now(),
         );
+        if let Some(wanted) = &self.wanted {
+            wanted.keep(&self.entries, &mut self.arrangement);
+        }
         self.hovered = None;
         let order: Vec<&Path> = self
             .arrangement

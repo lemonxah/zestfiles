@@ -33,7 +33,8 @@ pub fn view(app: &App) -> Element<'_> {
     } else {
         6
     };
-    container(
+    let above = MARGIN + app.top_height();
+    let list = container(
         keyed_column(
             app.toasts[first..]
                 .iter()
@@ -44,10 +45,14 @@ pub fn view(app: &App) -> Element<'_> {
     )
     .width(Length::Fill)
     .height(Length::Fill)
-    .align_right(Length::Fill)
-    .align_bottom(Length::Fill)
-    .padding(Padding::from(MARGIN).bottom(below))
-    .into()
+    .align_right(Length::Fill);
+    if app.chooser.is_some() {
+        list.padding(Padding::from(MARGIN).top(above)).into()
+    } else {
+        list.align_bottom(Length::Fill)
+            .padding(Padding::from(MARGIN).bottom(below))
+            .into()
+    }
 }
 
 fn card<'a>(app: &'a App, toast: &'a Toast, lines: usize) -> Element<'a> {
