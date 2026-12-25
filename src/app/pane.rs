@@ -8,6 +8,7 @@ use iced::{Point, Rectangle, Size};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
+use zestfiles_core::chooser::Wanted;
 use zestfiles_core::config::{Config, ViewMode};
 use zestfiles_core::devices::Usage;
 use zestfiles_core::nav::{History, Location};
@@ -153,6 +154,7 @@ pub struct Pane {
     pub band: Option<Band>,
     pub select_after: Vec<PathBuf>,
     pub positions: HashMap<Location, (f32, Option<PathBuf>)>,
+    pub wanted: Option<Wanted>,
     typed: Option<(String, Instant)>,
 }
 
@@ -196,6 +198,7 @@ impl Pane {
             band: None,
             select_after: Vec::new(),
             positions: HashMap::new(),
+            wanted: None,
             typed: None,
         };
         pane.zoom = default_zoom(pane.mode, config);
@@ -212,6 +215,14 @@ impl Pane {
 
     pub fn accepts_files(&self) -> bool {
         self.folder().is_some() && self.writable && self.search.is_none()
+    }
+
+    pub fn found(&self, search: &SearchState) -> usize {
+        if self.wanted.is_some() {
+            self.len()
+        } else {
+            search.found
+        }
     }
 
     pub fn has_results(&self) -> bool {
@@ -264,19 +275,27 @@ impl Pane {
         }
     }
 
+    pub fn shows_hidden(&self, config: &Config) -> bool {
+        let asked = |search: &SearchState| search.query.hidden;
+        config.view.show_hidden || self.search.as_ref().is_some_and(asked)
+    }
+
     pub fn arrange(&mut self, config: &Config) {
         let filter = Filter {
-            show_hidden: config.view.show_hidden
-                || self
-                    .search
-                    .as_ref()
-                    .is_some_and(|search| search.query.hidden),
+            show_hidden: self.shows_hidden(config),
             pattern: self.filter.clone().unwrap_or_default(),
         };
         let now = SystemTime::now();
         let known = |entry: &Entry| match self.sort.key {
             SortKey::Deleted => self.trashed.get(&entry.path)?.deleted.map(Into::into),
             key => self.known.value(key, entry),
+        };
+        let wanted = self.wanted.as_ref();
+        let keep = |entries: &[Entry], mut arrangement: Arrangement| {
+            if let Some(wanted) = wanted {
+                wanted.keep(entries, &mut arrangement);
+            }
+            arrangement
         };
         self.tree.take_added(&mut self.entries);
         self.arrangement = if self.open_folders().next().is_some() {
@@ -285,13 +304,16 @@ impl Pane {
                 ..filter.clone()
             };
             let whole = arrange(&self.entries, &every, &self.sort, self.group, now, &known);
+            let whole = keep(&self.entries, whole);
             let order = |entries: &[Entry]| {
-                arrange(entries, &every, &self.sort, GroupKey::None, now, &known).order
+                let level = arrange(entries, &every, &self.sort, GroupKey::None, now, &known);
+                keep(entries, level).order
             };
             self.tree
                 .grow(&mut self.entries, whole, &filter.pattern, &order)
         } else {
-            arrange(&self.entries, &filter, &self.sort, self.group, now, &known)
+            let whole = arrange(&self.entries, &filter, &self.sort, self.group, now, &known);
+            keep(&self.entries, whole)
         };
         if let Some(hold) = &self.hold {
             let folder = self

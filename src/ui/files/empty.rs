@@ -92,6 +92,9 @@ fn notice(app: &App, pane: &Pane) -> Option<Notice> {
             None => Notice::new("edit-find", "Nothing found"),
         });
     }
+    if let Some(text) = app.nothing_fits() {
+        return Some(Notice::new("folder-open", text));
+    }
     let hidden = pane.entries.iter().filter(|entry| entry.hidden).count();
     let hidden = (hidden > 0 && !app.config.view.show_hidden)
         .then(|| count(hidden, "hidden item", "hidden items"));

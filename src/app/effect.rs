@@ -1,6 +1,7 @@
 pub mod reads;
 
 use crate::app::archives::{self, Purpose};
+use crate::app::chooser::ChooserMessage;
 use crate::app::cleaning::OldTrash;
 use crate::app::dialog::{DialogMessage, Facts, Folders, ModeChange};
 use crate::app::errands::{self, Errand};
@@ -41,7 +42,7 @@ use zestfiles_core::trash::{Trash, TrashItem};
 use zestfiles_core::undo::{self, Record};
 use zestfiles_core::watch::Watcher;
 use zestfiles_core::{
-    Control, Entry, Error, Kind, Progress, actions, apps, entry, icons, preview, process,
+    Control, Entry, Error, Kind, Progress, actions, apps, chooser, entry, icons, preview, process,
     properties, tags, theme, vcs,
 };
 
@@ -112,6 +113,7 @@ pub enum Effect {
     SelectText(Id, usize),
     FocusNext(bool),
     FocusArea(bool),
+    FocusBar(bool),
     OfferFocus(Id),
     UnlessTyping(zestfiles_core::keymap::Command),
     Scroll(PaneId, f32),
@@ -241,6 +243,7 @@ pub enum Effect {
     Discover,
     SaveBookmarks(Vec<Bookmark>),
     SaveSession(Box<Session>),
+    CheckChoice(u64, zestfiles_core::chooser::Ask),
     Errand(Errand),
     SweepArchives,
     Tree(PathBuf, bool),
@@ -1055,6 +1058,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
         Effect::Focus(_)
         | Effect::FocusNext(_)
         | Effect::FocusArea(_)
+        | Effect::FocusBar(_)
         | Effect::OfferFocus(_)
         | Effect::UnlessTyping(_)
         | Effect::SelectText(..)
@@ -1445,6 +1449,10 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
         }
         Effect::SaveBookmarks(bookmarks) => {
             saved(places::write_bookmarks(&env.bookmarks_file, &bookmarks));
+        }
+        Effect::CheckChoice(number, ask) => {
+            let reply = chooser::check(&ask, &env.home);
+            emit(Message::Chooser(ChooserMessage::Checked(number, reply)));
         }
         Effect::SaveSession(session) => saved(session::save(&env.session_file, &session)),
         Effect::Errand(errand) => errands::work(errand, env, emit),

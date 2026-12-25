@@ -37,6 +37,7 @@ impl App {
             Some(Dialog::Properties(_) | Dialog::Connect(_) | Dialog::BulkRename(_)) => {
                 self.dialog_control.cancel();
             }
+            Some(Dialog::Confirm(Confirm::Overwrite(_))) => self.select_name(),
             Some(Dialog::Preferences(mut preferences)) => {
                 if preferences.recording.take().is_some()
                     || preferences.action.take().is_some()
@@ -703,6 +704,7 @@ impl App {
                     Confirm::Open(opening) => self.open_agreed(opening),
                     Confirm::OldTrash { days, .. } => self.accept_trash_days(days),
                     Confirm::Close { .. } => self.handle(Message::CloseNow),
+                    Confirm::Overwrite(path) => self.finish_choosing(vec![path]),
                 }
             }
             Dialog::New(new) => {

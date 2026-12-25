@@ -256,6 +256,11 @@ impl App {
             .unwrap_or_else(|| self.env.home.clone());
         let place = Location::Path(folder);
         let before = self.pane().location().clone();
+        let open = if self.chooser.is_some() {
+            OpenIn::Here
+        } else {
+            open
+        };
         let id = match open {
             OpenIn::Here => {
                 let id = self.pane().id;

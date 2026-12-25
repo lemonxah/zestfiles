@@ -82,6 +82,10 @@ pub fn dialog_part(name: &'static str) -> Id {
     Id::from(format!("dialog:{name}"))
 }
 
+pub fn chooser(name: &str) -> Id {
+    Id::from(format!("chooser:{name}"))
+}
+
 pub fn nothing() -> Id {
     Id::new("nothing")
 }

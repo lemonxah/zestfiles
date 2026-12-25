@@ -52,6 +52,10 @@ impl App {
     }
 
     pub fn open_paths(&mut self, paths: &[PathBuf]) {
+        if self.chooser.is_some() {
+            self.choose_paths(paths);
+            return;
+        }
         let entries = self.entries_for(paths);
         if let Some(entries) = self.before_opening(entries, false) {
             self.open_entries(entries);

@@ -29,11 +29,13 @@ pub const ROOMY: f32 = 180.0;
 pub fn view(app: &App) -> Element<'_> {
     let interface = &app.config.interface;
     let missing = interface.tree && !interface.sections.contains(&Section::Places);
+    let untagged = app.chooser.is_some() && app.config.tags.is_empty();
     let follow = places::followed(app);
     let sections = missing
         .then_some(Section::Places)
         .into_iter()
         .chain(interface.sections.iter().copied())
+        .filter(|section| *section != Section::Tags || !untagged)
         .map(|section| view_section(app, section, follow.as_deref()))
         .collect::<Vec<_>>();
     frame::frame(

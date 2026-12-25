@@ -1,3 +1,4 @@
+use crate::app::chooser::ChooserMessage;
 use crate::app::effect::{Effect, Emit, Env, Runtime};
 use crate::app::message::{DragMessage, DropZone, Message};
 use crate::app::{App, Start, ids};
@@ -10,8 +11,10 @@ use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key};
 use iced::widget::{Id, operation, selector};
 use iced::{Event, Rectangle, Size, Subscription, Task, event, window};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::io::Read;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
+use zestfiles_core::chooser::{Answer, Request};
 use zestfiles_core::config::Config;
 use zestfiles_core::session::Session;
 
@@ -19,6 +22,7 @@ pub struct Shell {
     pub app: App,
     runtime: Runtime,
     drag: NativeDrag,
+    answer: Arc<Mutex<Option<Answer>>>,
 }
 
 pub fn translate(event: &Event, status: event::Status, id: window::Id) -> Option<Message> {
@@ -93,7 +97,20 @@ impl Shell {
         let app = App::new(env, config, session, start);
         let drag = NativeDrag::default();
         drag.set_scale(app.config.appearance.scale);
-        (Self { app, runtime, drag }, receiver)
+        let answer = Arc::default();
+        (
+            Self {
+                app,
+                runtime,
+                drag,
+                answer,
+            },
+            receiver,
+        )
+    }
+
+    pub fn answer(&self) -> Option<Answer> {
+        lock(&self.answer).clone()
     }
 
     pub fn begin(&mut self, receiver: UnboundedReceiver<Message>) -> Task<Message> {
@@ -102,7 +119,9 @@ impl Shell {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         if let Message::Opened(id) = message {
-            return self.drag.connect(id, self.runtime.emit.clone());
+            let connected = self.drag.connect(id, self.runtime.emit.clone());
+            self.app.handle(message);
+            return Task::batch([connected, self.perform()]);
         }
         self.app.now = Instant::now();
         self.app.handle(message);
@@ -125,6 +144,7 @@ impl Shell {
             Effect::Focus(id) => operation::focus(id),
             Effect::FocusNext(forward) => widget::operate(ui::focus::step(forward)),
             Effect::FocusArea(forward) => widget::operate(ui::focus::step_part(forward)),
+            Effect::FocusBar(forward) => widget::operate(ui::focus::step_bar(forward)),
             Effect::OfferFocus(id) => widget::operate(ui::focus::offer(id)),
             Effect::UnlessTyping(command) => {
                 selector::find_all(ui::focus::typing()).map(move |fields| {
@@ -179,6 +199,9 @@ impl Shell {
                 Task::none()
             }
             Effect::Exit => {
+                if let Some(chooser) = &mut self.app.chooser {
+                    *lock(&self.answer) = chooser.outcome.take();
+                }
                 self.runtime.finish();
                 self.drag.disconnect();
                 iced::exit()
@@ -205,13 +228,48 @@ impl Shell {
     }
 }
 
+fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub fn wait_for_end(input: impl Read + Send + 'static, emit: Emit) {
+    std::thread::spawn(move || {
+        let _ = std::io::copy(&mut { input }, &mut std::io::sink());
+        emit(Message::Chooser(ChooserMessage::Abandoned));
+    });
+}
+
+pub fn choose(request: Box<Request>) -> Result<Option<Answer>, iced::Error> {
+    let answer = Arc::default();
+    let start = Start {
+        choose: Some(request),
+        ..Start::default()
+    };
+    open(start, Arc::clone(&answer))?;
+    Ok(lock(&answer).take())
+}
+
 pub fn run(start: Start) -> iced::Result {
-    let env = Env::system();
+    open(start, Arc::default())
+}
+
+fn open(start: Start, answer: Arc<Mutex<Option<Answer>>>) -> iced::Result {
+    let choosing = start.choose.is_some();
+    let attached = start
+        .choose
+        .as_ref()
+        .is_some_and(|request| request.attached);
+    let env = start.env(Env::system());
     let (config, warnings) = zestfiles_core::config::load(&env.config_file)
         .unwrap_or_else(|error| (Config::default(), vec![error.to_string()]));
-    let session = zestfiles_core::session::load(&env.session_file);
+    let session = start.session(&env);
     let size = Size::new(session.width, session.height);
     let first = Mutex::new(Some((env, config, session, start, warnings)));
+
+    let mut settings = window_settings(size);
+    if choosing {
+        settings.platform_specific.application_id = "zestfiles-chooser".into();
+    }
 
     iced::application(
         move || {
@@ -229,6 +287,10 @@ pub fn run(start: Start) -> iced::Result {
                     )
                 });
             let (mut shell, receiver) = Shell::new(env, config, session, start);
+            shell.answer = Arc::clone(&answer);
+            if attached {
+                wait_for_end(std::io::stdin(), shell.runtime.emit.clone());
+            }
             for warning in warnings {
                 shell.app.toast(crate::app::ToastKind::Error, warning);
             }
@@ -247,7 +309,12 @@ pub fn run(start: Start) -> iced::Result {
     })
     .scale_factor(|shell: &Shell| shell.app.config.appearance.scale)
     .antialiasing(true)
-    .window(window::Settings {
+    .window(settings)
+    .run()
+}
+
+fn window_settings(size: Size) -> window::Settings {
+    window::Settings {
         size,
         min_size: Some(Size::new(420.0, 300.0)),
         transparent: true,
@@ -257,6 +324,5 @@ pub fn run(start: Start) -> iced::Result {
             ..window::settings::PlatformSpecific::default()
         },
         ..window::Settings::default()
-    })
-    .run()
+    }
 }

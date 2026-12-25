@@ -41,7 +41,7 @@ impl App {
             .cleaning
             .checked
             .is_some_and(|checked| self.now.duration_since(checked) < AGAIN);
-        if days == 0 || recent || self.cleaning.running {
+        if days == 0 || recent || self.cleaning.running || self.chooser.is_some() {
             return;
         }
         self.cleaning.checked = Some(self.now);

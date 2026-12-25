@@ -112,6 +112,14 @@ pub fn view<'a>(app: &'a App, confirm: &'a Confirm) -> Element<'a> {
         .cancel(app)
         .button(app, "Turn off", Look::Outlined, Some(Message::KeepOldTrash))
         .button(app, "Remove", Look::Danger, submit),
+        Confirm::Overwrite(path) => question(
+            app,
+            format!("Replace {}?", items(app, std::slice::from_ref(path))),
+            "A file with this name exists. Saving replaces its contents.".into(),
+        )
+        .mark("warning", style.danger)
+        .cancel(app)
+        .button(app, "Replace", Look::Danger, submit),
         Confirm::Close { .. } => {
             let running = app.jobs.len();
             let mut titles: Vec<Element<'a>> = app

@@ -9,7 +9,9 @@ _zestfiles() {
         '(-n --new-window)'{-n,--new-window}'[do not restore the last session]' \
         '*'{-s,--select=}'[open the folder of a path and select it]:path:_files' \
         '*'{-p,--properties=}'[show the properties of a path]:path:_files' \
+        '(-)--choose[choose a file and print it]' \
         '(-)--service[answer org.freedesktop.FileManager1 on the session bus]' \
+        '(-)--portal[show the file dialogs of other programs, for the portal]' \
         '(-)'{-h,--help}'[print the help text]' \
         '(-)'{-V,--version}'[print the version]' \
         '*:location:_zestfiles_locations'

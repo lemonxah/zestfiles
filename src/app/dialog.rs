@@ -27,6 +27,7 @@ pub enum Confirm {
     Open(Opening),
     OldTrash { items: usize, days: u64 },
     Close { jobs: usize },
+    Overwrite(PathBuf),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

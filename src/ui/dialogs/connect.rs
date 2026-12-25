@@ -269,7 +269,11 @@ pub fn view<'a>(app: &'a App, connect: &'a Connect) -> Element<'a> {
             veil(style, connect.busy, signing),
         ))
         .part_maybe((sign_in == SignIn::Password).then(|| login(style, connect, protocol)))
-        .part(veil(style, connect.busy, remember))
+        .part_maybe(
+            app.chooser
+                .is_none()
+                .then(|| veil(style, connect.busy, remember)),
+        )
         .part_maybe(name)
         .cancel(app)
         .button(

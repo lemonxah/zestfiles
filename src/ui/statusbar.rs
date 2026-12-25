@@ -80,19 +80,11 @@ pub fn numbers(folders: usize, files: usize) -> String {
 }
 
 pub fn hidden(app: &App, pane: &Pane) -> usize {
-    if shows_hidden(app, pane) {
+    if pane.shows_hidden(&app.config) {
         0
     } else {
         pane.roots().iter().filter(|entry| entry.hidden).count()
     }
-}
-
-fn shows_hidden(app: &App, pane: &Pane) -> bool {
-    app.config.view.show_hidden
-        || pane
-            .search
-            .as_ref()
-            .is_some_and(|search| search.query.hidden)
 }
 
 fn is_filtered(pane: &Pane) -> bool {
@@ -141,7 +133,7 @@ fn summary(app: &App, pane: &Pane) -> (String, String) {
     if let Some(search) = pane.search.as_ref().filter(|search| search.running) {
         return (
             String::new(),
-            format!("Searching, {}", count(search.found, "found", "found")),
+            format!("Searching, {}", count(pane.found(search), "found", "found")),
         );
     }
     let folders = pane.top().filter(|entry| entry.is_dir()).count();
@@ -188,7 +180,7 @@ fn marks<'a>(app: &App, pane: &Pane) -> Element<'a> {
             Some(pane_message(pane.id, PaneMessage::FilterClosed)),
         ),
         mark(
-            shows_hidden(app, pane),
+            pane.shows_hidden(&app.config),
             hidden_id(),
             "eye",
             if everywhere {

@@ -1,6 +1,7 @@
 mod access;
 pub mod archives;
 pub mod areas;
+pub mod chooser;
 pub mod cleaning;
 mod columns;
 pub mod commands;
@@ -205,6 +206,7 @@ pub struct App {
     scroll_stale: bool,
     session_stale: bool,
     pub closing: bool,
+    pub chooser: Option<Box<chooser::Chooser>>,
     effects: Vec<Effect>,
 }
 
@@ -214,6 +216,7 @@ pub struct Start {
     pub select: Vec<PathBuf>,
     pub properties: bool,
     pub fresh: bool,
+    pub choose: Option<Box<zestfiles_core::chooser::Request>>,
 }
 
 pub const TOOLBAR_HEIGHT: f32 = 48.0;
@@ -268,6 +271,7 @@ impl App {
             scroll_stale: false,
             session_stale: false,
             closing: false,
+            chooser: None,
             effects: Vec::new(),
             env,
             config,
@@ -281,6 +285,7 @@ impl App {
     }
 
     fn start(&mut self, start: Start) {
+        let start = self.start_chooser(start);
         self.effects.extend([
             Effect::LoadIcons(self.config.appearance.icon_theme.clone()),
             Effect::LoadApps,
@@ -373,6 +378,9 @@ impl App {
     }
 
     pub fn title(&self) -> String {
+        if let Some(chooser) = &self.chooser {
+            return chooser.request.title().into();
+        }
         format!(
             "{} — zestfiles",
             self.pane().location().title(&self.env.home)
@@ -535,9 +543,10 @@ impl App {
                     self.clean_trash();
                 }
             }
-            Message::Opened(_) => {}
+            Message::Opened(_) => self.chooser_opened(),
             Message::ListClosed => self.list_closed = true,
             Message::CloseRequested => {
+                self.chooser_closes();
                 if self.jobs.is_empty() {
                     self.close();
                 } else {
@@ -626,6 +635,7 @@ impl App {
             }
             Message::Configure(config) => self.configure(*config, true),
             Message::Loaded(loaded) => self.loaded(loaded),
+            Message::Chooser(message) => self.chooser_message(message),
         }
         self.check_menu();
         self.refocus(dialogs);
@@ -655,6 +665,7 @@ impl App {
         self.leave_other_addresses();
         self.close_visits();
         self.release_holds();
+        self.settle_chooser();
         self.refresh_preview();
         let index = self.active.min(self.tabs.len() - 1);
         for pane in &mut self.tabs[index].panes {
@@ -698,6 +709,10 @@ impl App {
     pub fn store_session(&mut self) {
         self.session.width = self.window.width;
         self.session.height = self.window.height;
+        if self.chooser.is_some() {
+            self.store_chosen_folder();
+            return;
+        }
         self.session.active = self.active;
         self.session.tabs = self
             .tabs
@@ -850,6 +865,9 @@ impl App {
     }
 
     pub(super) fn save_config(&mut self) {
+        if self.chooser.is_some() {
+            return;
+        }
         self.saving = Some(self.config.clone());
         self.effects
             .push(Effect::SaveConfig(Box::new(self.config.clone())));

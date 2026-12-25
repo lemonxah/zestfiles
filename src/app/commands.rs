@@ -32,6 +32,9 @@ fn locked(entries: &[Entry]) -> Option<String> {
 
 impl App {
     pub fn command(&mut self, command: Command) {
+        if self.chooser_command(command) {
+            return;
+        }
         let id = self.pane().id;
         if self.archive_command(command) {
             return;
@@ -545,6 +548,9 @@ impl App {
             if keys::motion(key).is_some() {
                 return;
             }
+        }
+        if self.chooser_key(key, modifiers) {
+            return;
         }
         let now = Instant::now();
         let typing = self.pane().is_typing(now)

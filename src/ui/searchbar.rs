@@ -201,8 +201,8 @@ fn has_status(search: &SearchState) -> bool {
     search.running || (asked && search.problem.is_none())
 }
 
-fn status<'a>(style: Style, search: &SearchState) -> Element<'a> {
-    let text = match (search.found, search.running) {
+fn status<'a>(style: Style, pane: &Pane, search: &SearchState) -> Element<'a> {
+    let text = match (pane.found(search), search.running) {
         _ if !has_status(search) => String::new(),
         (0, true) => "Searching".into(),
         (0, false) => "Nothing found".into(),
@@ -341,7 +341,7 @@ fn search_bar<'a>(
         let [contents, subfolders, filters, scope] = toggles(app, pane, search, size.width);
         (
             Some(line(vec![
-                status(style, search),
+                status(style, pane, search),
                 space().width(4).into(),
                 contents,
                 subfolders,
@@ -353,7 +353,9 @@ fn search_bar<'a>(
     } else {
         let [contents, subfolders, filters, scope] = toggles(app, pane, search, size.width);
         let found = if has_status(search) {
-            container(status(style, search)).padding([0.0, 4.0]).into()
+            container(status(style, pane, search))
+                .padding([0.0, 4.0])
+                .into()
         } else {
             nothing()
         };

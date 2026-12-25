@@ -81,8 +81,10 @@ impl App {
     }
 
     pub fn passes_an_area(&self, key: &Key, modified: &Key, modifiers: Modifiers) -> bool {
-        self.bound(key, modified, modifiers)
-            .is_some_and(leaves_the_files_alone)
+        self.bound(key, modified, modifiers).is_some_and(|command| {
+            leaves_the_files_alone(command)
+                || self.chooser.is_some() && command == Command::OpenInNewTab
+        })
     }
 
     pub(super) fn step_area(&mut self, forward: bool) {
@@ -132,9 +134,10 @@ impl App {
             SidebarItem::Folder(folder) => self
                 .can_rename_folder(folder)
                 .then(|| Message::Folder(FolderMessage::Rename(folder.clone()))),
-            SidebarItem::Tag(tag) => Some(Message::Dialog(DialogMessage::Tag(TagMessage::Edit(
-                tag.clone(),
-            )))),
+            SidebarItem::Tag(tag) => self
+                .chooser
+                .is_none()
+                .then(|| Message::Dialog(DialogMessage::Tag(TagMessage::Edit(tag.clone())))),
             SidebarItem::Search(search) => Some(Message::Sidebar(SidebarMessage::RenameSearch(
                 search.name.clone(),
             ))),

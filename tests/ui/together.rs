@@ -1,4 +1,5 @@
 use crate::archives::{at, browsing, bundle, files, inside, opened, pack};
+use crate::chooser::{self, answer, choosing, chosen, mode, problem, saving, typed, types};
 use crate::defaults::{ORIGINAL, dated, desktop, new_names, photo, pick};
 use crate::details::{asked_inside, asked_media, asks, cleaned, in_trash, on_row, with_columns};
 use crate::keys::{
@@ -23,17 +24,19 @@ use zestfiles::app::errands::Errand;
 use zestfiles::app::folders::FolderMessage;
 use zestfiles::app::ids;
 use zestfiles::app::menu::MenuEntry;
-use zestfiles::app::message::{Loaded, Message, PaneMessage, SidebarItem, SidebarMessage};
+use zestfiles::app::message::{Loaded, Message, OpenIn, PaneMessage, SidebarItem, SidebarMessage};
 use zestfiles::app::pane::Status;
 use zestfiles::app::tags::{TagDialog, swatch_id};
 use zestfiles::ui::focus::Part;
 use zestfiles_core::archive::Format;
+use zestfiles_core::chooser::{Mode, Request};
 use zestfiles_core::clipboard::Contents;
 use zestfiles_core::config::{Archives, Column, Config, Executables, FolderSizes, Section};
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
 use zestfiles_core::places::{self, Bookmark};
 use zestfiles_core::search::Scope;
+use zestfiles_core::session::Session;
 use zestfiles_core::tags::{self, Colour};
 use zestfiles_core::undo::Change;
 use zestfiles_core::view::GroupKey;
@@ -1887,4 +1890,537 @@ fn levels_come_back_after_a_search_of_the_home_folder() {
     let mut expected = before;
     expected[2].1 = "w.txt".into();
     assert_eq!(rows(&screen), expected);
+}
+
+fn open_all(config: Config, files: impl FnOnce(&Path)) -> Screen {
+    let request = |_: &Path| Request {
+        multiple: true,
+        ..Request::default()
+    };
+    chooser::start(config, Session::default(), files, request)
+}
+
+fn seal(screen: &mut Screen) -> SidebarItem {
+    screen.key("ctrl+f");
+    screen.write("report");
+    checked(screen);
+    save_as(screen, "Reports");
+    let id = screen.app.pane().id;
+    screen.click_id(ids::close_search(id));
+    saved_item(screen)
+}
+
+fn check_one_window(screen: &Screen, what: &str) {
+    let app = &screen.app;
+    assert_eq!((app.tabs.len(), app.tab().panes.len()), (1, 1), "{what}");
+    assert!(
+        !screen.did(|effect| matches!(effect, Effect::NewWindow(_))),
+        "{what}"
+    );
+}
+
+fn offers(entries: &[MenuEntry], unwanted: &[&str]) -> Vec<String> {
+    entries
+        .iter()
+        .flat_map(|entry| match entry {
+            MenuEntry::Submenu { entries, .. } => offers(entries, unwanted),
+            entry if unwanted.contains(&entry.label()) => vec![entry.label().to_string()],
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+const ELSEWHERE: [&str; 14] = [
+    "Open in new tab",
+    "Open in new window",
+    "Open in other pane",
+    "New tab",
+    "New window",
+    "Reopen closed tab",
+    "Split view",
+    "Copy to other pane",
+    "Move to other pane",
+    "New tag…",
+    "Edit tag…",
+    "Remove tag…",
+    "Use as default view",
+    "Preferences",
+];
+
+#[test]
+fn menus_of_the_file_chooser_have_no_doubled_entries() {
+    let files = |home: &Path| {
+        machine(home);
+        bundle(home, "bundle.zip", None);
+    };
+    let mut screen = open_all(plain(), files);
+    screen.app.config.interface.tree = true;
+    let saved = seal(&mut screen);
+    let home = screen.home();
+    let path = screen.path("alpha.txt");
+    places::add_recent(&screen.app.env.recent_file, &path, "text/plain").unwrap();
+    let mut places = vec![
+        (Location::Path(home.clone()), vec!["Music", "bundle.zip"]),
+        (Location::Recent, vec!["alpha.txt"]),
+        (
+            Location::Archive {
+                file: screen.path("bundle.zip"),
+                inside: PathBuf::new(),
+            },
+            vec!["docs", "top.txt"],
+        ),
+    ];
+    if tag(&screen, "alpha.txt") && tag(&screen, "Music") {
+        places.push((Location::Tag("red".into()), vec!["Music", "alpha.txt"]));
+    }
+    for (place, names) in places {
+        go(&mut screen, place.clone());
+        check_menus(&mut screen, &format!("{place:?}"), &names);
+        screen.menu_on(names[0]);
+        let entries = screen.app.menu.take().unwrap().entries;
+        assert_eq!(offers(&entries, &ELSEWHERE), [""; 0], "{place:?}");
+        screen.click_id(ids::main_menu());
+        let entries = screen.app.menu.take().unwrap().entries;
+        assert_eq!(offers(&entries, &ELSEWHERE), [""; 0], "{place:?}");
+    }
+    screen.go(&home);
+    screen.key("ctrl+f");
+    screen.write("letter");
+    checked(&mut screen);
+    screen.select(&["letter.txt"]);
+    screen.command(Command::Menu);
+    check_menu(&mut screen, "results");
+    path_menu(&mut screen, &home);
+    check_menu(&mut screen, "path bar");
+    for item in [
+        saved,
+        SidebarItem::Place(Location::Path(home.clone())),
+        SidebarItem::Place(Location::Recent),
+        SidebarItem::Bookmark(Bookmark::for_path(&home)),
+        SidebarItem::Folder(home),
+        SidebarItem::Tag("red".into()),
+    ] {
+        let place = format!("{item:?}");
+        menu_for(&mut screen, item);
+        let entries = screen.app.menu.as_ref().unwrap().entries.clone();
+        assert_eq!(offers(&entries, &ELSEWHERE), [""; 0], "{place}");
+        check_menu(&mut screen, &place);
+    }
+}
+
+#[test]
+fn the_file_chooser_stays_one_window() {
+    let mut screen = open_all(plain(), machine);
+    let saved = seal(&mut screen);
+    let folder = SidebarItem::Folder(screen.path("Documents"));
+    for open in [
+        OpenIn::NewTab,
+        OpenIn::NewWindow,
+        OpenIn::OtherPane,
+        OpenIn::Here,
+    ] {
+        for item in [&saved, &folder] {
+            screen.go(screen.path("Music"));
+            let message = SidebarMessage::Open(open, item.clone());
+            screen.send(Message::Sidebar(message));
+            checked(&mut screen);
+            check_one_window(&screen, &format!("{open:?}"));
+            assert!(
+                screen.names().contains(&"report.md".to_string()),
+                "{open:?}"
+            );
+        }
+    }
+    for item in [saved, folder] {
+        screen.go(screen.path("Music"));
+        screen.send(Message::Sidebar(SidebarMessage::OpenBehind(item)));
+        checked(&mut screen);
+        check_one_window(&screen, "middle click");
+        assert!(screen.names().contains(&"report.md".to_string()));
+    }
+    let shown = shown_folder(&screen);
+    for command in [
+        Command::TabOne,
+        Command::TabTwo,
+        Command::TabNine,
+        Command::MoveTabLeft,
+        Command::MoveTabRight,
+        Command::NewTab,
+        Command::SplitView,
+        Command::OtherPane,
+        Command::Preferences,
+        Command::Shortcuts,
+    ] {
+        screen.command(command);
+        check_one_window(&screen, command.title());
+        assert!(screen.app.dialogs.is_empty(), "{command:?}");
+        assert_eq!(shown_folder(&screen), shown, "{command:?}");
+    }
+    let up = screen.bounds(ids::tool(Command::Up));
+    screen.click_at(up.center(), Button::Middle);
+    check_one_window(&screen, "middle click on Up");
+    assert_eq!(shown_folder(&screen), screen.home());
+}
+
+const SEALED: &str = "Items in an archive cannot be chosen. Extract them first";
+
+#[test]
+fn the_contents_of_an_archive_are_not_chosen() {
+    let archive = |screen: &Screen| Location::Archive {
+        file: screen.path("bundle.zip"),
+        inside: PathBuf::new(),
+    };
+    let mut screen = open_all(plain(), files);
+    let place = archive(&screen);
+    go(&mut screen, place);
+    assert_eq!(screen.names(), ["docs", "top.txt"]);
+    screen.open_file("top.txt");
+    assert_eq!(problem(&screen), Some(SEALED));
+    assert!(!screen.exited && opened(&screen).is_empty());
+    screen.menu_on("top.txt");
+    assert_eq!(enabled(&screen, "Open"), None);
+    assert_eq!(enabled(&screen, "Extract to…"), Some(true));
+    screen.key("escape");
+    screen.menu_on("docs");
+    screen.choose("Open");
+    assert!(at(&screen, "docs"));
+    assert_eq!(problem(&screen), None);
+    screen.go(screen.home());
+    screen.open_file("bundle.zip");
+    assert_eq!(chosen(&screen), [screen.path("bundle.zip")]);
+
+    let mut screen = chooser::start(plain(), Session::default(), files, |_| saving("mine.txt"));
+    let place = archive(&screen);
+    go(&mut screen, place);
+    screen.key("ctrl+enter");
+    assert_eq!(problem(&screen), Some("Choose a folder to save in"));
+    screen.key("tab");
+    screen.key("alt+up");
+    assert_eq!(screen.selected(), ["bundle.zip"]);
+    assert_eq!(typed(&screen), "mine.txt");
+    screen.key("alt+left");
+    screen.click_file("top.txt");
+    assert_eq!(typed(&screen), "top.txt");
+    screen.go(screen.home());
+    screen.key("ctrl+enter");
+    assert_eq!(chosen(&screen), [screen.path("top.txt")]);
+
+    for kind in [Mode::Folder, Mode::SaveFiles] {
+        let mut screen = chooser::start(plain(), Session::default(), files, |_| Request {
+            files: vec!["a.txt".into()],
+            ..mode(kind)
+        });
+        let place = archive(&screen);
+        go(&mut screen, place);
+        assert_eq!(screen.names(), ["docs"]);
+        assert!(!screen.app.can_accept(), "{kind:?}");
+        screen.click_file("docs");
+        screen.key("ctrl+enter");
+        assert_eq!(problem(&screen), Some(SEALED), "{kind:?}");
+        assert!(!screen.exited);
+    }
+}
+
+#[test]
+fn results_from_elsewhere_are_chosen_where_they_are() {
+    let start = |request: Request| {
+        let mut screen = chooser::start(plain(), Session::default(), machine, |home| Request {
+            folder: Some(home.join("Documents")),
+            ..request
+        });
+        screen.key("ctrl+f");
+        screen.write("e");
+        choose_scope(&mut screen, 1);
+        checked(&mut screen);
+        screen
+    };
+    let mut screen = start(saving("mine.txt"));
+    screen.key("ctrl+enter");
+    assert_eq!(problem(&screen), Some("Choose a folder to save in"));
+    for name in ["beta.txt", "report.md"] {
+        screen.click_file(name);
+        let path = PathBuf::from(typed(&screen));
+        assert!(path.is_absolute() && path.ends_with(name), "{path:?}");
+    }
+    screen.key("ctrl+enter");
+    screen.click("Replace");
+    assert_eq!(chosen(&screen), [screen.path("Documents/report.md")]);
+
+    let mut screen = start(mode(Mode::Folder));
+    assert_eq!(screen.names(), ["Documents", "Pictures"]);
+    assert!(!screen.app.can_accept());
+    screen.key("ctrl+enter");
+    assert_eq!(problem(&screen), Some("Select a folder"));
+    screen.click_file("Pictures");
+    screen.key("ctrl+enter");
+    assert_eq!(chosen(&screen), [screen.path("Pictures")]);
+
+    let mut screen = start(Request {
+        filters: types(),
+        ..Request::default()
+    });
+    assert_eq!(
+        found(&screen),
+        ["Documents", "Pictures", "notes.md", "report.md"]
+    );
+    assert!(screen.shows_part("4 found"));
+    choose_scope(&mut screen, 0);
+    checked(&mut screen);
+    assert_eq!(found(&screen), ["notes.md", "report.md"]);
+    assert!(screen.shows_part("2 found"));
+    screen.key("ctrl+a");
+    screen.write("letter");
+    checked(&mut screen);
+    assert!(screen.shows("No files of this type here"));
+}
+
+#[test]
+fn listed_files_of_other_folders_are_chosen() {
+    for tagged in [false, true] {
+        let mut screen = open_all(plain(), sample);
+        let path = screen.path("Documents/letter.txt");
+        let place = if tagged {
+            if tags::change(&path, &tags::Change::Add("red".into())).is_err() {
+                return;
+            }
+            Location::Tag("red".into())
+        } else {
+            places::add_recent(&screen.app.env.recent_file, &path, "text/plain").unwrap();
+            Location::Recent
+        };
+        go(&mut screen, place);
+        assert_eq!(screen.names(), ["letter.txt"]);
+        screen.open_file("letter.txt");
+        assert_eq!(chosen(&screen), [path]);
+    }
+}
+
+#[test]
+fn levels_follow_the_filter_of_the_file_chooser() {
+    let request = |mode: Mode| {
+        move |_: &Path| Request {
+            mode,
+            filters: types(),
+            current: 2,
+            ..Request::default()
+        }
+    };
+    let tree = |home: &Path| {
+        folders(home);
+        write(home.join("one/deep/w.md"), "");
+        write(home.join("one/b.md"), "");
+    };
+    let mut screen = chooser::start(details(), Session::default(), tree, request(Mode::Open));
+    toggle(&mut screen, "one");
+    toggle(&mut screen, "one/deep");
+    screen.select(&["w.md"]);
+    screen.key("shift+tab");
+    walk(&mut screen, "shift+tab", "Everything");
+    screen.key("home");
+    let shown = [
+        (0, "one"),
+        (1, "deep"),
+        (2, "w.md"),
+        (1, "b.md"),
+        (0, "two"),
+    ];
+    assert_eq!(rows(&screen), listed(&shown));
+    assert_eq!(screen.selected(), ["w.md"]);
+    screen.key("escape");
+    screen.key("ctrl+enter");
+    assert_eq!(chosen(&screen), [screen.path("one/deep/w.md")]);
+
+    let mut screen = chooser::start(details(), Session::default(), tree, request(Mode::Save));
+    toggle(&mut screen, "one");
+    toggle(&mut screen, "one/deep");
+    screen.click_file("x.txt");
+    assert_eq!(typed(&screen), "one/deep/x.txt");
+    screen.key("ctrl+enter");
+    screen.click("Replace");
+    assert_eq!(chosen(&screen), [screen.path("one/deep/x.txt")]);
+
+    let mut screen = chooser::start(details(), Session::default(), tree, request(Mode::Folder));
+    toggle(&mut screen, "one");
+    assert_eq!(
+        rows(&screen),
+        listed(&[(0, "one"), (1, "deep"), (0, "two")])
+    );
+    screen.click_file("deep");
+    screen.key("ctrl+enter");
+    assert_eq!(chosen(&screen), [screen.path("one/deep")]);
+}
+
+#[test]
+fn the_bar_of_the_file_chooser_is_used_by_key() {
+    let request = || Request {
+        filters: types(),
+        current: 2,
+        ..Request::default()
+    };
+    let mut screen = choosing(request());
+    screen.select(&["alpha.txt"]);
+    screen.key("tab");
+    assert_eq!(stop_text(&mut screen).as_deref(), Some("Everything"));
+    assert_eq!(round(&mut screen, "tab"), ["Cancel", "Open", "Everything"]);
+    screen.key("escape");
+    assert_eq!(stop(&mut screen), None);
+    assert!(!screen.exited);
+    screen.key("shift+tab");
+    assert_eq!(stop_text(&mut screen).as_deref(), Some("Open"));
+    screen.key("delete");
+    assert!(screen.path("alpha.txt").exists());
+    screen.key("enter");
+    assert_eq!(chosen(&screen), [screen.path("alpha.txt")]);
+
+    let mut screen = choosing(request());
+    screen.select(&["beta.txt"]);
+    enter(&mut screen, Part::Chooser);
+    walk(&mut screen, "tab", "Cancel");
+    screen.key("ctrl+enter");
+    assert_eq!(chosen(&screen), [screen.path("beta.txt")]);
+
+    let mut screen = choosing(request());
+    screen.key("shift+f8");
+    assert_eq!(stop_text(&mut screen).as_deref(), Some("Everything"));
+    walk(&mut screen, "tab", "Cancel");
+    screen.key("space");
+    assert_eq!(answer(&screen), None);
+
+    let mut screen = choosing(request());
+    screen.key("shift+f8");
+    screen.key("escape");
+    assert!(!screen.exited);
+    screen.key("escape");
+    assert_eq!(answer(&screen), None);
+}
+
+#[test]
+fn the_name_to_save_is_reached_by_key() {
+    let mut screen = choosing(Request {
+        filters: types(),
+        ..saving("alpha.txt")
+    });
+    let name = ids::chooser("name");
+    assert!(screen.has_focus(&name));
+    screen.key("tab");
+    assert_eq!(stop(&mut screen), None);
+    screen.key("tab");
+    assert_eq!(stop_text(&mut screen).as_deref(), Some("Notes"));
+    walk(&mut screen, "tab", "Save");
+    screen.key("tab");
+    assert!(screen.has_focus(&name));
+    screen.key("enter");
+    let question = |screen: &Screen| {
+        matches!(
+            screen.app.dialogs.as_slice(),
+            [Dialog::Confirm(Confirm::Overwrite(_))]
+        )
+    };
+    assert!(question(&screen));
+    screen.key("tab");
+    assert_eq!(stop_text(&mut screen).as_deref(), Some("Cancel"));
+    screen.key("enter");
+    assert!(screen.app.dialogs.is_empty() && !screen.exited);
+    assert!(screen.has_focus(&name));
+    screen.write("other");
+    screen.key("enter");
+    assert_eq!(chosen(&screen), [screen.path("other.txt")]);
+}
+
+#[test]
+fn renaming_in_turn_keeps_the_name_to_save() {
+    let mut screen = choosing(saving("mine.txt"));
+    screen.click_file("alpha.txt");
+    screen.key("shift+tab");
+    screen.key("ctrl+a");
+    screen.write("mine.txt");
+    screen.key("tab");
+    screen.key("f2");
+    screen.write("old");
+    screen.key("tab");
+    assert_eq!(renamed(&screen).as_deref(), Some("beta.txt"));
+    assert_eq!(typed(&screen), "mine.txt");
+    screen.write("older");
+    screen.key("enter");
+    finish(&mut screen);
+    assert!(screen.path("old.txt").exists() && screen.path("older.txt").exists());
+    assert_eq!(typed(&screen), "mine.txt");
+
+    let mut screen = choosing(saving("mine.txt"));
+    screen.key("ctrl+f");
+    screen.write("letter");
+    checked(&mut screen);
+    screen.click_file("letter.txt");
+    assert_eq!(typed(&screen), "Documents/letter.txt");
+    screen.key("shift+tab");
+    screen.key("ctrl+a");
+    screen.write("mine.txt");
+    screen.key("tab");
+    screen.key("f2");
+    screen.write("new letter");
+    screen.key("enter");
+    finish(&mut screen);
+    checked(&mut screen);
+    assert_eq!(screen.names(), ["new letter.txt"]);
+    assert_eq!(typed(&screen), "mine.txt");
+}
+
+#[test]
+fn the_file_chooser_leaves_the_trash_and_the_settings_alone() {
+    let mut config = plain();
+    config.behaviour.trash_days = 1;
+    config.interface.tree = true;
+    let mut screen = open_all(config, sample);
+    screen.send(Message::Focused(true));
+    screen.send(Message::Focused(false));
+    screen.later(Duration::from_secs(86400));
+    screen.send(Message::Focused(true));
+    assert!(!screen.did(|effect| matches!(effect, Effect::OldTrash { .. })));
+    enter(&mut screen, Part::Sidebar);
+    walk(&mut screen, "down", "Red");
+    screen.key("f2");
+    assert!(screen.app.dialogs.is_empty());
+    assert_eq!(stop_text(&mut screen).as_deref(), Some("Red"));
+    screen.key("enter");
+    assert_eq!(*screen.app.pane().location(), Location::Tag("red".into()));
+    screen.app.config.tags = tags::Tags(Vec::new());
+    screen.go(screen.home());
+    assert!(!screen.shows("Tags") && !screen.shows("New tag"));
+    screen.menu_on("alpha.txt");
+    let entries = screen.app.menu.take().unwrap().entries;
+    assert!(!entries.iter().any(|entry| entry.label() == "Tags"));
+    screen.key("f9");
+    screen.key("f7");
+    screen.key("ctrl+3");
+    screen.open_file("alpha.txt");
+    assert_eq!(chosen(&screen), [screen.path("alpha.txt")]);
+    let state = screen.app.env.session_file.parent().unwrap().to_path_buf();
+    assert!(!screen.app.env.config_file.exists());
+    assert!(!state.join("session.toml").exists() && state.join("chooser.toml").exists());
+}
+
+#[test]
+fn chosen_files_are_not_opened() {
+    let files = |home: &Path| {
+        sample(home);
+        write(home.join("tool.desktop"), LAUNCHER);
+        std::os::unix::fs::symlink("gone", home.join("broken")).unwrap();
+        for index in 0..30 {
+            write(home.join(format!("many/{index}.txt")), "");
+        }
+    };
+    let mut screen = open_all(plain(), files);
+    screen.open_file("broken");
+    assert!(problem(&screen).is_some_and(|text| text.contains("cannot be read")));
+    assert!(screen.app.dialogs.is_empty() && !screen.exited);
+    screen.open_file("tool.desktop");
+    assert_eq!(chosen(&screen), [screen.path("tool.desktop")]);
+    assert!(opened(&screen).is_empty() && screen.app.dialogs.is_empty());
+
+    let mut screen = open_all(plain(), files);
+    screen.go(screen.path("many"));
+    screen.key("ctrl+a");
+    screen.key("enter");
+    assert_eq!(chosen(&screen).len(), 30);
+    assert!(opened(&screen).is_empty() && screen.app.dialogs.is_empty());
 }

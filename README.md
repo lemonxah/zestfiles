@@ -24,6 +24,7 @@ A file browser for Wayland, written in Rust with iced. The interface is small, s
 - Tags with own names and colours, new files from templates, and git status in lists
 - Launchers (`.desktop`) with their name and icon, and web links (`.url`)
 - Every dialog, the sidebar, toolbar, path bar and tabs can be used by keyboard. Shortcuts for every command can be changed
+- File dialogs of other programs through xdg-desktop-portal, and a file chooser for scripts
 - Settings, themes and icon themes are read again when their files change
 
 ## Install
@@ -42,6 +43,7 @@ This builds the program and installs it into `~/.local`. It adds the program, th
 | `sudo just prefix=/usr/local install` | Install for all users |
 | `just prefix=/usr destdir=pkg install` | Put the files into the folder `pkg` to make a package |
 | `just install-service` | Answer other programs that ask to show a file |
+| `just install-portal` | Show the [file dialogs of other programs](#file-dialogs-of-other-programs) |
 | `just uninstall` | Remove the installed files. Settings are kept |
 
 Use the same `prefix` for all of them. `PREFIX` and `DESTDIR` in the environment do the same.
@@ -89,7 +91,9 @@ Options:
   -n, --new-window       Do not restore the last session
   -s, --select PATH      Open the folder of PATH and select it
   -p, --properties PATH  Show the properties of PATH
+      --choose           Choose a file, see zestfiles --choose --help
       --service          Answer org.freedesktop.FileManager1 on the session bus
+      --portal           Show the file dialogs of other programs, for the portal
   -h, --help             Print this text
   -V, --version          Print the version
 ```
@@ -692,6 +696,122 @@ The service starts when it is called, opens a window for each call, and ends aft
 dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP
 ```
 
+## File dialogs of other programs
+
+Programs that use xdg-desktop-portal, such as browsers and Flatpak programs, can show zestfiles to open, save and upload files. Hyprland has no file dialog of its own, so these come from the GTK or KDE portal otherwise.
+
+After `just install`, run this with the same `prefix`:
+
+```sh
+just install-portal
+```
+
+This adds `zestfiles.portal` and a D-Bus service file. It does not change settings. To choose zestfiles, put this into `~/.config/xdg-desktop-portal/hyprland-portals.conf`:
+
+```ini
+[preferred]
+default=hyprland;gtk
+org.freedesktop.impl.portal.FileChooser=zestfiles
+```
+
+This file takes the place of the one in `/usr/share/xdg-desktop-portal`, so keep the other lines of that one. On other desktops the file is named after the desktop, or `portals.conf`. Then log in again, or run:
+
+```sh
+dbus-send --session --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.ReloadConfig
+systemctl --user restart xdg-desktop-portal
+```
+
+To check the service alone, run this. It opens the window and prints the answer: 0 for a file, 1 when nothing was chosen, 2 for a failure.
+
+```sh
+gdbus call --session --timeout 600 --dest org.freedesktop.impl.portal.desktop.zestfiles --object-path /org/freedesktop/portal/desktop --method org.freedesktop.impl.portal.FileChooser.OpenFile /test '' '' Test '{}'
+```
+
+Then open a file in a program. Some programs have to be told to use the portal:
+
+| Program | Setting |
+| --- | --- |
+| Firefox | `widget.use-xdg-desktop-portal.file-picker` is 1 in `about:config` |
+| GTK 3 programs | `GTK_USE_PORTAL=1` in the environment |
+| Qt programs | `QT_QPA_PLATFORMTHEME=xdgdesktopportal` in the environment |
+
+The window has the class `zestfiles-chooser`. To let it float in Hyprland:
+
+```lua
+hl.window_rule({ name = "zestfiles-chooser", match = { class = "zestfiles-chooser" }, float = true })
+```
+
+To go back, remove the line with `zestfiles` from the settings file, run `just uninstall-portal`, and restart the portal as above.
+
+Limits:
+
+- The window is not attached to the window of the other program and does not block it, because Hyprland does not offer the protocol for it (xdg-foreign)
+- The bus must know the Wayland display, as for [the service that shows files](#default-file-browser)
+- Programs with their own file dialog do not use the portal
+- The files are given with read and write access. A sandbox gets them through the document portal
+- `~/.local` is searched by xdg-desktop-portal 1.22. If an older version does not find the portal, install with `prefix=/usr`
+
+### File chooser
+
+The same window can be used in scripts:
+
+```sh
+zestfiles --choose --multiple --filter=Pictures '--mime=image/*' ~/Pictures | jq -r '.uris[]'
+```
+
+```
+Usage: zestfiles --choose [OPTIONS] [FOLDER]
+
+Opens a window to choose a file, starts in FOLDER, and prints the result as one
+line of JSON. The exit code is 0 for a result, 1 when nothing was chosen and 2
+when an option is wrong or the window cannot be opened.
+
+What to choose, one existing file when none of these is given:
+      --multiple        Any number of files, or of folders with --folders
+      --folders         A folder
+      --save            A name to save a file
+      --save-file NAME  A folder to save a file called NAME, once for each file
+
+The window:
+      --title TEXT      Title
+      --accept TEXT     Text of the button that accepts
+      --name NAME       Suggested name for --save
+      --file PATH       Suggested folder and name for --save
+      --attached        Close without a result when the standard input ends
+
+Filters, which can be given more than once:
+      --filter NAME     Add a filter. The next --glob and --mime belong to it
+      --glob PATTERN    Show files with such a name, as in '*.txt'
+      --mime TYPE       Show files of such a type, as in 'image/*'
+      --current NUMBER  Start with this filter, counted from 1
+
+Additional choices, which can be given more than once:
+      --choice ID       Add a check box
+      --option ID       Make the last choice a list and add an entry to it
+      --label TEXT      Text of the last --choice or --option
+      --value ID        Start of the last choice: an entry, or true or false
+```
+
+The line has `uris` with the chosen files as percent-encoded `file://` addresses, `choices` with the ID and value of each choice, and `filter` with the number of the filter or `null`. `--choose` must be the first option.
+
+It is the normal window without tabs, split view and trash, with a bar for the name, filter and choices. Files that do not match the filter are hidden.
+
+| Key or action | Result |
+| --- | --- |
+| Double click, `Enter` | Choose the file, or open the folder |
+| `Ctrl+Enter` | Same as the button in the bar |
+| `Escape` | Close a menu, search or filter, or go back to the files from another area, then cancel |
+| `Tab`, `Shift+Tab` | From the name to the files and back. `Tab` in the files goes to the first list or button of the bar |
+| `~/name`, `/folder/name` or `file://` in the name field | A file in another folder. A folder opens |
+
+- Choosing a folder without a selected one returns the folder that is shown. In results from other folders, a folder has to be selected
+- Saving over an existing file asks first. With `--save-file`, a file whose name is taken gets a number instead
+- Dropping a file from another window selects it. It is not copied or moved
+- Only files on this computer and in mounted network folders can be chosen. The contents of an archive can be looked at but not chosen
+- `F8` reaches the bar after the running jobs
+- A saved search opens in the window. Tags can be set on files, but not made, changed or removed
+- Size, last folder, views and targets of Copy to and Move to are kept in their own file. The last session and `config.toml` are not changed, and `trash-days` does nothing
+
 ## Files
 
 | Path | Contents |
@@ -700,6 +820,7 @@ dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP
 | `~/.config/zestfiles/themes/` | Themes |
 | `~/.config/zestfiles/searches.toml` | Saved searches |
 | `~/.local/state/zestfiles/session.toml` | Last session, the views of up to 500 folders, the last 5 targets of Copy to and Move to, and the number of days that was accepted for `trash-days` |
+| `~/.local/state/zestfiles/chooser.toml` | Size, last folder, views and targets of the file chooser |
 | `~/.config/gtk-3.0/bookmarks` | Bookmarks, shared with GTK programs |
 | `~/.local/share/recently-used.xbel` | Recent files, shared with GTK programs |
 | `~/.local/share/Trash` | Trash, shared with other programs |
@@ -722,7 +843,7 @@ just test
 | `crates/zestfiles-dnd` | Drag and drop with other programs |
 | `src/app` | Application logic |
 | `src/ui` | Widgets |
-| `data` | Desktop file, service file, icon and completions |
+| `data` | Desktop file, service files, portal file, icon and completions |
 
 ## Limits
 

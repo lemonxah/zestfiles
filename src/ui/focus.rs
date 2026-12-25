@@ -42,17 +42,19 @@ pub enum Part {
     Tabs,
     Search,
     Jobs,
+    Chooser,
     Notices,
 }
 
 impl Part {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Sidebar,
         Self::Toolbar,
         Self::Path,
         Self::Tabs,
         Self::Search,
         Self::Jobs,
+        Self::Chooser,
         Self::Notices,
     ];
 
@@ -64,6 +66,7 @@ impl Part {
             Self::Tabs => "part:tabs",
             Self::Search => "part:search",
             Self::Jobs => "part:jobs",
+            Self::Chooser => "part:chooser",
             Self::Notices => "part:notices",
         })
     }
@@ -213,6 +216,22 @@ impl Survey {
                 .or(first)
                 .map(Some)
         })?
+    }
+
+    fn next_in_bar(&self, forward: bool) -> Option<usize> {
+        if self.is_typing() {
+            return None;
+        }
+        let bar = Part::ALL.iter().position(|part| *part == Part::Chooser);
+        let mut stops = (0..self.stops.len()).filter(|index| {
+            let stop = &self.stops[*index];
+            stop.part == bar && !stop.field
+        });
+        if forward {
+            stops.next()
+        } else {
+            stops.next_back()
+        }
     }
 
     pub fn towards(&self, arrow: Arrow) -> Option<usize> {
@@ -434,6 +453,14 @@ pub fn step_part<T: Send + 'static>(forward: bool) -> Box<dyn Operation<T>> {
         |survey| survey.next_part(true)
     } else {
         |survey| survey.next_part(false)
+    }))
+}
+
+pub fn step_bar<T: Send + 'static>(forward: bool) -> Box<dyn Operation<T>> {
+    Box::new(Survey::then(if forward {
+        |survey| survey.next_in_bar(true)
+    } else {
+        |survey| survey.next_in_bar(false)
     }))
 }
 

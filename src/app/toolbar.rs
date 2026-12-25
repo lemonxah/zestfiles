@@ -71,11 +71,11 @@ fn appearance(command: Command) -> (&'static str, &'static str) {
 
 impl App {
     pub fn shows_tabs(&self) -> bool {
-        self.tabs.len() > 1 || self.config.interface.always_show_tabs
+        self.chooser.is_none() && (self.tabs.len() > 1 || self.config.interface.always_show_tabs)
     }
 
     pub fn top_height(&self) -> f32 {
-        let toolbar = if self.config.interface.toolbar.is_empty() {
+        let toolbar = if self.toolbar_items().is_empty() {
             0.0
         } else {
             super::TOOLBAR_HEIGHT

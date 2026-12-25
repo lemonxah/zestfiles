@@ -2,6 +2,7 @@
 
 mod archives;
 mod bottom;
+mod chooser;
 mod defaults;
 mod details;
 mod dialogs;
