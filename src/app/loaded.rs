@@ -456,6 +456,9 @@ impl App {
             },
             Loaded::Renamed(pane, result) => match result {
                 Ok((path, change)) => {
+                    if let Change::Moved { from, to } = &change {
+                        self.settle_rename(pane, from, to);
+                    }
                     let moved_on = self.find_pane(pane).is_some_and(|pane| {
                         let old = match &change {
                             Change::Moved { from, .. } => pane.selection.contains(from),

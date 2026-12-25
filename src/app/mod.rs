@@ -4,6 +4,7 @@ pub mod dialog;
 mod dialogs;
 pub mod effect;
 pub mod files;
+pub mod hold;
 pub mod ids;
 pub mod jobs;
 pub mod keys;
@@ -602,6 +603,7 @@ impl App {
             return;
         }
         self.leave_other_addresses();
+        self.release_holds();
         self.refresh_preview();
         let index = self.active.min(self.tabs.len() - 1);
         for pane in &mut self.tabs[index].panes {

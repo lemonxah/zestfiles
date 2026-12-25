@@ -1078,3 +1078,214 @@ fn the_buttons_of_the_filter_are_reached_with_tab() {
     screen.key("enter");
     assert_eq!(screen.app.pane().filter, None);
 }
+
+fn renamed(screen: &Screen) -> Option<String> {
+    let rename = screen.app.pane().rename.as_ref()?;
+    Some(rename.path.file_name()?.to_string_lossy().into_owned())
+}
+
+#[test]
+fn tab_renames_the_next_file_and_the_order_stays() {
+    for mode in [ViewMode::Icons, ViewMode::Compact, ViewMode::Details] {
+        let mut screen = in_view(mode);
+        let id = ids::rename(screen.app.pane().id);
+        screen.select(&["b.txt"]);
+        screen.key("f2");
+        screen.write("y");
+        screen.key("tab");
+        assert_eq!(renamed(&screen).as_deref(), Some("c.txt"), "{mode:?}");
+        assert!(screen.has_focus(&id), "{mode:?}");
+        assert!(screen.path("y.txt").exists());
+        let still = ["a.txt", "y.txt", "c.txt", "d.txt", "e.txt"];
+        assert_eq!(screen.names(), still, "{mode:?}");
+        screen.command(Command::Reload);
+        assert_eq!(screen.names(), still, "{mode:?}");
+        screen.write("x");
+        screen.key("tab");
+        screen.key("tab");
+        assert_eq!(renamed(&screen).as_deref(), Some("e.txt"), "{mode:?}");
+        assert!(screen.path("d.txt").exists());
+        screen.write("0");
+        screen.key("enter");
+        assert_eq!(renamed(&screen), None);
+        let sorted = ["0.txt", "a.txt", "d.txt", "x.txt", "y.txt"];
+        assert_eq!(screen.names(), sorted, "{mode:?}");
+        assert_eq!(screen.selected(), ["0.txt"], "{mode:?}");
+    }
+}
+
+#[test]
+fn shift_tab_renames_the_file_before() {
+    let mut screen = in_view(ViewMode::Details);
+    screen.select(&["b.txt"]);
+    screen.key("f2");
+    screen.write("z");
+    screen.key("shift+tab");
+    assert_eq!(renamed(&screen).as_deref(), Some("a.txt"));
+    screen.key("tab");
+    assert_eq!(renamed(&screen).as_deref(), Some("z.txt"));
+    assert_eq!(screen.app.pane().rename.as_ref().unwrap().text, "z.txt");
+    screen.write("q");
+    screen.key("shift+tab");
+    screen.key("shift+tab");
+    assert_eq!(renamed(&screen), None);
+    assert_eq!(screen.selected(), ["a.txt"]);
+    assert_eq!(
+        screen.names(),
+        ["a.txt", "c.txt", "d.txt", "e.txt", "q.txt"]
+    );
+    for _ in 0..2 {
+        screen.key("ctrl+z");
+    }
+    assert!(screen.path("b.txt").exists());
+}
+
+#[test]
+fn a_taken_name_keeps_the_field_open() {
+    let mut screen = in_view(ViewMode::Details);
+    screen.select(&["b.txt"]);
+    screen.key("f2");
+    for text in ["c", "a/b"] {
+        screen.key("ctrl+a");
+        screen.write(&format!("{text}.txt"));
+        screen.key("tab");
+        assert_eq!(renamed(&screen).as_deref(), Some("b.txt"), "{text}");
+    }
+    assert_eq!(screen.toasts().len(), 2);
+    assert!(screen.toasts()[0].contains("c.txt"));
+    screen.key("escape");
+    assert_eq!(renamed(&screen), None);
+    assert_eq!(read(&screen, "b.txt"), "b.txt");
+    assert_eq!(read(&screen, "c.txt"), "c.txt");
+}
+
+#[test]
+fn escape_after_tab_sorts_the_files_again() {
+    let mut screen = in_view(ViewMode::Details);
+    screen.select(&["a.txt"]);
+    screen.key("f2");
+    screen.write("z");
+    screen.key("tab");
+    assert_eq!(screen.names()[0], "z.txt");
+    screen.key("escape");
+    assert_eq!(
+        screen.names(),
+        ["b.txt", "c.txt", "d.txt", "e.txt", "z.txt"]
+    );
+    assert_eq!(screen.selected(), ["b.txt"]);
+}
+
+#[test]
+fn files_that_no_longer_match_the_filter_stay_until_renaming_ends() {
+    let mut screen = Screen::with(plain(), |home| {
+        for name in ["old 1.txt", "old 2.txt", "old 3.txt", "x.txt"] {
+            write(home.join(name), name);
+        }
+    });
+    screen.key("ctrl+i");
+    screen.write("old");
+    screen.key("down");
+    for name in ["one", "two"] {
+        if renamed(&screen).is_none() {
+            screen.key("f2");
+        }
+        screen.write(name);
+        screen.key("tab");
+    }
+    assert_eq!(renamed(&screen).as_deref(), Some("old 3.txt"));
+    assert_eq!(screen.names(), ["one.txt", "two.txt", "old 3.txt"]);
+    screen.key("escape");
+    assert_eq!(screen.names(), ["old 3.txt"]);
+}
+
+#[test]
+fn files_found_by_a_search_are_renamed_in_turn() {
+    let mut screen = Screen::with(plain(), |home| {
+        for name in ["one/old 1.txt", "two/old 2.txt", "three/old 3.txt"] {
+            write(home.join(name), name);
+        }
+    });
+    screen.key("ctrl+f");
+    screen.write("old");
+    screen.wait("the results", |app| app.pane().len() == 3);
+    screen.key("down");
+    let order = screen.names();
+    screen.key("f2");
+    screen.write("new old");
+    screen.key("tab");
+    assert_eq!(renamed(&screen).as_ref(), Some(&order[1]));
+    assert_eq!(screen.names()[1..], order[1..]);
+    screen.write("new old again");
+    screen.key("tab");
+    assert_eq!(renamed(&screen).as_ref(), Some(&order[2]));
+    screen.key("escape");
+    screen.wait("the results", |app| {
+        app.pane()
+            .search
+            .as_ref()
+            .is_some_and(|search| !search.running)
+            && app.pane().len() == 3
+    });
+    assert!(screen.names().contains(&"new old.txt".to_string()));
+}
+
+#[test]
+fn arrows_do_not_leave_a_file_that_is_renamed() {
+    let mut screen = in_view(ViewMode::Details);
+    screen.select(&["b.txt"]);
+    screen.key("f2");
+    screen.key("down");
+    screen.write("w");
+    screen.key("enter");
+    assert!(screen.path("w.txt").exists());
+    assert_eq!(screen.selected(), ["w.txt"]);
+}
+
+#[test]
+fn tabs_are_reached_by_number() {
+    let mut screen = Screen::new();
+    for folder in ["Documents", "Music", "Pictures"] {
+        screen.command(Command::NewTab);
+        screen.go(screen.path(folder));
+    }
+    for (key, folder) in [
+        ("alt+2", "Documents"),
+        ("alt+4", "Pictures"),
+        ("alt+3", "Music"),
+    ] {
+        screen.key(key);
+        assert_eq!(shown_folder(&screen), screen.path(folder), "{key}");
+    }
+    screen.key("alt+9");
+    assert_eq!(shown_folder(&screen), screen.path("Music"));
+    screen.key("alt+1");
+    assert_eq!(shown_folder(&screen), screen.home());
+}
+
+#[test]
+fn a_tab_is_moved_by_key() {
+    let mut screen = Screen::new();
+    for folder in ["Documents", "Music"] {
+        screen.command(Command::NewTab);
+        screen.go(screen.path(folder));
+    }
+    let titles = |screen: &Screen| -> Vec<String> {
+        screen
+            .app
+            .tabs
+            .iter()
+            .map(|tab| tab.pane().location().title(&screen.app.env.home))
+            .collect()
+    };
+    let before = titles(&screen);
+    screen.key("ctrl+shift+pagedown");
+    assert_eq!(titles(&screen), before);
+    screen.key("ctrl+shift+pageup");
+    assert_eq!(titles(&screen), [&*before[0], &*before[2], &*before[1]]);
+    assert_eq!(shown_folder(&screen), screen.path("Music"));
+    screen.key("ctrl+shift+pageup");
+    screen.key("ctrl+shift+pageup");
+    assert_eq!(titles(&screen), [&*before[2], &*before[0], &*before[1]]);
+    screen.key("ctrl+shift+pagedown");
+    assert_eq!(titles(&screen), [&*before[0], &*before[2], &*before[1]]);
+}

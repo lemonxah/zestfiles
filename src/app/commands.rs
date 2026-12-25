@@ -532,6 +532,15 @@ impl App {
             }
             return;
         }
+        if self.pane().rename.is_some() {
+            if *key == Key::Named(Named::Tab) && !modifiers.control() {
+                self.rename_beside(!modifiers.shift());
+                return;
+            }
+            if keys::motion(key).is_some() {
+                return;
+            }
+        }
         let now = Instant::now();
         let typing = self.pane().is_typing(now)
             && !modifiers.control()

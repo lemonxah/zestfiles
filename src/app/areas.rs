@@ -82,7 +82,10 @@ impl App {
     }
 
     pub(super) fn step_area(&mut self, forward: bool) {
-        self.pane_mut().location_edit = None;
+        let pane = self.pane_mut();
+        pane.location_edit = None;
+        let id = pane.id;
+        self.commit_rename(id);
         self.effects.push(Effect::FocusArea(forward));
     }
 

@@ -1,3 +1,4 @@
+use crate::app::hold::Hold;
 use crate::app::layout::{Geometry, cell_size, with_details};
 use crate::app::message::{Generation, PaneId};
 use iced::{Point, Rectangle, Size};
@@ -142,6 +143,7 @@ pub struct Pane {
     pub search: Option<SearchState>,
     pub location_edit: Option<LocationEdit>,
     pub rename: Option<InlineRename>,
+    pub hold: Option<Hold>,
     pub trashed: HashMap<PathBuf, TrashItem>,
     pub usage: Option<Usage>,
     pub writable: bool,
@@ -181,6 +183,7 @@ impl Pane {
             search: None,
             location_edit: None,
             rename: None,
+            hold: None,
             trashed: HashMap::new(),
             usage: None,
             writable: false,
@@ -277,6 +280,9 @@ impl Pane {
             self.group,
             SystemTime::now(),
         );
+        if let Some(hold) = &self.hold {
+            self.arrangement = hold.apply(&self.entries, &self.arrangement);
+        }
         self.hovered = None;
         let order: Vec<&Path> = self
             .arrangement
