@@ -363,21 +363,17 @@ fn an_existing_file_is_replaced_only_after_a_question() {
 
 #[test]
 fn an_answer_to_an_older_name_is_ignored() {
-    let mut screen = choosing(saving("first.txt"));
-    screen.hasty = true;
-    screen.impatient = true;
+    let mut screen = choosing(saving("alpha.txt"));
     screen.send(Message::Chooser(ChooserMessage::Accept));
-    let asked: Vec<u64> = screen
-        .performed
-        .iter()
-        .filter_map(|effect| match effect {
-            Effect::CheckChoice(number, _) => Some(*number),
-            _ => None,
-        })
-        .collect();
-    let old = *asked.last().expect("a check of the name");
+    assert!(asks_to_replace(&screen.app));
+    let checks = screen.performed.iter().filter_map(|effect| match effect {
+        Effect::CheckChoice(number, _) => Some(*number),
+        _ => None,
+    });
+    let old = checks.last().expect("a check of the name");
+    screen.key("escape");
     screen.send(Message::Chooser(ChooserMessage::Name("second.txt".into())));
-    let first = screen.path("first.txt");
+    let first = screen.path("alpha.txt");
     screen.send(Message::Chooser(ChooserMessage::Checked(
         old,
         Reply::Ready(vec![first]),
@@ -385,8 +381,6 @@ fn an_answer_to_an_older_name_is_ignored() {
     assert!(!screen.exited);
     assert!(screen.app.chooser.as_ref().unwrap().outcome.is_none());
     screen.send(Message::Chooser(ChooserMessage::Accept));
-    screen.impatient = false;
-    screen.settle();
     assert_eq!(chosen(&screen), [screen.path("second.txt")]);
 }
 
