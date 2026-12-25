@@ -1,8 +1,9 @@
 use crate::app::menu::{Menu, MenuMessage};
-use crate::app::message::Message;
+use crate::app::message::{Message, PaneMessage};
 use crate::app::toolbar::{Tool, commands};
-use crate::app::{App, TOOLBAR_HEIGHT, ids};
+use crate::app::{App, TOOLBAR_HEIGHT, ids, pane_message};
 use crate::ui::anchor::anchor;
+use crate::ui::hold::hold;
 use crate::ui::kit::{
     Element, Look, button_style, fade, filled, hint, nothing, symbol, symbol_button,
 };
@@ -145,9 +146,9 @@ fn bar<'a>(app: &'a App, items: &[ToolbarItem], width: f32) -> Element<'a> {
                     .into()
             }
             ToolbarItem::Menu => spaced(menu_button(app, plan.labels)),
-            _ => spaced(row(commands(*item).iter().map(|command| {
-                tool_button(app.style, app.tool(*command), plan.labels)
-            }))),
+            _ => spaced(row(commands(*item)
+                .iter()
+                .map(|command| tool_button(app, app.tool(*command), plan.labels)))),
         });
     }
     children.extend(more);
@@ -218,7 +219,10 @@ fn face<'a>(
         .into()
 }
 
-fn tool_button<'a>(style: Style, tool: Tool, labelled: bool) -> Element<'a> {
+fn tool_button(app: &App, tool: Tool, labelled: bool) -> Element<'_> {
+    let style = app.style;
+    let pane = app.pane().id;
+    let places = tool.message.is_some() && matches!(tool.command, Command::Back | Command::Forward);
     let Tool {
         command,
         symbol,
@@ -228,6 +232,16 @@ fn tool_button<'a>(style: Style, tool: Tool, labelled: bool) -> Element<'a> {
         message,
     } = tool;
     let content = face(style, symbol, label, labelled, on, message);
+    let content = if places {
+        hold(content, move |bounds| {
+            let forward = command == Command::Forward;
+            let point = below(bounds);
+            pane_message(pane, PaneMessage::HistoryMenu { forward, point })
+        })
+        .into()
+    } else {
+        content
+    };
     container(named(style, content, &title))
         .id(ids::tool(command))
         .into()

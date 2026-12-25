@@ -9,6 +9,7 @@ mod navigation;
 mod operations;
 mod pictures;
 mod reload;
+mod search;
 mod settings;
 mod sidebar;
 mod start;

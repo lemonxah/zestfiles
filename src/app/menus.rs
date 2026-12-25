@@ -83,7 +83,7 @@ impl MenuEntry {
         self
     }
 
-    fn dangerous(mut self) -> Self {
+    pub(super) fn dangerous(mut self) -> Self {
         if let Self::Item { danger, .. } = &mut self {
             *danger = true;
         }
@@ -122,7 +122,7 @@ pub fn command_icon(command: Command) -> &'static str {
         | Command::ExtractTo
         | Command::Compress => "package-x-generic",
         Command::Properties => "document-properties",
-        Command::AddBookmark => "bookmark-new",
+        Command::AddBookmark | Command::SaveSearch => "bookmark-new",
         Command::Preferences => "preferences-system",
         Command::ConnectServer => "network-server",
         Command::SplitView => "view-split-left-right",
@@ -218,8 +218,11 @@ impl App {
             MenuEntry::Separator,
         ];
         entries.extend(self.action_entries(&[]));
+        entries.push(MenuEntry::Separator);
+        if pane.is_asking() {
+            entries.push(self.entry_for(Command::SaveSearch));
+        }
         entries.extend([
-            MenuEntry::Separator,
             self.entry_for(Command::AddBookmark).when(in_folder),
             self.entry_for(Command::Properties).when(in_folder),
         ]);
@@ -231,7 +234,7 @@ impl App {
         let one = selected.len() == 1;
         let folders = selected.iter().all(|entry| entry.is_dir());
         let files = selected.iter().all(|entry| !entry.is_dir());
-        let writable = pane.writable && pane.folder().is_some();
+        let writable = pane.changes_items();
         let mut entries = vec![self.entry_for(Command::Open)];
         if folders {
             entries.push(self.entry_for(Command::OpenInNewTab));
@@ -817,6 +820,7 @@ impl App {
                 ));
             }
             SidebarItem::Tag(_) => {}
+            SidebarItem::Search(search) => return self.search_menu(search, open),
             SidebarItem::Folder(folder) => {
                 let uri = places::Bookmark::for_path(folder).uri;
                 let known = self.sidebar.bookmarks.iter().any(|known| known.uri == uri);

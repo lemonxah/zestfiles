@@ -3,6 +3,7 @@ pub mod dialog;
 mod dialogs;
 pub mod effect;
 pub mod files;
+pub mod finder;
 pub mod ids;
 pub mod jobs;
 pub mod keys;
@@ -15,9 +16,12 @@ pub mod pane;
 pub mod panels;
 pub mod panes;
 pub mod pointer;
+mod results;
+mod seeker;
 mod sidebar;
 mod tabs;
 pub mod toolbar;
+mod visited;
 
 use crate::ui::icons::Icons;
 use crate::ui::style::Style;
@@ -43,6 +47,7 @@ use zestfiles_core::nav::{self, Input, Location};
 use zestfiles_core::network::{Host, Share, Support};
 use zestfiles_core::places::{Bookmark, Place};
 use zestfiles_core::preview::Preview;
+use zestfiles_core::search::SavedSearch;
 use zestfiles_core::session::{SavedTab, Session};
 use zestfiles_core::theme::Theme;
 use zestfiles_core::undo::Journal;
@@ -117,6 +122,8 @@ pub struct Sidebar {
     pub places: Vec<Place>,
     pub bookmarks: Vec<Bookmark>,
     pub bookmarks_problem: Option<String>,
+    pub searches: Vec<SavedSearch>,
+    pub searches_problem: Option<String>,
     pub trash_empty: bool,
     pub trash_items: Option<usize>,
     pub devices: Vec<(Device, Option<Usage>)>,
@@ -246,6 +253,7 @@ impl App {
         self.effects.extend([
             Effect::LoadIcons(self.config.appearance.icon_theme.clone()),
             Effect::LoadApps,
+            Effect::LoadSearches,
             Effect::LoadPlaces,
             Effect::LoadDevices,
             Effect::LoadShares,
@@ -470,6 +478,7 @@ impl App {
             Message::Focused(focused) => {
                 self.focused = focused;
                 if focused {
+                    self.recheck_results();
                     self.effects.extend([
                         Effect::LoadPlaces,
                         Effect::LoadDevices,
@@ -790,6 +799,9 @@ impl App {
             })
             .collect();
         paths.extend(self.sidebar.tree_open.iter().cloned());
+        for pane in self.tabs.iter().flat_map(|tab| &tab.panes) {
+            paths.extend(pane.result_folders().into_iter().map(Path::to_path_buf));
+        }
         paths.extend(self.config_paths());
         if self.env.system {
             paths.extend(zestfiles_core::icons::watch_paths(self.icons.name()));
@@ -807,6 +819,7 @@ impl App {
                 .themes
                 .join(format!("{}.toml", self.config.appearance.theme)),
             self.env.bookmarks_file.clone(),
+            self.env.searches_file(),
         ];
         paths.extend(
             self.env
@@ -832,6 +845,11 @@ impl App {
             SidebarItem::Host(_) => false,
             SidebarItem::Tag(tag) => *current == Location::Tag(tag.clone()),
             SidebarItem::Folder(folder) => current.path() == Some(folder),
+            SidebarItem::Search(search) => self
+                .pane()
+                .search
+                .as_ref()
+                .is_some_and(|shown| shown.saved.as_ref() == Some(&search.name)),
         }
     }
 }

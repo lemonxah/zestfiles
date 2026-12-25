@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::path::Path;
 use zestfiles_core::Entry;
 use zestfiles_core::nav::Location;
+use zestfiles_core::search::Scope;
 
 fn stand_in(letter: char) -> Option<char> {
     match letter {
@@ -50,7 +51,12 @@ pub fn folder(app: &App, pane: &Pane, entry: &Entry) -> String {
     let Some(parent) = entry.path.parent() else {
         return String::new();
     };
-    match pane.folder().map(|root| parent.strip_prefix(root)) {
+    let root = match pane.search.as_ref().map(|search| search.scope) {
+        Some(Scope::Home) => Some(app.env.home.as_path()),
+        Some(Scope::Everywhere) => None,
+        _ => pane.folder(),
+    };
+    match root.map(|root| parent.strip_prefix(root)) {
         Some(Ok(rest)) if rest.as_os_str().is_empty() => {
             plain(&Location::Path(parent.to_path_buf()).title(&app.env.home)).into_owned()
         }
@@ -61,5 +67,8 @@ pub fn folder(app: &App, pane: &Pane, entry: &Entry) -> String {
 
 pub fn matching_line(pane: &Pane, entry: &Entry) -> Option<String> {
     let (number, text) = pane.lines.get(&entry.path)?;
+    if *number == 0 {
+        return Some(plain(text.trim()).into_owned());
+    }
     Some(format!("{number}: {}", plain(text.trim())))
 }

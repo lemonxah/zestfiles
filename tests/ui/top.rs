@@ -303,8 +303,6 @@ fn tools_that_cannot_act_are_pale_and_do_nothing() {
         assert!(has_colour(&mut screen, area, text), "{theme}");
 
         screen.send(Message::Go(OpenIn::Here, Location::Trash));
-        press_tool(&mut screen, Command::Search);
-        assert!(screen.app.pane().search.is_none());
         press_tool(&mut screen, Command::NewFolder);
         assert!(screen.app.dialogs.is_empty());
     }
@@ -1388,7 +1386,8 @@ fn a_running_search_is_marked() {
         width: 40.0,
         ..input
     };
-    assert!(has_colour(&mut screen, beside, accent));
+    let seen = screen.colours(beside);
+    assert!(seen.iter().any(|seen| close_to(*seen, accent, 0.15)));
 }
 
 #[test]

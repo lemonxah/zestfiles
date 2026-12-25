@@ -23,6 +23,7 @@ use zestfiles::ui;
 use zestfiles_core::config::Config;
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
+use zestfiles_core::search::Tools;
 use zestfiles_core::session::Session;
 use zestfiles_core::thumbs::Thumbnailer;
 use zestfiles_core::trash::Trash;
@@ -87,6 +88,13 @@ pub fn test_env(root: &Path) -> Env {
             cache: root.join("cache/thumbnails"),
             programs: Vec::new(),
         }),
+        search: Tools {
+            mountinfo: root.join("mountinfo"),
+            plocate: Some(root.join("bin/plocate")),
+            database: root.join("bin/index"),
+            pdftotext: Some(root.join("bin/pdftotext")),
+            ..Tools::bare()
+        },
         system: false,
         clipboard: Arc::new(Mutex::new(None)),
         home,

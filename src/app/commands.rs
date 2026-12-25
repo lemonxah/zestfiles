@@ -65,6 +65,7 @@ impl App {
             Command::Reload => self.reload_all(),
             Command::EditLocation => self.edit_location(),
             Command::Search => self.open_search(),
+            Command::SaveSearch => self.save_search(),
             Command::Filter => self.open_filter(),
             Command::NewTab => {
                 let location = self.pane().location().clone();

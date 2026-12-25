@@ -1,4 +1,5 @@
 use crate::app::dialog::DialogMessage;
+use crate::app::finder::FinderMessage;
 use crate::app::menu::MenuMessage;
 use crate::app::pane::SearchForm;
 use crate::ui::pointer::Pointer;
@@ -18,7 +19,7 @@ use zestfiles_core::network::{Host, Share, Support};
 use zestfiles_core::ops::{Conflict, Decision, OnFailure};
 use zestfiles_core::places::Bookmark;
 use zestfiles_core::preview::Preview;
-use zestfiles_core::search::{Hit, Query};
+use zestfiles_core::search::{Hit, Outcome, Query, SavedSearch};
 use zestfiles_core::theme::Theme;
 use zestfiles_core::trash::TrashItem;
 use zestfiles_core::undo::{Change, Record};
@@ -160,7 +161,10 @@ pub enum PaneMessage {
     SearchReset,
     SearchClosed,
     SearchHits(Generation, Vec<Hit>),
-    SearchDone(Generation, Result<usize, Failure>),
+    SearchDone(Generation, Result<Outcome, Failure>),
+    Finder(FinderMessage),
+    HistoryMenu { forward: bool, point: Point },
+    HistoryJump(isize),
 }
 
 #[derive(Clone, Debug)]
@@ -184,6 +188,7 @@ pub enum SidebarItem {
     Host(Host),
     Tag(String),
     Folder(PathBuf),
+    Search(Box<SavedSearch>),
 }
 
 #[derive(Clone, Debug)]
@@ -198,6 +203,8 @@ pub enum SidebarMessage {
     RemoveBookmark(String),
     RenameBookmark(String),
     MoveBookmark { uri: String, by: i32 },
+    RenameSearch(String),
+    RemoveSearch(String),
     Mount(Box<Device>),
     Unmount(Box<Device>),
     Eject(Box<Device>),
@@ -304,6 +311,7 @@ pub enum Loaded {
         trash_empty: bool,
     },
     MissingPlaces(HashSet<PathBuf>),
+    Searches(Result<Vec<SavedSearch>, Failure>),
     Devices(Vec<(Device, Option<Usage>)>),
     Shares(Vec<Share>),
     Settled(PathBuf),

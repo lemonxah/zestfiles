@@ -95,7 +95,6 @@ impl App {
             Command::Back => !pane.history.past().is_empty(),
             Command::Forward => !pane.history.future().is_empty(),
             Command::Up => pane.location().parent().is_some(),
-            Command::Search => pane.folder().is_some(),
             Command::NewFolder => pane.accepts_files(),
             Command::Undo => self.journal.undo_label().is_some(),
             _ => true,

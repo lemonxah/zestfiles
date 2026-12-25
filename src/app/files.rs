@@ -170,7 +170,7 @@ impl App {
             self.toast(ToastKind::Error, "Files cannot be added here");
             return None;
         };
-        if !pane.writable {
+        if !pane.writable && !pane.searches_elsewhere() {
             self.toast(
                 ToastKind::Error,
                 format!("{} is read-only", folder.display()),

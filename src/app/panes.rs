@@ -1,13 +1,12 @@
 use super::effect::Effect;
 use super::menu::Menu;
 use super::message::{Message, OpenIn, PaneId, PaneMessage};
-use super::pane::{LocationEdit, SearchForm, SearchState, Status, default_zoom, zoom_step};
+use super::pane::{LocationEdit, SearchForm, Status, default_zoom, zoom_step};
 use super::{App, Drag, ToastKind, ids};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use zestfiles_core::Control;
 use zestfiles_core::config::{ColumnWidth, ViewMode};
-use zestfiles_core::format::parse_size;
 use zestfiles_core::nav::{Input, Location, parse_input};
 use zestfiles_core::search::Query;
 use zestfiles_core::session::FolderView;
@@ -17,6 +16,7 @@ impl App {
     pub fn load(&mut self, id: PaneId) {
         self.follow_in_tree();
         let watch = self.watched();
+        let area = self.find_pane(id).and_then(|pane| self.search_area(pane));
         let Some(pane) = self.find_pane_mut(id) else {
             return;
         };
@@ -27,18 +27,15 @@ impl App {
             pane.status = Status::Loading;
         }
         let effect = match &mut pane.search {
-            Some(search) if !search.query.text.is_empty() || filters(&search.query) => {
-                let root = match pane.history.current() {
-                    Location::Path(path) => path.clone(),
-                    _ => return,
+            Some(search) if search.is_asking() => {
+                let Some(area) = area else {
+                    return;
                 };
-                search.running = true;
-                search.found = 0;
-                search.problem = None;
+                search.begin();
                 Effect::Search {
                     pane: id,
                     generation: pane.generation,
-                    root,
+                    area,
                     query: Box::new(search.query.clone()),
                     control: pane.control.clone(),
                     delay: Duration::from_millis(250),
@@ -76,7 +73,7 @@ impl App {
         self.arrive(id, came_from);
     }
 
-    fn leave(&mut self, id: PaneId) {
+    pub(super) fn leave(&mut self, id: PaneId) {
         if let Some(pane) = self.find_pane_mut(id) {
             let at = (pane.offset, pane.selection.cursor().map(Path::to_path_buf));
             let location = pane.location().clone();
@@ -84,7 +81,7 @@ impl App {
         }
     }
 
-    fn arrive(&mut self, id: PaneId, select: Option<PathBuf>) {
+    pub(super) fn arrive(&mut self, id: PaneId, select: Option<PathBuf>) {
         let config = self.config.clone();
         let session = std::mem::take(&mut self.session);
         if let Some(pane) = self.find_pane_mut(id) {
@@ -185,6 +182,7 @@ impl App {
             .iter()
             .flat_map(|tab| &tab.panes)
             .filter(|pane| match pane.location() {
+                _ if pane.is_asking() => false,
                 Location::Path(path) => folders.iter().any(|folder| folder == path),
                 _ => true,
             })
@@ -325,22 +323,6 @@ impl App {
                 pane.location_edit = None;
             }
         }
-    }
-
-    pub fn open_search(&mut self) {
-        let hidden = self.config.view.show_hidden;
-        let pane = self.pane_mut();
-        if pane.folder().is_none() {
-            return;
-        }
-        if pane.search.is_none() {
-            let mut search = SearchState::default();
-            search.query.recursive = true;
-            search.query.hidden = hidden;
-            pane.search = Some(search);
-        }
-        let id = ids::search(pane.id);
-        self.effects.push(Effect::Focus(id));
     }
 
     pub fn open_filter(&mut self) {
@@ -589,14 +571,10 @@ impl App {
             }
             PaneMessage::SearchEdited(query) => {
                 if let Some(pane) = self.find_pane_mut(id) {
-                    let searches = |query: &Query| !query.text.is_empty() || filters(query);
                     let before = pane.search.take().unwrap_or_default();
-                    let load = searches(&query) || searches(&before.query);
-                    pane.search = Some(SearchState {
-                        query: *query,
-                        form: before.form,
-                        ..SearchState::default()
-                    });
+                    let next = before.with(*query);
+                    let load = next.is_asking() || before.is_asking();
+                    pane.search = Some(next);
                     if load {
                         self.load(id);
                     }
@@ -608,11 +586,9 @@ impl App {
                     return;
                 };
                 let mut query = search.query.clone();
-                query.min_size = parse_size(&form.least);
-                query.max_size = parse_size(&form.most);
-                if form.period != search.form.period {
-                    (query.modified_after, query.modified_before) =
-                        form.period.limits(SystemTime::now());
+                form.apply_sizes(&mut query);
+                if !form.same_times(&search.form) {
+                    (query.modified_after, query.modified_before) = form.times(SystemTime::now());
                 }
                 search.form = *form;
                 if query != search.query {
@@ -628,6 +604,7 @@ impl App {
                     };
                     let query = Query {
                         text: search.query.text.clone(),
+                        name: search.query.name.clone(),
                         contents: search.query.contents,
                         recursive: search.query.recursive,
                         hidden,
@@ -636,17 +613,13 @@ impl App {
                     self.pane_message(id, PaneMessage::SearchEdited(Box::new(query)));
                 }
             }
-            PaneMessage::SearchClosed => {
-                if let Some(pane) = self.find_pane_mut(id)
-                    && pane.search.take().is_some()
-                {
-                    pane.lines.clear();
-                    pane.entries.clear();
-                    pane.arrange(&config);
-                    pane.status = Status::Loading;
-                    self.load(id);
-                }
+            PaneMessage::SearchClosed => self.close_search(id),
+            PaneMessage::Finder(message) => self.finder_message(id, message),
+            PaneMessage::HistoryMenu { forward, point } => {
+                self.focus_pane(id);
+                self.open_history(forward, point);
             }
+            PaneMessage::HistoryJump(by) => self.jump_in_history(id, by),
             PaneMessage::SearchHits(generation, hits) => {
                 if let Some(pane) = self.current(id, generation) {
                     let first = pane.search.as_ref().is_some_and(|search| search.found == 0);
@@ -680,15 +653,20 @@ impl App {
                             pane.entries.clear();
                             pane.lines.clear();
                         }
-                        search.problem = result.err().map(|failure| failure.text);
+                        match result {
+                            Ok(outcome) => search.outcome = outcome,
+                            Err(failure) => search.problem = Some(failure.text),
+                        }
                     }
                     pane.arrange(&config);
+                    self.recheck_waiting(id);
+                    self.effects.push(Effect::Watch(self.watched()));
                 }
             }
         }
     }
 
-    fn current(
+    pub(super) fn current(
         &mut self,
         id: PaneId,
         generation: super::message::Generation,
@@ -791,9 +769,5 @@ impl App {
 }
 
 pub fn filters(query: &Query) -> bool {
-    query.kind != Default::default()
-        || query.min_size.is_some()
-        || query.max_size.is_some()
-        || query.modified_after.is_some()
-        || query.modified_before.is_some()
+    query.has_filters()
 }

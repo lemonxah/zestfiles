@@ -51,6 +51,7 @@ commands! {
     Reload "reload" "Reload" ["F5", "Ctrl+R"],
     EditLocation "edit-location" "Edit location" ["Ctrl+L", "Alt+D"],
     Search "search" "Search" ["Ctrl+F"],
+    SaveSearch "save-search" "Save this search" [],
     Filter "filter" "Filter" ["Ctrl+I", "/"],
     NewTab "new-tab" "New tab" ["Ctrl+T"],
     CloseTab "close-tab" "Close tab" ["Ctrl+W"],

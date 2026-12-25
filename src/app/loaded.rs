@@ -2,6 +2,7 @@ use super::dialog::{Connect, Dialog, DialogMessage, Password, PasswordFor};
 use super::effect::{DISKS, Effect, JobSpec, MOUNTS};
 use super::jobs::Job;
 use super::message::{Failure, FailureKind, JobDone, Loaded, Message, PaneId};
+use super::pane::Pane;
 use super::{App, Thumb, ToastKind, ids};
 use crate::ui::icons::Icons;
 use crate::ui::style::Style;
@@ -59,6 +60,7 @@ impl App {
 
     pub(super) fn job_done(&mut self, job: Job, done: JobDone) {
         let mut folders = touched(&done.changes);
+        self.results_of_job(&job.spec, &done);
         match &job.spec {
             JobSpec::Transfer {
                 sources, folder, ..
@@ -210,6 +212,8 @@ impl App {
                     .push(Effect::LoadTheme(self.config.appearance.theme.clone()));
             } else if *path == self.env.bookmarks_file {
                 self.effects.push(Effect::LoadPlaces);
+            } else if *path == self.env.searches_file() {
+                self.effects.push(Effect::LoadSearches);
             } else if path.as_path() == Path::new(MOUNTS) || path.starts_with(DISKS) {
                 self.effects
                     .extend([Effect::LoadPlaces, Effect::LoadDevices, Effect::LoadShares]);
@@ -232,6 +236,7 @@ impl App {
         if folders.is_empty() {
             return;
         }
+        self.results_touched(paths);
         if self
             .sidebar
             .bookmarks
@@ -246,7 +251,7 @@ impl App {
             .iter()
             .flat_map(|tab| &tab.panes)
             .filter(|pane| match pane.location() {
-                Location::Path(path) => pane.search.is_none() && folders.contains(path),
+                Location::Path(path) => !pane.is_asking() && folders.contains(path),
                 Location::Trash => folders
                     .iter()
                     .any(|folder| trash.iter().any(|trash| folder.starts_with(trash))),
@@ -323,6 +328,7 @@ impl App {
                 self.sidebar.trash_empty = trash_empty;
             }
             Loaded::MissingPlaces(missing) => self.sidebar.missing = missing,
+            Loaded::Searches(searches) => self.searches_loaded(searches),
             Loaded::Devices(devices) => self.sidebar.devices = devices,
             Loaded::Shares(shares) => self.sidebar.shares = shares,
             Loaded::Hosts(hosts) => {
@@ -427,6 +433,7 @@ impl App {
             }
             Loaded::Created { pane, result, .. } => match result {
                 Ok((path, change)) => {
+                    self.results_changed(std::slice::from_ref(&change), &[]);
                     self.record(format!("create “{}”", display_name(&path)), vec![change]);
                     if let Some(waiting) = self.waiting_new() {
                         self.dialogs.remove(waiting);
@@ -456,6 +463,7 @@ impl App {
             },
             Loaded::Renamed(pane, result) => match result {
                 Ok((path, change)) => {
+                    self.results_changed(std::slice::from_ref(&change), &[]);
                     let moved_on = self.find_pane(pane).is_some_and(|pane| {
                         let old = match &change {
                             Change::Moved { from, .. } => pane.selection.contains(from),
@@ -484,6 +492,7 @@ impl App {
                         })
                         .collect();
                     let label = format!("rename {}", count(targets.len(), "item", "items"));
+                    self.results_changed(&changes, &[]);
                     self.record(label, changes);
                     self.reload_showing(&folders, &targets);
                 }
@@ -502,6 +511,17 @@ impl App {
     }
 
     fn show_new(&mut self, pane: PaneId, path: &Path) {
+        if self.find_pane(pane).is_some_and(Pane::is_asking) {
+            self.reload_showing(
+                &path
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .into_iter()
+                    .collect::<Vec<_>>(),
+                &[],
+            );
+            return;
+        }
         if let Some(pane) = self.find_pane_mut(pane) {
             pane.select_after = vec![path.to_path_buf()];
         }

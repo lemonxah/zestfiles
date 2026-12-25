@@ -165,3 +165,27 @@ fn hex(start: &str, path: &Path) -> String {
             text
         })
 }
+
+pub fn scope(pane: PaneId) -> Id {
+    Id::from(format!("scope:{pane}"))
+}
+
+pub fn save_search(pane: PaneId) -> Id {
+    Id::from(format!("save-search:{pane}"))
+}
+
+pub fn file_name(pane: PaneId) -> Id {
+    Id::from(format!("file-name:{pane}"))
+}
+
+pub fn endings(pane: PaneId) -> Id {
+    Id::from(format!("endings:{pane}"))
+}
+
+pub fn first_date(pane: PaneId) -> Id {
+    Id::from(format!("first-date:{pane}"))
+}
+
+pub fn last_date(pane: PaneId) -> Id {
+    Id::from(format!("last-date:{pane}"))
+}

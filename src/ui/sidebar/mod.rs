@@ -4,6 +4,7 @@ pub mod ids;
 mod item;
 mod network;
 mod places;
+mod searches;
 
 mod short;
 mod spinner;
@@ -53,7 +54,19 @@ fn view_section<'a>(app: &'a App, section: Section, follow: Option<&Path>) -> El
     let rows = if open {
         match section {
             Section::Places => places::places(app, follow),
-            Section::Bookmarks => places::bookmarks(app),
+            Section::Bookmarks if app.sidebar.bookmarks.is_empty() => {
+                let found: Vec<_> = searches::searches(app).collect();
+                if found.is_empty() {
+                    places::bookmarks(app)
+                } else {
+                    found
+                }
+            }
+            Section::Bookmarks => {
+                let mut rows = places::bookmarks(app);
+                rows.extend(searches::searches(app));
+                rows
+            }
             Section::Devices => devices::devices(app),
             Section::Network => network::network(app),
             Section::Tags => tags::tags(app),

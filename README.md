@@ -10,7 +10,8 @@ A file browser for Wayland, written in Rust with iced. The interface is small, s
 - Copy, move, link, duplicate and delete, with progress, pause, conflict questions, undo and redo
 - Trash shared with other programs, on every disk, with restore
 - Archives: look inside, extract, and create zip, 7z and tar files
-- Search by name or contents, with regular expressions and filters for type, size and date
+- Search by name and contents in a folder, the home folder or all local disks, with regular expressions and filters for type, name ending, size and date
+- Search in the text of PDF and office files, and saved searches in the sidebar
 - Renaming many files at once: replace text, insert, remove, number, date, change case and templates
 - Drag and drop, and a clipboard shared with other programs
 - Drives: mount, unmount, eject and unlock encrypted disks
@@ -59,6 +60,8 @@ zestfiles starts other programs for some tasks. Without them only that task is m
 | `gio` | glib2, gvfs | libglib2.0-bin, gvfs | Network addresses and phones |
 | `udisksctl`, `lsblk` | udisks2, util-linux | udisks2, util-linux | Drives |
 | `pdftoppm`, `pdfinfo` | poppler | poppler-utils | Thumbnails and details of PDF files |
+| `pdftotext` | poppler | poppler-utils | Searching in PDF files |
+| `plocate` | plocate | plocate | Faster searches for names on all disks |
 | `rsvg-convert` | librsvg | librsvg2-bin | Thumbnails of SVG files |
 | `ffprobe` | ffmpeg | ffmpeg | Details of audio and video |
 | `git` | git | git | Git status |
@@ -101,8 +104,30 @@ The location bar takes the same locations. `Ctrl+L` starts editing it, and it co
 | `Ctrl` click, `Shift` click | Add one item, add everything up to the item |
 | `Ctrl` and wheel | Zoom |
 | Back and forward buttons | Back and forward |
+| Right click or long press on Back or Forward in the toolbar | List of the visited places. A click opens one and keeps the others |
 
 Dropping files moves them on the same disk and copies them to another disk or the network. Hold `Shift` to move, `Ctrl` to copy, and `Ctrl+Shift` or `Alt` to link. With `ask-on-drop = true`, a menu asks when no key is held.
+
+### Search
+
+`Ctrl+F` opens the search bar. The results are shown while you type.
+
+| Item | What it does |
+| --- | --- |
+| Text | All words must be in the name. `*`, `?`, `[abc]` and `{a,b}` match whole names |
+| "This folder", "Home", "Everywhere" | Where to search. "Everywhere" means all mounted local disks. Without a folder, as in Recent or Trash, the search starts with "Home" |
+| "Contents" | Search for lines with all words in text, PDF and office files (docx, xlsx, pptx, odt, ods, odp). A second field limits the names |
+| "Subfolders" | Search below the folder too |
+| "Filters" | Match case, regular expression, hidden files, kind, time of change and size |
+| "Name endings" in Kind | Own list of endings, such as `jpg, png, tar.gz` |
+| "Between dates" in Changed | First and last day, such as `2026-05-31`, `2026-05` or `2026`. Either can be empty |
+| Bookmark button | Save the search under a name |
+
+Saved searches are below the bookmarks in the sidebar. A click searches again. The context menu renames and removes them. To change one, open it, change it and save it with the same name.
+
+With "Everywhere", names come from the database of plocate when it can be read. It has no files that are newer than its last update, and the search bar shows that time. "Read the disks" searches without it. Disks that are missing in the database are read. Searches for contents, for regular expressions and with filters alone always read the disks.
+
+Results follow files that are renamed, moved or deleted. "Show in folder" in the context menu of a result opens its folder.
 
 ### Shortcuts
 
@@ -123,6 +148,7 @@ The names in the first column are used in `[keys]`.
 | `reload` | Reload | `F5`, `Ctrl+R` |
 | `edit-location` | Edit location | `Ctrl+L`, `Alt+D` |
 | `search` | Search | `Ctrl+F` |
+| `save-search` | Save this search | |
 | `filter` | Filter | `Ctrl+I`, `/` |
 | `new-tab` | New tab | `Ctrl+T` |
 | `close-tab` | Close tab | `Ctrl+W` |
@@ -424,7 +450,7 @@ Open windows follow changes of these without a restart:
 
 - the settings file and the theme file
 - the icon theme and the GTK settings that name it
-- bookmarks, drives and mounted network folders
+- bookmarks, saved searches, drives and mounted network folders
 - the folders that are open
 
 ## Network
@@ -473,6 +499,7 @@ dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP
 | --- | --- |
 | `~/.config/zestfiles/config.toml` | Settings |
 | `~/.config/zestfiles/themes/` | Themes |
+| `~/.config/zestfiles/searches.toml` | Saved searches |
 | `~/.local/state/zestfiles/session.toml` | Last session and the views of up to 500 folders |
 | `~/.config/gtk-3.0/bookmarks` | Bookmarks, shared with GTK programs |
 | `~/.local/share/recently-used.xbel` | Recent files, shared with GTK programs |
@@ -506,6 +533,10 @@ just test
 - Tags need a file system with extended attributes
 - Undo does not bring back files that were deleted permanently
 - A window has at most 100 tabs
+- A search shows at most 100000 results
+- A search for contents reads the first 64 MiB of text of each file and stops after 20 seconds for a PDF or office file. doc, xls, ppt and files with a password are not read
+- "Everywhere" leaves out network folders and file systems in memory
+- Results follow changes of other programs in the folders of the results, up to 256 folders. All results are checked when the window gets the focus. Other new files of other programs appear when the search runs again (`F5`)
 - The activation token of other programs is passed on, but new windows do not use it. The compositor decides about the focus
 
 ## Licence

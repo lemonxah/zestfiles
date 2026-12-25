@@ -467,6 +467,8 @@ impl App {
             }
             (Dialog::Pattern(pattern), DialogMessage::Text(text)) => *pattern = text,
             (Dialog::BookmarkName { name, .. }, DialogMessage::Text(text)) => *name = text,
+            (Dialog::SearchName { name, .. }, DialogMessage::Text(text)) => *name = text,
+            (Dialog::SaveSearch(save), DialogMessage::Text(text)) => save.search.name = text,
             (Dialog::Properties(properties), message) => match message {
                 DialogMessage::PropertiesPage(page) => {
                     properties.page = page;
@@ -831,6 +833,8 @@ impl App {
                 }
                 self.save_bookmarks(bookmarks);
             }
+            Dialog::SaveSearch(save) => self.submit_saved_search(*save),
+            Dialog::SearchName { from, name } => self.submit_search_name(from, &name),
             Dialog::Properties(properties) => {
                 self.dismiss();
                 let changes = properties.mode_changes();

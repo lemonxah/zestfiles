@@ -1,3 +1,4 @@
+use crate::app::finder::SaveSearch;
 use crate::app::message::{DropAction, Failure, JobId, PaneId};
 use std::path::PathBuf;
 use std::time::Instant;
@@ -550,6 +551,11 @@ pub enum Dialog {
     Pattern(String),
     BookmarkName {
         uri: String,
+        name: String,
+    },
+    SaveSearch(Box<SaveSearch>),
+    SearchName {
+        from: String,
         name: String,
     },
     Properties(Box<Properties>),
