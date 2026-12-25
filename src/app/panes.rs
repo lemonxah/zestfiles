@@ -180,6 +180,7 @@ impl App {
 
     pub fn reload_showing(&mut self, folders: &[PathBuf], select: &[PathBuf]) {
         self.touch_sizes(folders);
+        self.inside.touch(folders);
         let current = self.pane().id;
         let affected: Vec<PaneId> = self
             .tabs
@@ -735,6 +736,7 @@ impl App {
 
     pub fn reload_all(&mut self) {
         self.renew_sizes();
+        self.inside.renew();
         let panes: Vec<PaneId> = self.tab().panes.iter().map(|pane| pane.id).collect();
         for id in panes {
             self.load(id);

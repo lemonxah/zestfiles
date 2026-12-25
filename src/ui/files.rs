@@ -5,6 +5,7 @@ mod fit;
 mod full;
 mod header;
 mod icon;
+mod inside;
 mod item;
 mod marks;
 mod names;

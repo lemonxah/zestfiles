@@ -82,6 +82,7 @@ impl Known {
 
     fn take(&mut self, (path, stamp, found): &Reading, key: SortKey) {
         match found {
+            Found::Inside(_) => {}
             Found::Size(size) => {
                 if self.asked.contains_key(path) {
                     let old = self.sizes.insert(path.clone(), *size);
@@ -147,6 +148,11 @@ impl App {
     }
 
     pub(super) fn known_read(&mut self, found: &[Reading]) {
+        for (folder, stamp, found) in found {
+            if let Found::Inside(pictures) = found {
+                self.inside_read(folder, *stamp, pictures.clone());
+            }
+        }
         for pane in self.tabs.iter_mut().flat_map(|tab| &mut tab.panes) {
             let key = pane.sort.key;
             for reading in found {

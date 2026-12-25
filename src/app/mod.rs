@@ -6,6 +6,7 @@ mod dialogs;
 pub mod effect;
 pub mod files;
 pub mod ids;
+pub mod inside;
 pub mod jobs;
 pub mod keys;
 pub mod known;
@@ -168,6 +169,7 @@ pub struct App {
     saving: Option<Config>,
     pub window: Size,
     cleaning: cleaning::Cleaning,
+    pub inside: inside::Inside,
     pub focused: bool,
     pub modifiers: Modifiers,
     pub cursor: Point,
@@ -233,6 +235,7 @@ impl App {
             now: Instant::now(),
             used: Instant::now(),
             cleaning: Default::default(),
+            inside: Default::default(),
             thumbs_stale: true,
             scroll_stale: false,
             session_stale: false,
@@ -628,6 +631,7 @@ impl App {
             self.effects.push(Effect::Watch(self.watched()));
         }
         if std::mem::take(&mut self.thumbs_stale) {
+            self.request_inside();
             self.request_thumbnails();
             self.request_known();
         }

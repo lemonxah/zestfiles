@@ -14,6 +14,7 @@ pub mod mime;
 pub mod nav;
 pub mod network;
 pub mod ops;
+pub mod pictures;
 pub mod places;
 pub mod preview;
 pub mod process;

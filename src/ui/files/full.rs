@@ -60,8 +60,14 @@ impl Full<'_> {
     }
 }
 
+#[derive(Default)]
+struct State {
+    stage: Stage,
+    paragraph: Option<Text>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
-enum State {
+enum Stage {
     #[default]
     Idle,
     Waiting {
@@ -131,36 +137,36 @@ impl Widget<Message, Theme, iced::Renderer> for Full<'_> {
         viewport: &Rectangle,
     ) {
         let text = shortened(&tree.children[0]);
-        let state = tree.state.downcast_mut::<State>();
+        let state = &mut tree.state.downcast_mut::<State>().stage;
         let over = layout
             .bounds()
             .intersection(viewport)
             .and_then(|bounds| cursor.position_over(bounds))
             .filter(|_| !self.quiet);
         let next = match (&*state, text, over) {
-            (_, None, _) | (_, _, None) => State::Idle,
-            (State::Open(shown), Some(text), _) if shown != text => State::Idle,
+            (_, None, _) | (_, _, None) => Stage::Idle,
+            (Stage::Open(shown), Some(text), _) if shown != text => Stage::Idle,
             (current, Some(text), Some(at)) => match event {
                 Event::Mouse(mouse::Event::CursorMoved { .. }) => match current {
-                    State::Open(_) => return,
-                    State::Waiting { at: before, .. } if *before == at => return,
-                    _ => State::Waiting {
+                    Stage::Open(_) => return,
+                    Stage::Waiting { at: before, .. } if *before == at => return,
+                    _ => Stage::Waiting {
                         since: Instant::now(),
                         at,
                     },
                 },
                 Event::Window(window::Event::RedrawRequested(now)) => match current {
-                    State::Waiting { since, .. } if *now >= *since + DELAY => {
-                        State::Open(text.to_string())
+                    Stage::Waiting { since, .. } if *now >= *since + DELAY => {
+                        Stage::Open(text.to_string())
                     }
-                    State::Waiting { since, .. } => {
+                    Stage::Waiting { since, .. } => {
                         shell.request_redraw_at(*since + DELAY);
                         return;
                     }
                     _ => return,
                 },
                 Event::Mouse(_) | Event::Keyboard(iced::keyboard::Event::KeyPressed { .. }) => {
-                    State::Idle
+                    Stage::Idle
                 }
                 _ => return,
             },
@@ -168,10 +174,10 @@ impl Widget<Message, Theme, iced::Renderer> for Full<'_> {
         if *state == next {
             return;
         }
-        if let State::Waiting { since, .. } = &next {
+        if let Stage::Waiting { since, .. } = &next {
             shell.request_redraw_at(*since + DELAY);
         }
-        if matches!(*state, State::Open(_)) || matches!(next, State::Open(_)) {
+        if matches!(*state, Stage::Open(_)) || matches!(next, Stage::Open(_)) {
             shell.invalidate_layout();
             shell.request_redraw();
         }
@@ -207,7 +213,8 @@ impl Widget<Message, Theme, iced::Renderer> for Full<'_> {
         _viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, iced::Renderer>> {
-        let State::Open(shown) = tree.state.downcast_ref::<State>() else {
+        let state = tree.state.downcast_mut::<State>();
+        let Stage::Open(shown) = &state.stage else {
             return None;
         };
         if self.quiet {
@@ -215,6 +222,7 @@ impl Widget<Message, Theme, iced::Renderer> for Full<'_> {
         }
         Some(overlay::Element::new(Box::new(Note {
             text: shown,
+            paragraph: &mut state.paragraph,
             style: self.style,
             target: layout.bounds() + translation,
             centred: self.centred,
@@ -230,13 +238,14 @@ impl<'a> From<Full<'a>> for crate::ui::kit::Element<'a> {
 
 struct Note<'a> {
     text: &'a str,
+    paragraph: &'a mut Option<Text>,
     style: Style,
     target: Rectangle,
     centred: bool,
 }
 
 impl Note<'_> {
-    fn paragraph(&self, room: f32) -> Text {
+    fn lay_out(&self, room: f32) -> Text {
         Text::with_text(text::Text {
             content: self.text,
             bounds: Size::new(room, f32::INFINITY),
@@ -272,7 +281,9 @@ fn place(target: Rectangle, centred: bool, size: Size, window: Size) -> Point {
 impl overlay::Overlay<Message, Theme, iced::Renderer> for Note<'_> {
     fn layout(&mut self, _renderer: &iced::Renderer, bounds: Size) -> layout::Node {
         let room = WIDTH.min(bounds.width - 2.0 * MARGIN) - PADDING.x();
-        let size = self.paragraph(room.max(1.0)).min_bounds();
+        let paragraph = self.lay_out(room.max(1.0));
+        let size = paragraph.min_bounds();
+        *self.paragraph = Some(paragraph);
         let size = Size::new(size.width.ceil() + PADDING.x(), size.height + PADDING.y());
         layout::Node::new(size).move_to(place(self.target, self.centred, size, bounds))
     }
@@ -296,13 +307,14 @@ impl overlay::Overlay<Message, Theme, iced::Renderer> for Note<'_> {
     ) {
         let bounds = layout.bounds();
         container::draw_background(renderer, &panel(self.style), bounds);
-        let paragraph = self.paragraph(bounds.width - PADDING.x());
-        renderer.fill_paragraph(
-            &paragraph,
-            bounds.position() + Vector::new(PADDING.left, PADDING.top),
-            self.style.text,
-            bounds,
-        );
+        if let Some(paragraph) = &self.paragraph {
+            renderer.fill_paragraph(
+                paragraph,
+                bounds.position() + Vector::new(PADDING.left, PADDING.top),
+                self.style.text,
+                bounds,
+            );
+        }
     }
 }
 

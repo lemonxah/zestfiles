@@ -48,6 +48,7 @@ fn weighty(home: &Path) {
 }
 
 fn picture(path: &Path, width: u32, height: u32) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
     image::RgbImage::from_pixel(width, height, image::Rgb([200, 40, 40]))
         .save(path)
         .unwrap();
@@ -588,6 +589,13 @@ fn a_shortened_name_is_shown_in_full_when_the_pointer_rests_on_it() {
         rest(&mut screen, DELAY * 2);
         assert!(screen.shows(LONG), "{mode:?}");
         let note = screen.bounds(ids::full_name());
+        let text = screen.app.style.text;
+        let painted = screen
+            .colours(note)
+            .iter()
+            .filter(|colour| (colour.r - text.r).abs() < 0.1)
+            .count();
+        assert!(painted > 200, "{mode:?}: {painted}");
         assert!(note.is_within(&Rectangle::with_size(Size::new(560.0, 400.0))));
         assert!(!note.contains(point), "{mode:?}");
         screen.move_to(point + Vector::new(4.0, 0.0));
@@ -773,4 +781,149 @@ fn columns_of_the_trash_are_moved_on_their_own() {
         ]
     );
     assert_eq!(screen.app.config.view.columns, columns);
+}
+
+fn album(home: &Path) {
+    write(home.join("Album/note.txt"), "x");
+    for index in 0..6 {
+        picture(&home.join(format!("Album/p{index}.png")), 60, 60);
+    }
+    picture(&home.join("One/only.png"), 90, 30);
+    write(home.join("Plain/note.txt"), "x");
+    std::os::unix::fs::symlink(home.join("Album"), home.join("Link")).unwrap();
+}
+
+fn asked_inside(screen: &Screen) -> Vec<String> {
+    screen
+        .performed
+        .iter()
+        .flat_map(|effect| match effect {
+            Effect::Read(Wanted::Inside { folders, .. }) => folders.as_slice(),
+            _ => &[],
+        })
+        .map(|entry| entry.name.clone())
+        .collect()
+}
+
+fn previews(screen: &Screen, name: &str) -> usize {
+    let pane = screen.app.pane();
+    let folder = pane.find(&screen.path(name)).unwrap();
+    screen.app.previews_inside(pane, folder).len()
+}
+
+fn red(colours: &[iced::Color]) -> usize {
+    colours
+        .iter()
+        .filter(|colour| colour.r > 0.7 && colour.g < 0.25 && colour.b < 0.25)
+        .count()
+}
+
+#[test]
+fn folders_show_up_to_four_of_their_pictures_in_the_icon_view() {
+    let mut screen = Screen::with(plain(), album);
+    assert_eq!(previews(&screen, "Album"), 4);
+    assert_eq!(previews(&screen, "One"), 1);
+    for name in ["Plain", "Link"] {
+        assert_eq!(previews(&screen, name), 0, "{name}");
+        let id = ids::inside(&screen.path(name));
+        assert!(!screen.is_shown(&id), "{name}");
+    }
+    for name in ["Album", "One"] {
+        let area = screen.bounds(ids::inside(&screen.path(name)));
+        let size = screen.app.pane().zoom as f32;
+        assert!(area.width <= size && area.height <= size, "{area:?}");
+        assert!(red(&screen.colours(area)) > 200, "{name}");
+    }
+    assert_eq!(asked_inside(&screen), ["Album", "One", "Plain"]);
+    let area = screen.bounds(ids::inside(&screen.path("Album")));
+    screen
+        .app
+        .change_config(|config| config.view.folder_previews = false);
+    screen.send(Message::Nothing);
+    assert_eq!(red(&screen.colours(area)), 0);
+    assert_eq!(previews(&screen, "Album"), 0);
+}
+
+#[test]
+fn pictures_inside_folders_are_only_read_when_they_can_be_seen() {
+    let mut config = details();
+    let mut screen = Screen::with(config.clone(), album);
+    assert!(asked_inside(&screen).is_empty());
+    screen.key("ctrl+1");
+    assert_eq!(asked_inside(&screen).len(), 3);
+    config.view.mode = ViewMode::Icons;
+    config.view.thumbnails = false;
+    let screen = Screen::with(config.clone(), album);
+    assert!(asked_inside(&screen).is_empty());
+    config.view.thumbnails = true;
+    config.view.icon_size = 32;
+    let screen = Screen::with(config, album);
+    assert!(asked_inside(&screen).is_empty());
+}
+
+#[test]
+fn the_pictures_on_a_folder_follow_its_contents() {
+    let mut screen = Screen::with(plain(), album);
+    screen.open_file("One");
+    screen.select(&["only.png"]);
+    screen.key("delete");
+    screen.key("alt+up");
+    assert_eq!(previews(&screen, "One"), 0);
+    picture(&screen.path("Plain/new.png"), 50, 50);
+    screen.key("f5");
+    assert_eq!(previews(&screen, "Plain"), 1);
+}
+
+#[test]
+#[ignore = "writes pictures to target/pictures"]
+fn details_pictures() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/pictures");
+    fs::create_dir_all(&folder).unwrap();
+    for theme in ["dark", "light"] {
+        for size in [11.0, 14.0, 24.0] {
+            let mut config = plain();
+            config.appearance.theme = theme.into();
+            config.appearance.font_size = size;
+            let mut screen = Screen::with(config.clone(), |home| {
+                album(home);
+                long_and_short(home);
+                for index in 0..3 {
+                    picture(&home.join(format!("Three/p{index}.png")), 60, 90);
+                }
+            });
+            screen.system_icons();
+            let point = name_point(&mut screen, "a report");
+            screen.move_to(point);
+            rest(&mut screen, DELAY * 2);
+            screen.picture(folder.join(format!("details-icons-{theme}-{size}.png")));
+            config.view.mode = ViewMode::Details;
+            config.view.folder_sizes = FolderSizes::Size;
+            config.view.columns = [
+                Column::Name,
+                Column::Size,
+                Column::Dimensions,
+                Column::Modified,
+            ]
+            .into_iter()
+            .map(ColumnWidth::from)
+            .collect();
+            let mut screen = Screen::with(config.clone(), |home| {
+                album(home);
+                long_and_short(home);
+                picture(&home.join("large.png"), 1920, 1080);
+            });
+            screen.system_icons();
+            screen.resize(900.0, 600.0);
+            let to = head(&mut screen, Column::Name) - Vector::new(20.0, 0.0);
+            carry(&mut screen, Column::Size, to);
+            screen.picture(folder.join(format!("details-carry-{theme}-{size}.png")));
+            config.behaviour.trash_days = 30;
+            let mut screen = Screen::with(config, thrown_away);
+            screen.system_icons();
+            let id = screen.app.pane().id;
+            screen.app.navigate(id, Location::Trash);
+            screen.command(Command::Reload);
+            screen.picture(folder.join(format!("details-trash-{theme}-{size}.png")));
+        }
+    }
 }

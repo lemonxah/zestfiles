@@ -73,6 +73,7 @@ fn cell<'a>(app: &'a App, pane: &'a Pane, slot: Slot) -> Element<'a> {
                 "chevron-up"
             };
             container(kit::symbol(symbol, style.size * SMALL, style.accent))
+                .padding([0, 4])
                 .id(ids::sort_arrow(pane.id))
                 .into()
         } else {
@@ -90,7 +91,7 @@ fn cell<'a>(app: &'a App, pane: &'a Pane, slot: Slot) -> Element<'a> {
     };
     container(
         button(
-            container(content.spacing(4).align_y(Alignment::Center))
+            container(content.align_y(Alignment::Center))
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .align_x(side)

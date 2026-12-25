@@ -169,3 +169,7 @@ fn hex(start: &str, path: &Path) -> String {
 pub fn full_name() -> Id {
     Id::new("full-name")
 }
+
+pub fn inside(folder: &std::path::Path) -> Id {
+    Id::from(format!("inside:{folder:?}"))
+}

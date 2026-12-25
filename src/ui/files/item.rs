@@ -6,6 +6,7 @@ use crate::ui::files::columns::{self, Slot, git_status, value};
 use crate::ui::files::fit::{Cut, fit};
 use crate::ui::files::full::full;
 use crate::ui::files::icon::icon;
+use crate::ui::files::inside::inside;
 use crate::ui::files::marks::{Marks, corners, small_link, trailing};
 use crate::ui::files::names;
 use crate::ui::kit::{self, Element, SMALL, fade, mix, nothing};
@@ -177,6 +178,8 @@ impl<'a> List<'a, '_> {
         Rows::with_children([
             stack![
                 container(icon(self.app, entry, size, look.strength)).center_x(Length::Fill),
+                container(inside(self.app, self.pane, entry, size, look.strength))
+                    .center_x(Length::Fill),
                 container(corners(style, marks, &entry.path, size)).center_x(Length::Fill),
             ]
             .width(Length::Fill)

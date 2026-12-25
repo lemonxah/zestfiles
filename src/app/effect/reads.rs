@@ -1,4 +1,5 @@
 use super::{Runtime, lock};
+use crate::app::inside::MOST;
 use crate::app::message::{Loaded, Message, PaneId};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -6,7 +7,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 use zestfiles_core::preview::media::{self, Media};
-use zestfiles_core::{Control, Entry, Error, measure, network};
+use zestfiles_core::{Control, Entry, Error, measure, network, pictures};
 
 pub type Stamp = (Option<SystemTime>, u64);
 pub type Reading = (PathBuf, Stamp, Found);
@@ -39,12 +40,18 @@ pub enum Wanted {
         remote: bool,
         control: Control,
     },
+    Inside {
+        folders: Vec<Entry>,
+        limit: u64,
+        control: Control,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Found {
     Size(Option<u64>),
     Media(Box<Media>),
+    Inside(Vec<Entry>),
 }
 
 struct Line<T> {
@@ -202,6 +209,27 @@ impl Runtime {
                         }
                     });
                 }
+            }
+            Wanted::Inside {
+                folders,
+                limit,
+                control,
+            } => {
+                let (env, emit) = (self.env.clone(), self.emit.clone());
+                self.background(move || {
+                    let fits = |entry: &Entry| {
+                        (1..=limit).contains(&entry.size) && env.thumbnailer.supports(&entry.mime)
+                    };
+                    for folder in folders {
+                        let found = pictures::inside(&folder.path, MOST, fits, &control);
+                        if control.is_cancelled() {
+                            return;
+                        }
+                        let stamp = stamp(&folder);
+                        let found = (folder.path, stamp, Found::Inside(found));
+                        emit(Message::Loaded(Loaded::Read(vec![found])));
+                    }
+                });
             }
             Wanted::Media {
                 pane,
