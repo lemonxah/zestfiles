@@ -386,6 +386,20 @@ fn photos_get_the_date_they_were_taken() {
     assert!(screen.shows("No date taken, the date of digitising is used"));
     assert!(screen.shows("No date taken, the last change is used"));
     assert!(screen.shows("3 of 3 names change, 2 names with another date"));
+    let reads = |screen: &Screen| {
+        let effects = screen.performed.iter();
+        effects
+            .filter(|effect| matches!(effect, Effect::ReadMedia { .. }))
+            .count()
+    };
+    let before = reads(&screen);
+    for text in ["_", "-", " "] {
+        screen.click_id(ids::dialog_part("Separator"));
+        screen.key("ctrl+a");
+        screen.write(text);
+        assert!(new_names(&screen)[0].starts_with(&format!("a{text}2021")));
+    }
+    assert_eq!(reads(&screen), before);
     screen.click("Rename");
     assert!(screen.app.dialogs.is_empty());
     assert_eq!(screen.names(), names);

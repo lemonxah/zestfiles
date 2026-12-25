@@ -662,7 +662,7 @@ fn files_of_several_levels_are_selected_whichever_folder_answers_first() {
         let mut selected = screen.selected();
         selected.sort();
         if touched {
-            assert!(!selected.contains(&"last.txt".to_string()), "{selected:?}");
+            assert_eq!(selected, ["file.txt"]);
         } else {
             assert_eq!(selected, ["last.txt", "new.txt", "other.txt"]);
         }
