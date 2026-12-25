@@ -547,6 +547,23 @@ fn a_question_above_another_dialog_gives_the_focus_back_to_that_dialog() {
 }
 
 #[test]
+fn a_listing_keeps_the_open_menu_and_its_files() {
+    let mut screen = Screen::new();
+    screen.hold_back(|effect| matches!(effect, Effect::List { .. }));
+    screen.select(&["alpha.txt"]);
+    screen.command(Command::Duplicate);
+    screen.settle();
+    assert!(!screen.held.is_empty());
+    screen.menu_on("beta.txt");
+    let beta = [screen.path("beta.txt")];
+    let before = screen.app.pane().len();
+    screen.let_go();
+    assert_eq!(screen.app.pane().len(), before + 1);
+    assert!(screen.app.menu.is_some());
+    assert_eq!(screen.app.pane().every_selected(), beta);
+}
+
+#[test]
 #[ignore = "measures the time for 50 000 files, best in a release build"]
 fn many_files_do_not_block_the_window() {
     let count = 50_000;
