@@ -283,6 +283,16 @@ fn request(kind: &str) -> Request {
     }
 }
 
+fn check_selection(pane: &Pane) {
+    assert_eq!(
+        pane.every_selected().len(),
+        pane.selection.len(),
+        "files are selected that are not shown in {:?}: {:?}",
+        pane.location(),
+        pane.selection
+    );
+}
+
 impl Walk {
     fn start(seed: u64) -> Self {
         let mut random = Random(seed);
@@ -1178,12 +1188,9 @@ impl Walk {
                 pane.location()
             );
         }
-        assert_eq!(
-            pane.every_selected().len(),
-            pane.selection.len(),
-            "files are selected that are not shown in {:?}",
-            pane.location()
-        );
+        if pane.open_folders().next().is_none() {
+            check_selection(pane);
+        }
         if let Some(rename) = &pane.rename {
             assert!(
                 order.contains(rename.path.as_path()),
@@ -1225,6 +1232,7 @@ impl Walk {
     fn check_listing(&self, pane: &Pane) {
         let app = &self.screen.app;
         assert!(!pane.is_waiting(), "{:?} still loads", pane.location());
+        check_selection(pane);
         let running = pane.search.as_ref().is_some_and(|search| search.running);
         assert!(!running, "the search in {:?} still runs", pane.location());
         if pane.is_asking() {
