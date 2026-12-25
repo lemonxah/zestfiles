@@ -318,3 +318,34 @@ fn own_actions_appear_for_the_files_they_accept() {
     select_and_open_menu(&mut screen, &["Documents"]);
     assert_eq!(enabled(&screen, "Mark text"), None);
 }
+
+#[test]
+fn labels_are_whole_at_every_font_size() {
+    for size in [11.0, 14.0, 16.0, 20.0, 24.0] {
+        let mut config = plain();
+        config.appearance.font_size = size;
+        let mut screen = Screen::with(config, sample);
+        screen.resize(1600.0, 1400.0);
+        let folders = ["Documents", "Music", "a longer name of a folder"]
+            .map(|name| zestfiles::app::menus::item(name, "folder", Message::Nothing));
+        let menus = [folders.to_vec(), screen.app.context_menu(), {
+            screen.select(&["alpha.txt"]);
+            screen.app.context_menu()
+        }];
+        for entries in menus {
+            let labels: Vec<String> = entries
+                .iter()
+                .filter_map(|entry| match entry {
+                    MenuEntry::Item { label, .. } | MenuEntry::Submenu { label, .. } => {
+                        Some(label.clone())
+                    }
+                    MenuEntry::Separator => None,
+                })
+                .collect();
+            screen.app.menu = Some(Menu::new(Point::new(30.0, 30.0), entries));
+            for label in labels {
+                assert!(screen.shows(&label), "{label} at {size}");
+            }
+        }
+    }
+}

@@ -107,7 +107,7 @@ impl App {
                 }
             }
             _ => {
-                let title = job.spec.title();
+                let title = job.spec.title(&self.env.home);
                 let mut letters = title.chars();
                 let label: String = letters
                     .next()

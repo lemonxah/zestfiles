@@ -406,7 +406,7 @@ impl App {
 
     pub fn start_job(&mut self, spec: JobSpec) -> u64 {
         let id = next_id();
-        let (job, answers) = Job::new(id, spec.title(), spec.clone(), self.now);
+        let (job, answers) = Job::new(id, spec.title(&self.env.home), spec.clone(), self.now);
         self.effects.push(Effect::Job {
             id,
             spec,

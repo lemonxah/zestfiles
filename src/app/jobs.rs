@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use zestfiles_core::nav::Location;
 use zestfiles_core::{Control, Progress};
 
 pub struct Job {
@@ -93,7 +94,7 @@ impl Job {
 }
 
 impl JobSpec {
-    pub fn title(&self) -> String {
+    pub fn title(&self, home: &Path) -> String {
         let count = |paths: &[PathBuf]| match paths {
             [one] => format!("“{}”", zestfiles_core::entry::display_name(one)),
             many => zestfiles_core::format::count(many.len(), "item", "items"),
@@ -111,7 +112,8 @@ impl JobSpec {
                     DropAction::Move => "Move",
                     DropAction::Link => "Link",
                 };
-                format!("{verb} {} to {}", count(sources), name(folder))
+                let folder = Location::Path(folder.clone()).title(home);
+                format!("{verb} {} to {folder}", count(sources))
             }
             Self::Duplicate(paths) => format!("Duplicate {}", count(paths)),
             Self::Trash(paths) => format!("Trash {}", count(paths)),
@@ -176,6 +178,21 @@ mod tests {
         let later = end + Duration::from_secs(100);
         assert!(job.speed(later).unwrap() < 10);
         assert!(job.remaining(later).unwrap() > Duration::from_secs(90));
+    }
+
+    #[test]
+    fn titles_name_places_as_the_window_does() {
+        let title = |folder: &str| {
+            JobSpec::Transfer {
+                action: crate::app::message::DropAction::Move,
+                sources: vec!["/a/one.txt".into()],
+                folder: folder.into(),
+            }
+            .title(Path::new("/home/me"))
+        };
+        assert_eq!(title("/home/me"), "Move “one.txt” to Home");
+        assert_eq!(title("/home/me/Music"), "Move “one.txt” to Music");
+        assert_eq!(title("/"), "Move “one.txt” to File system");
     }
 
     #[test]
