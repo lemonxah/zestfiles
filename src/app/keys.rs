@@ -104,6 +104,10 @@ pub fn repeats(command: Command) -> bool {
             | Command::MoveTabRight
             | Command::MoveSplitLeft
             | Command::MoveSplitRight
+            | Command::NarrowSidebar
+            | Command::WidenSidebar
+            | Command::WidenPreview
+            | Command::NarrowPreview
             | Command::NextArea
             | Command::PreviousArea
             | Command::ZoomIn

@@ -160,7 +160,9 @@ fn marks<'a>(app: &App, pane: &Pane) -> Element<'a> {
             return nothing();
         }
         let content: Element<'a> = match message {
-            Some(_) => kit::symbol_button(style, name, symbol, true, message).into(),
+            Some(_) => kit::symbol_button(style, name, symbol, true, message)
+                .ring_inside()
+                .into(),
             None => container(kit::symbol(name, symbol, style.muted))
                 .padding(6)
                 .into(),

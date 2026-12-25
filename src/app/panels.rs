@@ -1,4 +1,5 @@
 use super::App;
+use super::message::SidebarMessage;
 use crate::ui::splitter::THICKNESS;
 
 pub const SIDEBAR_LEAST: f32 = 120.0;
@@ -43,6 +44,19 @@ impl App {
             shown(interface.sidebar, interface.sidebar_width),
             shown(interface.preview, interface.preview_width),
         )
+    }
+
+    pub(super) fn resize_panels(&mut self, sidebar: f32, preview: f32) {
+        let panels = self.panels();
+        let resized = if sidebar != 0.0 && panels.sidebar > 0.0 {
+            SidebarMessage::Resized(panels.sidebar + sidebar)
+        } else if preview != 0.0 && panels.preview > 0.0 {
+            SidebarMessage::PreviewResized(panels.preview + preview)
+        } else {
+            return;
+        };
+        self.sidebar_message(resized);
+        self.sidebar_message(SidebarMessage::ResizeDone);
     }
 }
 

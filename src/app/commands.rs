@@ -22,6 +22,7 @@ use zestfiles_core::properties::Totals;
 use zestfiles_core::{Control, Entry, Kind, thumbs};
 
 const SPLIT_STEP: f32 = 0.05;
+const PANEL_STEP: f32 = 20.0;
 
 fn locked(entries: &[Entry]) -> Option<String> {
     let user = std::fs::metadata("/proc/self").map_or(u32::MAX, |process| process.uid());
@@ -311,6 +312,10 @@ impl App {
             Command::MoveTabRight => self.shift_tab(1),
             Command::MoveSplitLeft => self.move_split(-SPLIT_STEP),
             Command::MoveSplitRight => self.move_split(SPLIT_STEP),
+            Command::NarrowSidebar => self.resize_panels(-PANEL_STEP, 0.0),
+            Command::WidenSidebar => self.resize_panels(PANEL_STEP, 0.0),
+            Command::WidenPreview => self.resize_panels(0.0, PANEL_STEP),
+            Command::NarrowPreview => self.resize_panels(0.0, -PANEL_STEP),
             Command::NextArea => self.step_area(true),
             Command::PreviousArea => self.step_area(false),
             Command::Mount => self.release_shown_drive(),

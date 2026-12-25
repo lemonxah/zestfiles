@@ -80,9 +80,12 @@ on() {
     -o ConnectTimeout=5 -o ServerAliveInterval=15 -p "$port" tester@127.0.0.1 "$@"
 }
 ready() {
-  local end=$((SECONDS + 180))
+  local end=$((SECONDS + 300)) boot
   while [ $SECONDS -lt $end ] && kill -0 $machine 2> /dev/null; do
-    on true && return
+    boot=$(on cat /proc/sys/kernel/random/boot_id) && [ "$boot" != "${1:-}" ] && {
+      echo "$boot"
+      return
+    }
     sleep 2
   done
   echo "The virtual machine does not answer" >&2
@@ -90,21 +93,23 @@ ready() {
   exit 1
 }
 
-ready
+prepare() {
+  on "bash setup.sh $1" > "$1.log" 2>&1 || {
+    tail -20 "$1.log" >&2
+    echo "Preparing the virtual machine failed at: $1" >&2
+    exit 1
+  }
+}
+
+started=$(ready)
 on 'cat > setup.sh' < "$source/tests/real/setup.sh"
 on 'cloud-init status --wait > /dev/null || true'
 echo "Installing packages in the virtual machine"
-on 'bash setup.sh packages' > packages.log 2>&1 || {
-  tail -20 packages.log >&2
-  exit 1
-}
-on 'sudo systemd-run --on-active=1 systemctl reboot' 2> /dev/null || true
-sleep 8
-ready
-on 'bash setup.sh rest' > setup.log 2>&1 || {
-  tail -20 setup.log >&2
-  exit 1
-}
+prepare packages
+on 'sudo systemctl reboot' || true
+ready "$started" > /dev/null
+echo "Preparing drives and servers"
+prepare rest
 on 'cat > ui && chmod +x ui' < "$program"
 
 tests=${1:-real::}

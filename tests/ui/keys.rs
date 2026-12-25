@@ -13,6 +13,7 @@ use zestfiles::app::ids;
 use zestfiles::app::menu::MenuEntry;
 use zestfiles::app::message::{DropAction, Loaded, Message, SidebarMessage};
 use zestfiles::ui::focus::Part;
+use zestfiles::ui::statusbar;
 use zestfiles_core::archive::Format;
 use zestfiles_core::config::{Section, ViewMode};
 use zestfiles_core::devices::{Device, DeviceKind};
@@ -672,6 +673,7 @@ fn f8_goes_round_the_areas_of_the_window() {
         Part::Path,
         Part::Tabs,
         Part::Search,
+        Part::Status,
         Part::Notices,
     ];
     screen.key("escape");
@@ -690,6 +692,92 @@ fn f8_goes_round_the_areas_of_the_window() {
     }
     screen.key("shift+f8");
     assert_eq!(stop(&mut screen), None);
+}
+
+#[test]
+fn the_status_bar_is_used_by_key() {
+    let mut screen = Screen::new();
+    screen.command(Command::ToggleHidden);
+    let zoom = screen.app.pane().zoom;
+    enter(&mut screen, Part::Status);
+    let slider = screen.bounds(statusbar::zoom_id());
+    let at = |screen: &mut Screen| stop(screen).unwrap().center();
+    for _ in 0..3 {
+        if slider.contains(at(&mut screen)) {
+            break;
+        }
+        screen.key("tab");
+    }
+    assert!(slider.contains(at(&mut screen)));
+    screen.key("right");
+    let larger = screen.app.pane().zoom;
+    assert!(larger > zoom);
+    screen.key("left");
+    assert_eq!(screen.app.pane().zoom, zoom);
+    screen.key("tab");
+    let hidden = screen.bounds(statusbar::hidden_id());
+    assert!(hidden.contains(at(&mut screen)));
+    screen.key("enter");
+    assert!(!screen.app.config.view.show_hidden);
+    screen.settle();
+    assert!(!screen.is_shown(&statusbar::hidden_id()));
+
+    screen.key("escape");
+    screen.command(Command::ToggleStatusBar);
+    for _ in 0..Part::ALL.len() {
+        screen.key("f8");
+        assert!(!stop(&mut screen).is_some_and(|stop| slider.contains(stop.center())));
+    }
+}
+
+#[test]
+#[ignore = "writes pictures to target/pictures"]
+fn pictures_of_the_ring_in_the_status_bar() {
+    let mut screen = Screen::new();
+    screen.command(Command::ToggleHidden);
+    enter(&mut screen, Part::Status);
+    screen.picture("target/pictures/status-ring-mark.png");
+    screen.key("tab");
+    screen.picture("target/pictures/status-ring-zoom.png");
+}
+
+#[test]
+fn the_panels_change_their_width_by_key() {
+    let mut screen = Screen::new();
+    screen.resize(1400.0, 800.0);
+    let widths = |screen: &Screen| {
+        let interface = &screen.app.config.interface;
+        (interface.sidebar_width, interface.preview_width)
+    };
+    let (sidebar, preview) = widths(&screen);
+    screen.key("ctrl+alt+shift+left");
+    assert_eq!(widths(&screen), (sidebar, preview));
+    screen.command(Command::TogglePreview);
+    screen.key("alt+shift+right");
+    assert_eq!(widths(&screen), (sidebar + 20.0, preview));
+    screen.key("ctrl+alt+shift+left");
+    assert_eq!(widths(&screen), (sidebar + 20.0, preview + 20.0));
+    screen.key("f8");
+    screen.key("alt+shift+left");
+    screen.key("ctrl+alt+shift+right");
+    assert_eq!(widths(&screen), (sidebar, preview));
+    let saved = screen
+        .performed
+        .iter()
+        .rev()
+        .find_map(|effect| match effect {
+            Effect::SaveConfig(edited) => Some(edited.config.interface.preview_width),
+            _ => None,
+        });
+    assert_eq!(saved, Some(preview));
+    for _ in 0..40 {
+        screen.key("alt+shift+left");
+        screen.key("ctrl+alt+shift+right");
+    }
+    assert_eq!(widths(&screen), (120.0, 180.0));
+    screen.command(Command::ToggleSidebar);
+    screen.key("alt+shift+right");
+    assert_eq!(widths(&screen), (120.0, 180.0));
 }
 
 #[test]

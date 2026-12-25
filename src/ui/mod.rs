@@ -89,7 +89,7 @@ pub fn view(app: &App) -> Element<'_> {
         (nothing(), nothing())
     };
     let status = if interface.status_bar && !chooser::is_short(app) {
-        statusbar::view(app)
+        area::part(app, Part::Status, statusbar::view(app)).into()
     } else {
         nothing()
     };

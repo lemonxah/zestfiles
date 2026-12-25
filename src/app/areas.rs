@@ -50,6 +50,10 @@ fn leaves_the_files_alone(command: Command) -> bool {
             | Command::OtherPane
             | Command::MoveSplitLeft
             | Command::MoveSplitRight
+            | Command::NarrowSidebar
+            | Command::WidenSidebar
+            | Command::WidenPreview
+            | Command::NarrowPreview
             | Command::NextArea
             | Command::PreviousArea
             | Command::Undo

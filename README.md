@@ -418,6 +418,10 @@ The names in the first column are used in `[keys]`.
 | `other-pane` | Switch pane | `F6` |
 | `move-split-left` | Move the split left | `Ctrl+Alt+Left` |
 | `move-split-right` | Move the split right | `Ctrl+Alt+Right` |
+| `narrow-sidebar` | Make the sidebar narrower | `Alt+Shift+Left` |
+| `widen-sidebar` | Make the sidebar wider | `Alt+Shift+Right` |
+| `widen-preview` | Make the preview wider | `Ctrl+Alt+Shift+Left` |
+| `narrow-preview` | Make the preview narrower | `Ctrl+Alt+Shift+Right` |
 | `next-area` | Next area of the window | `F8` |
 | `previous-area` | Previous area of the window | `Shift+F8` |
 | `cut` | Cut | `Ctrl+X` |
@@ -508,13 +512,14 @@ The current item has a thin outline when it is not selected or when several item
 
 ### Keyboard use without a mouse
 
-- `F8` and `Shift+F8` go to the next and previous area: sidebar, toolbar, path bar, tabs, search and filter bar, headers of the columns, running tasks, messages, files. Areas that are not shown are left out. In the small window for running tasks, `Tab` also goes to the buttons
+- `F8` and `Shift+F8` go to the next and previous area: sidebar, toolbar, path bar, tabs, search and filter bar, headers of the columns, running tasks, status bar, messages, files. Areas that are not shown are left out. In the small window for running tasks, `Tab` also goes to the buttons
 - A ring in the accent colour marks the control that takes the keys. It appears after a key and goes with a click
 - In the sidebar, `Enter` opens a row, and `Ctrl+Enter`, `Shift+Enter`, `Menu` and `Ctrl+M` open it in a tab or window, show its menu, and mount or unmount it. `F2` renames a bookmark, a saved search, a folder of the tree or a tag. A saved search opens in a tab in place of a window
 - In the toolbar, `Menu` on Back or Forward shows the list of visited places
 - In the path bar, `Enter` opens the folder, `Menu` shows its menu, and `F2` renames it
 - In the tabs, `Enter` goes to the tab, `Ctrl+W` closes the tab with the ring, and `Menu` shows its menu
 - In the headers of the details view, `Enter` sorts by the column, `Shift` with `Left` or `Right` moves it, `Ctrl` with `Left` or `Right` changes its width, and `Menu` shows the columns to choose from
+- In the status bar, `Left` and `Right` change the icon size, and `Tab` goes to the marks for the filter and hidden files. `Enter` on a mark turns it off
 - Outside the files, keys that act on selected files do nothing, so that a file is not deleted by mistake
 - The button with the eye beside a password shows and hides what was typed, for the passwords of servers, archives and drives. `Tab` goes to it from the field, and `Space` presses it. The next dialog hides the password again
 - In a dialog, a button that deletes or replaces files is never the first one that `Tab` or `Shift+Tab` reaches. `Enter` in a text field confirms the dialog
@@ -1078,7 +1083,6 @@ The scripts in `pkg` build the packages in containers and need podman or docker.
 - Leftovers on network drives and in read-only folders are not offered for removal
 - `keep-awake` needs logind. It does not stop the computer from sleeping when the lid is closed
 - A window has at most 100 tabs
-- The status bar and the borders beside the sidebar and the preview do not take keys. Zoom, the filter and hidden files have shortcuts, and the widths are in the preferences
 - A search shows at most 100000 results
 - A search for contents reads the first 64 MiB of text of each file and stops after 20 seconds for a PDF or office file. doc, xls, ppt and files with a password are not read
 - "Everywhere" leaves out network folders and file systems in memory
