@@ -389,7 +389,7 @@ The current item has a thin outline when it is not selected or when several item
 
 ### Keyboard use without a mouse
 
-- `F8` and `Shift+F8` go to the next and previous area: sidebar, toolbar, path bar, tabs, search and filter bar, running jobs, messages, files. Areas that are not shown are left out
+- `F8` and `Shift+F8` go to the next and previous area: sidebar, toolbar, path bar, tabs, search and filter bar, running jobs, messages, files. Areas that are not shown are left out. In the small window for running tasks, `Tab` also goes to the buttons
 - A ring in the accent colour marks the control that takes the keys. It appears after a key and goes with a click
 - In the sidebar, `Enter` opens a row, and `Ctrl+Enter`, `Shift+Enter`, `Menu` and `Ctrl+M` open it in a tab or window, show its menu, and mount or unmount it. `F2` renames a bookmark, a saved search, a folder of the tree or a tag. A saved search opens in a tab in place of a window
 - In the toolbar, `Menu` on Back or Forward shows the list of visited places

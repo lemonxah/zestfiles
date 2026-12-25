@@ -3,8 +3,9 @@ use super::dialog::{Confirm, Dialog, Password, PasswordFor};
 use super::effect::{Effect, JobSpec};
 use super::message::JobMessage;
 use super::questions::belongs;
-use super::{App, ToastKind, ids, keys};
+use super::{App, ToastKind, ids};
 use iced::Size;
+use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 use std::time::{Duration, Instant};
 use zestfiles_core::format::count;
@@ -148,11 +149,14 @@ impl App {
     }
 
     pub(super) fn small_key(&mut self, key: &Key, modified: &Key, modifiers: Modifiers) {
-        let closes = keys::shortcuts(key, modified, modifiers)
-            .iter()
-            .any(|shortcut| self.keymap.command(shortcut) == Some(Command::CloseWindow));
-        if closes {
-            self.close_requested();
+        self.list_closed = false;
+        let steps = *key == Key::Named(Named::Tab) && (modifiers - Modifiers::SHIFT).is_empty();
+        match self.bound(key, modified, modifiers) {
+            Some(Command::CloseWindow) => self.close_requested(),
+            Some(Command::NextArea) => self.effects.push(Effect::FocusArea(true)),
+            Some(Command::PreviousArea) => self.effects.push(Effect::FocusArea(false)),
+            _ if steps => self.effects.push(Effect::FocusArea(!modifiers.shift())),
+            _ => {}
         }
     }
 

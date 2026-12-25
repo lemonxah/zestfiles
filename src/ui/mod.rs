@@ -93,7 +93,7 @@ pub fn view(app: &App) -> Element<'_> {
     };
 
     let main: Element<'_> = if app.leaving.small {
-        small::view(app)
+        area::part(app, Part::Jobs, small::view(app)).into()
     } else {
         column![
             area::part(app, Part::Toolbar, toolbar::view(app)),

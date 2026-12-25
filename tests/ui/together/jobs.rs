@@ -291,7 +291,7 @@ fn leftovers_are_offered_where_they_can_be_removed() {
     assert!(!screen.path("Music").join(PART).exists());
 }
 
-fn picking(config: Config, gate: &Gate, files: impl FnOnce(&Path)) -> Screen {
+pub fn picking(config: Config, gate: &Gate, files: impl FnOnce(&Path)) -> Screen {
     let mut screen = Screen::start_in(
         config,
         Session::default(),
@@ -319,7 +319,7 @@ fn picking_busy(gate: &Gate) -> Screen {
     screen
 }
 
-fn accept(screen: &mut Screen, name: &str) {
+pub fn accept(screen: &mut Screen, name: &str) {
     screen.select(&[name]);
     screen.click("Open");
     pump(screen, "the question", |screen| {
@@ -327,7 +327,7 @@ fn accept(screen: &mut Screen, name: &str) {
     });
 }
 
-fn leave(screen: &mut Screen) {
+pub fn leave(screen: &mut Screen) {
     pump(screen, "the end of the program", |screen| screen.exited);
     assert!(opened(screen).is_empty());
 }
@@ -493,7 +493,7 @@ fn a_password_is_asked_in_the_small_window() {
     assert!(screen.path("Documents/top.txt").exists());
 }
 
-fn stuck(screen: &mut Screen) {
+pub fn stuck(screen: &mut Screen) {
     let job = zestfiles::app::jobs::Job::new(
         1,
         "Stuck".into(),

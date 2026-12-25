@@ -1,5 +1,6 @@
 mod drives;
 mod jobs;
+mod small;
 mod unpacking;
 
 use crate::archives::{at, browsing, bundle, files, inside, opened, pack};
