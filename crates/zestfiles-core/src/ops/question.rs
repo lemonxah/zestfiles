@@ -26,6 +26,13 @@ pub enum Question {
         total: usize,
         again: bool,
     },
+    Partial {
+        path: PathBuf,
+        target: PathBuf,
+        items: u64,
+        total: u64,
+        bytes: u64,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -35,6 +42,7 @@ pub enum Reply {
     Skip,
     Rename(String),
     Delete,
+    Keep,
     Cancel,
 }
 

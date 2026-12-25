@@ -39,6 +39,12 @@ pub(super) enum Naming {
 }
 
 impl Checks {
+    pub(super) fn has_coarse_times(&self) -> bool {
+        self.place
+            .as_ref()
+            .is_some_and(|place| place.largest_file().is_some())
+    }
+
     pub(super) fn is_slow(&self) -> bool {
         self.place.as_ref().is_some_and(Place::is_slow)
     }
@@ -48,10 +54,9 @@ impl Checks {
             .is_some_and(|limit| metadata.is_file() && metadata.len() > limit)
     }
 
-    pub(super) fn compare_with(&mut self, source: &Path, folder: &Path) {
-        self.beside = source
-            .file_name()
-            .map(|name| folder.join(name))
+    pub(super) fn compare_with(&mut self, source: &Path, folder: &Path, known: Option<PathBuf>) {
+        self.beside = known
+            .or_else(|| source.file_name().map(|name| folder.join(name)))
             .filter(|target| self.place.is_some() && exists(target))
             .map(|target| (source.to_path_buf(), target));
     }

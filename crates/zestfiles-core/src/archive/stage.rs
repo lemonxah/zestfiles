@@ -18,6 +18,7 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 pub(super) struct Staging {
     root: PathBuf,
     pub(super) files: PathBuf,
+    _lock: Option<fs::File>,
 }
 
 fn unique_name() -> String {
@@ -38,7 +39,8 @@ impl Staging {
                 Err(error) => return Err(error).at(folder),
                 Ok(()) => {
                     let files = root.join("files");
-                    let staging = Self { root, files };
+                    let _lock = crate::ops::hold(&root);
+                    let staging = Self { root, files, _lock };
                     fs::create_dir(&staging.files).at(folder)?;
                     return Ok(staging);
                 }

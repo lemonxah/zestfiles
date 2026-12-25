@@ -235,7 +235,8 @@ pub(crate) fn is_one_entry(from: &Path, to: &Path) -> bool {
 
 pub(crate) fn rename_through(from: &Path, to: &Path) -> Result<()> {
     let folder = to.parent().unwrap_or(Path::new("/"));
-    let middle = hidden(folder, name_of(to)?, PART);
+    let middle = hidden(folder, name_of(to)?, OLD);
+    let _lock = super::leftovers::hold(from);
     relocated(from, &middle)?;
     relocated(&middle, to).inspect_err(|_| {
         let _ = relocate(&middle, from);
@@ -448,11 +449,25 @@ pub(crate) fn is_remote(folder: &Path, moving: bool) -> bool {
 pub(crate) struct Part {
     pub(crate) path: PathBuf,
     kept: bool,
+    _lock: Option<File>,
 }
 
 impl Part {
     pub(crate) fn own(path: PathBuf) -> Self {
-        Self { path, kept: false }
+        Self {
+            path,
+            kept: false,
+            _lock: None,
+        }
+    }
+
+    pub(crate) fn claimed(path: PathBuf) -> Self {
+        let _lock = super::hold(&path);
+        Self {
+            path,
+            kept: false,
+            _lock,
+        }
     }
 
     pub(crate) fn keep(mut self) {

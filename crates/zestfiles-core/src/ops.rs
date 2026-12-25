@@ -2,14 +2,19 @@
 mod drive_tests;
 mod engine;
 mod files;
+mod leftovers;
 mod names;
 mod question;
+#[cfg(test)]
+mod resume_tests;
 mod windows;
 
 pub(crate) use engine::{Engine, remove_tree, transfer_exact};
 pub(crate) use files::{
     explain, found, lstat, names_in, protect, relocate, relocated, rename_entry,
 };
+pub(crate) use leftovers::hold;
+pub use leftovers::{Leftover, clear_leftovers, leftover, put_back};
 pub use question::{Answered, Question, Reply};
 
 pub(crate) use names::{Numbered, exists, fit, free, label, name_of, tidy};
@@ -93,6 +98,13 @@ pub struct Outcome {
     pub failed: Vec<(PathBuf, Error)>,
     pub cancelled: bool,
     pub unwritten: bool,
+    pub again: Vec<Again>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Again {
+    pub source: PathBuf,
+    pub target: Option<PathBuf>,
 }
 
 fn folder_at(path: &Path) -> Result<PathBuf> {
@@ -147,6 +159,19 @@ fn transfer_with(
         sources.retain(|source| seen.insert(source.clone()));
     }
     engine.transfer(&sources, &folder)?;
+    Ok(engine.outcome)
+}
+
+pub fn go_on(
+    drives: &Drives,
+    kind: Transfer,
+    items: &[Again],
+    folder: &Path,
+    control: &Control,
+    observer: &dyn Observer,
+) -> Result<Outcome> {
+    let mut engine = Engine::new(kind, control, observer).on(drives);
+    engine.go_on(items, &folder_at(folder)?)?;
     Ok(engine.outcome)
 }
 
@@ -291,7 +316,7 @@ fn write_part(
         .mode(mode)
         .open(&hidden)
         .map_err(|error| creation(path, error))?;
-    let part = files::Part::own(hidden);
+    let part = files::Part::claimed(hidden);
     fill(&mut output)?;
     Ok(part)
 }
