@@ -872,6 +872,13 @@ fn the_pictures_on_a_folder_follow_its_contents() {
     picture(&screen.path("Plain/new.png"), 50, 50);
     screen.key("f5");
     assert_eq!(previews(&screen, "Plain"), 1);
+    picture(&screen.path("Plain/other.png"), 50, 50);
+    let later = SystemTime::now() + Duration::from_secs(5);
+    let plain = fs::File::open(screen.path("Plain")).unwrap();
+    plain.set_modified(later).unwrap();
+    screen.open_file("Album");
+    screen.key("alt+up");
+    assert_eq!(previews(&screen, "Plain"), 2);
 }
 
 #[test]
