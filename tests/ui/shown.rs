@@ -506,6 +506,41 @@ fn everything_that_can_be_clicked_in_a_dialog_takes_the_focus() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+#[test]
+fn a_small_dialog_scrolls_to_the_control_with_the_focus() {
+    let mut wrong = BTreeSet::new();
+    for (name, open) in openings() {
+        let mut screen = crowded(full(20.0));
+        open(&mut screen);
+        screen.resize(420.0, 300.0);
+        let mut places: Vec<Rectangle> = Vec::new();
+        for _ in 0..80 {
+            screen.key("tab");
+            let whole = screen.find_all(|candidate| match candidate {
+                Candidate::Focusable {
+                    bounds,
+                    visible_bounds,
+                    state,
+                    ..
+                } if state.is_focused() => Some((bounds, visible_bounds)),
+                _ => None,
+            });
+            let [(bounds, seen)] = whole.as_slice() else {
+                panic!("{name}: {} controls have the focus", whole.len());
+            };
+            if places.first() == Some(bounds) {
+                break;
+            }
+            places.push(*bounds);
+            let seen = seen.unwrap_or_default();
+            if seen.height < bounds.height.min(40.0) - 1.0 {
+                wrong.insert(format!("{name}: {} of {}", seen.height, bounds.height));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 fn dialogs_are_whole(size: f32) {
     let mut wrong = BTreeSet::new();
     let mut seen = BTreeSet::new();
