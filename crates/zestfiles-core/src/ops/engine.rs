@@ -1048,8 +1048,10 @@ impl<'a> Engine<'a> {
             self.control,
             &mut |bytes| self.advance(0, bytes),
         )?;
-        if self.remote {
-            output.sync_all().map_err(|error| explain(source, error))?;
+        if self.remote || self.checks.is_remote() {
+            self.drives
+                .settle(&output)
+                .map_err(|error| explain(source, error))?;
         }
         part.keep();
         if linked {

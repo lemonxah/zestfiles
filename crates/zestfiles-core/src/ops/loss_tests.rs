@@ -1,5 +1,6 @@
 use super::names::exists;
 use super::*;
+use crate::drives::Place;
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 use tempfile::{TempDir, tempdir};
@@ -294,4 +295,37 @@ fn a_drive_that_cannot_write_out_a_folder_does_not_stop_a_move() {
     let drives = Drives::none().settling(|_| Err(rustix::io::Errno::INVAL.into()));
     let outcome = world.carry(&drives, std::slice::from_ref(&source), &Script::default());
     assert!(outcome.failed.is_empty() && !exists(&source));
+}
+
+#[test]
+fn a_copy_that_a_server_refuses_at_the_end_is_not_taken_for_complete() {
+    let world = world();
+    let source = world.file("from/a", "a");
+    let full = |file: &fs::File| {
+        if file.metadata()?.is_file() {
+            return Err(rustix::io::Errno::NOSPC.into());
+        }
+        Ok(())
+    };
+    let drives = Drives::with(|_| {
+        Some(Place {
+            id: "share".into(),
+            remote: true,
+            ..Place::default()
+        })
+    })
+    .syncing(|_| Ok(()))
+    .settling(full);
+    for kind in [Transfer::Copy, Transfer::Move] {
+        let (script, control) = (Script::default(), Control::new());
+        let engine = Engine::new(kind, &control, &script)
+            .on(&drives)
+            .without_renames();
+        let sources = std::slice::from_ref(&source);
+        let outcome = transfer_with(engine, kind, sources, &world.to).unwrap();
+        assert_eq!(outcome.failed.len(), 1, "{kind:?}");
+        assert!(outcome.changes.is_empty());
+        assert!(names_in(&world.to).unwrap().is_empty());
+        assert_eq!(text(&source), "a");
+    }
 }
