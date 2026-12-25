@@ -6,6 +6,7 @@ use crate::app::cleaning::OldTrash;
 use crate::app::dialog::{DialogMessage, Facts, Folders, ModeChange};
 use crate::app::drives::{self, DriveMessage, DriveTask};
 use crate::app::errands::{self, Errand};
+use crate::app::folder_icon;
 use crate::app::leftovers;
 use crate::app::lookups::{self, Lookup};
 use crate::app::message::{
@@ -14,10 +15,12 @@ use crate::app::message::{
 };
 use crate::app::outside::{Outside, System};
 use crate::app::ownership::{self, GroupChange};
+use crate::app::quick_look::{self, Task};
 use crate::app::results::Recheck;
 use crate::app::seeker::{self, Seek};
 use crate::app::signin::{self, SecretTask};
 use crate::app::turns::{self, Turn, Turns};
+use crate::app::windows::WindowMessage;
 use crate::app::{defaults, media};
 use crate::bus::{self, Awake, Buses};
 use iced::Point;
@@ -40,7 +43,9 @@ use zestfiles_core::clipboard::{self, Contents, Files};
 use zestfiles_core::config::{self, Config, KeepAwake, OneAtATime};
 use zestfiles_core::devices::{self, Device};
 use zestfiles_core::drives::Drives;
+use zestfiles_core::folder_icons::Store;
 use zestfiles_core::icons::IconTheme;
+use zestfiles_core::moved::{self, MovedTab};
 use zestfiles_core::nav::{self, Location};
 use zestfiles_core::network::{self, Attempt, Credentials, Share};
 use zestfiles_core::ops::{
@@ -54,9 +59,10 @@ use zestfiles_core::thumbs::{self, Thumbnailer};
 use zestfiles_core::trash::{Trash, TrashItem};
 use zestfiles_core::undo::{self, Record};
 use zestfiles_core::watch::Watcher;
+use zestfiles_core::web;
 use zestfiles_core::{
     Control, Entry, Error, Kind, Progress, actions, apps, chooser, entry, icons, preview, process,
-    properties, tags, theme, vcs,
+    properties, tags, theme, vcs, wallpaper,
 };
 
 #[derive(Clone, Debug)]
@@ -104,6 +110,10 @@ pub enum JobSpec {
         change: tags::Change,
         known: Vec<PathBuf>,
     },
+    Download {
+        address: String,
+        folder: PathBuf,
+    },
     Undo(Box<Record>),
     Redo(Box<Record>),
 }
@@ -149,6 +159,7 @@ pub enum Effect {
     UnlessTyping(zestfiles_core::keymap::Command),
     Scroll(PaneId, f32),
     ScrollTo(Id, f32),
+    ScrollBy(Id, f32),
     Locate {
         point: Point,
         zones: Vec<(Id, DropZone)>,
@@ -264,6 +275,14 @@ pub enum Effect {
         terminal: String,
     },
     NewWindow(Option<String>),
+    MoveTab(u64, Box<MovedTab>),
+    Attention(Option<String>),
+    QuickLook(Box<Task>),
+    FolderIcon(Box<folder_icon::Task>),
+    Wallpaper {
+        command: String,
+        file: PathBuf,
+    },
     CopyFiles(Files),
     CopyText(String),
     ReadClipboard {
@@ -346,6 +365,8 @@ pub struct Env {
     pub search: Tools,
     pub arrivals: Arrivals,
     pub outside: Arc<dyn Outside>,
+    pub folder_icons: Store,
+    pub curl: PathBuf,
     pub system: bool,
     pub buses: Buses,
     pub clipboard: Arc<Mutex<Option<Contents>>>,
@@ -375,6 +396,8 @@ impl Env {
             search: Tools::system(),
             arrivals: Arrivals::system(),
             outside: Arc::new(System::default()),
+            folder_icons: Store::new(places::data_dir().join("zestfiles")),
+            curl: web::CURL.into(),
             system: true,
             buses: Buses::usual(),
             clipboard: Arc::default(),
@@ -545,6 +568,7 @@ const THUMB_WORKERS: usize = 6;
 const FAR_THUMB_WORKERS: usize = 3;
 const SAVE_DELAY: Duration = Duration::from_millis(400);
 const LAST: Duration = Duration::from_secs(3);
+const WINDOW_LIMIT: Duration = Duration::from_secs(10);
 pub const MOUNTS: &str = "/proc/self/mountinfo";
 pub const DISKS: &str = "/dev/disk/by-uuid";
 
@@ -1166,6 +1190,25 @@ fn job(
                 Err(error) => failed(error),
             }
         }
+        JobSpec::Download { address, folder } => {
+            match process::find_program(&env.curl)
+                .ok_or_else(|| Error::MissingProgram(web::CURL.into()))
+                .and_then(|curl| {
+                    let task = web::Task {
+                        drives: &env.drives,
+                        control,
+                        observer: &observer,
+                    };
+                    web::save(&task, &curl, &address, &folder)
+                }) {
+                Ok((path, change)) => JobDone {
+                    targets: vec![path],
+                    changes: vec![change],
+                    ..empty_done()
+                },
+                Err(error) => failed(error),
+            }
+        }
         JobSpec::Undo(record) => revert(undo::undo_with(&env.trash, *record, control)),
         JobSpec::Redo(record) => revert(undo::redo_with(&env.trash, *record, control)),
     };
@@ -1291,6 +1334,8 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
         | Effect::Exit
         | Effect::Job { .. }
         | Effect::KeepAwake(_)
+        | Effect::Attention(_)
+        | Effect::ScrollBy(..)
         | Effect::Watch(_)
         | Effect::Thumbnails(_)
         | Effect::Read(_)
@@ -1505,7 +1550,11 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             pane,
             rename: false,
             result: match contents {
-                Some(contents) => ops::write_new_file(&parent, &name, &contents),
+                Some(contents) => {
+                    env.outside.visit(&parent);
+                    let name = ops::allowed_name(&env.drives, &parent, &name);
+                    ops::write_new_file(&parent, &name, &contents)
+                }
                 None => {
                     let name = match &template {
                         Some(_) => ops::free_name(&parent, &name),
@@ -1620,6 +1669,26 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
                             )
                         }),
                 );
+            }
+        }
+        Effect::MoveTab(id, tab) => {
+            let result = if env.system {
+                std::env::current_exe()
+                    .map_err(|error| Error::Invalid(error.to_string()))
+                    .and_then(|program| moved::send(&program, &tab, WINDOW_LIMIT))
+            } else {
+                Ok(())
+            };
+            emit(Message::Window(WindowMessage::TabMoved(
+                id,
+                result.map_err(Failure::from),
+            )));
+        }
+        Effect::QuickLook(task) => quick_look::work(*task, env, &**emit),
+        Effect::FolderIcon(task) => folder_icon::work(*task, env, &**emit),
+        Effect::Wallpaper { command, file } => {
+            if env.system || !command.is_empty() {
+                launched(wallpaper::set(&command, &file));
             }
         }
         Effect::CopyFiles(files) => {
@@ -1971,6 +2040,7 @@ fn open(
     terminal: &str,
     env: &Env,
 ) -> Result<Vec<PathBuf>, Error> {
+    let terminal = apps::detect_terminal(terminal);
     let mut groups: Vec<(&apps::App, Vec<PathBuf>)> = Vec::new();
     let mut unknown = Vec::new();
     for (path, mime) in files {
@@ -1991,7 +2061,6 @@ fn open(
             None => unknown.push(path.clone()),
         }
     }
-    let terminal = apps::detect_terminal(terminal);
     for (app, paths) in groups {
         apps::launch(app, &paths, &terminal)?;
     }

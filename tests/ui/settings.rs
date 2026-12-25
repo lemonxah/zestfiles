@@ -217,7 +217,11 @@ fn fields(config: &Config) -> Vec<(String, String)> {
             keep_awake,
             notify_after_seconds,
             trash_days,
-            on_connect
+            on_connect,
+            start_folder,
+            open_folders_in,
+            confirm_close_tabs,
+            wallpaper_command
         }
     );
     fields!(list, "view.", &config.view, View {
@@ -273,7 +277,7 @@ fn second(screen: &mut Screen, name: &str) {
         "view.thumbnail-limit-mb" => 8,
         "behaviour.notify-after-seconds" | "behaviour.trash-days" => 7,
         "view.date-style" | "behaviour.on-connect" => 4,
-        "behaviour.start-in" => 2,
+        "behaviour.open-folders-in" => 2,
         _ => 3,
     };
     pick(screen, name, 1, options);
@@ -341,6 +345,30 @@ const CONTROLS: &[(PreferencesPage, &str, Use)] = &[
     (PreferencesPage::View, "interface.preview", toggle),
     (PreferencesPage::View, "interface.preview-width", high),
     (PreferencesPage::Behaviour, "behaviour.start-in", second),
+    (
+        PreferencesPage::Behaviour,
+        "behaviour.start-folder",
+        |screen, name| {
+            input(screen, &format!("{name}:input"), "/tmp");
+        },
+    ),
+    (
+        PreferencesPage::Behaviour,
+        "behaviour.open-folders-in",
+        second,
+    ),
+    (
+        PreferencesPage::Behaviour,
+        "behaviour.confirm-close-tabs",
+        toggle,
+    ),
+    (
+        PreferencesPage::Behaviour,
+        "behaviour.wallpaper-command",
+        |screen, name| {
+            input(screen, &format!("{name}:input"), "feh {file}");
+        },
+    ),
     (PreferencesPage::Behaviour, "behaviour.single-click", toggle),
     (
         PreferencesPage::Behaviour,
@@ -683,7 +711,7 @@ fn choices_store_the_option_that_was_clicked() {
     pick(&mut screen, "view.date-style", 1, 4);
     assert_eq!(screen.app.config.view.date_style, DateStyle::Iso);
     open_page(&mut screen, PreferencesPage::Behaviour);
-    pick(&mut screen, "behaviour.start-in", 1, 2);
+    pick(&mut screen, "behaviour.start-in", 1, 3);
     assert_eq!(screen.app.config.behaviour.start_in, StartIn::LastSession);
     pick(&mut screen, "behaviour.executables", 2, 3);
     assert_eq!(screen.app.config.behaviour.executables, Executables::Open);

@@ -323,6 +323,7 @@ impl App {
         self.apply_check(id, asked, hits, &config);
         self.read_tags(id, fresh.iter().map(|entry| entry.path.clone()).collect());
         self.show_launchers(id, super::opening::launchers(&fresh));
+        self.describe_folders(id, super::folder_icon::folders(&fresh));
         self.check_parents(id, super::access::parents(&fresh));
         self.recheck_waiting(id);
     }

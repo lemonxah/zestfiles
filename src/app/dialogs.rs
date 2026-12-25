@@ -717,6 +717,7 @@ impl App {
                     Confirm::Open(opening) => self.open_agreed(opening),
                     Confirm::OldTrash { days, .. } => self.accept_trash_days(days),
                     Confirm::Close { .. } => self.keep_running(),
+                    Confirm::CloseTabs { ask_again } => self.close_with_tabs(ask_again),
                     Confirm::Finishing => {}
                     Confirm::Overwrite(path) => self.finish_choosing(vec![path]),
                     Confirm::Leftovers(paths) => self.remove_leftovers(paths),
@@ -863,6 +864,8 @@ impl App {
                     });
                 }
             }
+            Dialog::ChangeIcon(_) => {}
+            Dialog::WebDrop(state) => self.save_dropped(state.curl.is_some()),
             Dialog::Executable(_) => {
                 self.dialog_message(DialogMessage::Execute(RunChoice::Run));
             }

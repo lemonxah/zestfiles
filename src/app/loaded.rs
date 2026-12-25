@@ -1,6 +1,7 @@
 use super::closing::WAITING;
 use super::dialog::{Connect, Dialog, DialogMessage, Password, PasswordFor};
 use super::effect::{DISKS, Effect, JobSpec, MOUNTS};
+use super::folder_icon;
 use super::jobs::Job;
 use super::message::{Failure, FailureKind, JobDone, Loaded, Message, PaneId};
 use super::pane::Pane;
@@ -93,6 +94,7 @@ impl App {
                 .filter_map(|path| path.parent().map(Path::to_path_buf)),
         );
 
+        self.icons_after_job(&job.spec, &done);
         let trashed = done
             .changes
             .iter()
@@ -166,7 +168,7 @@ impl App {
                 return;
             }
             (_, Some(failure)) if failure.kind != FailureKind::Cancelled => {
-                self.toast(ToastKind::Error, failure.text.clone());
+                self.toast_offer(ToastKind::Error, failure.text.clone(), again);
             }
             (_, Some(_)) => self.toast(ToastKind::Info, format!("{} was cancelled", job.title)),
             _ if done.cancelled => {
@@ -233,6 +235,9 @@ impl App {
             } else if *path == theme_file {
                 self.effects
                     .push(Effect::LoadTheme(self.config.appearance.theme.clone()));
+            } else if *path == self.env.folder_icons.file() {
+                self.effects
+                    .push(Effect::FolderIcon(Box::new(folder_icon::Task::Load)));
             } else if *path == self.env.bookmarks_file {
                 self.effects.push(Effect::LoadPlaces);
             } else if *path == self.env.searches_file() {

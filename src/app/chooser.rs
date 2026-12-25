@@ -125,6 +125,9 @@ impl Chooser {
                 *open != OpenIn::Here
             }
             Message::SetViewDefault
+            | Message::Views(_)
+            | Message::Window(_)
+            | Message::FolderIcon(_)
             | Message::Tab(_)
             | Message::Dialog(DialogMessage::Tag(_))
             | Message::Sidebar(
@@ -179,6 +182,7 @@ fn blocked(command: Command) -> bool {
             | Command::TabNine
             | Command::MoveTabLeft
             | Command::MoveTabRight
+            | Command::MoveTabToWindow
             | Command::NewWindow
             | Command::OpenInNewTab
             | Command::OpenInNewWindow
@@ -189,6 +193,8 @@ fn blocked(command: Command) -> bool {
             | Command::MoveToOtherPane
             | Command::Preferences
             | Command::Shortcuts
+            | Command::ChangeIcon
+            | Command::SetWallpaper
     )
 }
 

@@ -513,6 +513,14 @@ fn behaviour(behaviour: &mut Behaviour) -> impl FnOnce(&mut Fields) {
         );
         fields.read("trash-days", &mut behaviour.trash_days, whole(TRASH_DAYS));
         fields.read("on-connect", &mut behaviour.on_connect, choice);
+        fields.read("start-folder", &mut behaviour.start_folder, text);
+        fields.read("open-folders-in", &mut behaviour.open_folders_in, choice);
+        fields.read(
+            "confirm-close-tabs",
+            &mut behaviour.confirm_close_tabs,
+            flag,
+        );
+        fields.read("wallpaper-command", &mut behaviour.wallpaper_command, text);
     }
 }
 

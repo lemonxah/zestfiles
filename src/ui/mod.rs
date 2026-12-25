@@ -19,6 +19,7 @@ pub mod menu;
 pub mod pathbar;
 pub mod pointer;
 pub mod preview;
+pub mod quick_look;
 pub mod searchbar;
 pub mod searchnotes;
 pub mod shorten;
@@ -114,6 +115,9 @@ pub fn view(app: &App) -> Element<'_> {
         app.drag
             .as_ref()
             .map_or_else(nothing, |state| drag::view(app, state)),
+        app.quick_look
+            .as_ref()
+            .map_or_else(nothing, |look| quick_look::view(app, look)),
         app.dialogs.last().map_or_else(nothing, |dialog| {
             opaque(
                 stack![

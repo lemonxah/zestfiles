@@ -19,7 +19,7 @@ pub use question::{Answered, Question, Reply};
 
 pub(crate) use names::{Numbered, exists, fit, free, label, name_of, tidy};
 
-use crate::drives::Drives;
+use crate::drives::{Drives, Names};
 use crate::trash::{Trash, TrashItem};
 use crate::undo::Change;
 use crate::{Control, Entry, Error, IoContext, Kind, Progress, Result};
@@ -173,6 +173,31 @@ pub fn go_on(
     let mut engine = Engine::new(kind, control, observer).on(drives);
     engine.go_on(items, &folder_at(folder)?)?;
     Ok(engine.outcome)
+}
+
+pub(crate) fn check_largest(drives: &Drives, folder: &Path, file: &Path, size: u64) -> Result<()> {
+    let limit = drives
+        .place(folder)
+        .and_then(|place| Some((place.largest_file()?, place.title()?)));
+    match limit {
+        Some((limit, title)) if size > limit => Err(Error::Invalid(format!(
+            "{} is too large for {title}, a file there can have 4 GiB at most",
+            label(file)
+        ))),
+        _ => Ok(()),
+    }
+}
+
+pub fn allowed_name(drives: &Drives, folder: &Path, name: &str) -> String {
+    let free = drives
+        .place(folder)
+        .is_none_or(|place| place.names() == Names::Free);
+    if free || name_problem(name).is_none() {
+        return name.to_string();
+    }
+    windows::replacement(OsStr::new(name))
+        .to_string_lossy()
+        .into_owned()
 }
 
 pub(crate) fn check_room(
@@ -344,15 +369,28 @@ fn write_part(
 }
 
 pub fn write_new_file(parent: &Path, name: &str, contents: &[u8]) -> Result<(PathBuf, Change)> {
-    let wanted = new_path(parent, name)?;
-    let folder = wanted.parent().unwrap_or(Path::new("/"));
-    let part = write_part(&wanted, 0o666, |output| {
+    receive(parent, name, |output, wanted| {
         output
             .write_all(contents)
-            .map_err(|error| explain(&wanted, error))
+            .map_err(|error| explain(wanted, error))?;
+        Ok(name.to_string())
+    })
+}
+
+pub(crate) fn receive(
+    parent: &Path,
+    name: &str,
+    fill: impl FnOnce(&mut fs::File, &Path) -> Result<String>,
+) -> Result<(PathBuf, Change)> {
+    let wanted = new_path(parent, name)?;
+    let folder = wanted.parent().unwrap_or(Path::new("/"));
+    let mut name = String::new();
+    let part = write_part(&wanted, 0o666, |output| {
+        name = fill(output, &wanted)?;
+        check_name(&name)
     })?;
     loop {
-        let path = folder.join(free(folder, OsStr::new(name), false));
+        let path = folder.join(free(folder, OsStr::new(&name), false));
         match relocated(&part.path, &path) {
             Err(Error::Exists(_)) => {}
             Err(error) => return Err(error),

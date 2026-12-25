@@ -1,6 +1,6 @@
 use crate::app::{App, Thumb};
 use std::path::{Path, PathBuf};
-use zestfiles_core::{icons, mime};
+use zestfiles_core::mime;
 
 pub const SIDE: u32 = 48;
 
@@ -65,7 +65,7 @@ pub fn picture(app: &App, paths: &[PathBuf]) -> Option<Picture> {
         None => !remote() && first.is_dir(),
     };
     let names = match known {
-        _ if is_folder => icons::for_folder(first),
+        _ if is_folder => app.folder_names(first),
         Some(entry) => mime::icon_names(&entry.mime),
         None if remote() => mime::icon_names("application/octet-stream"),
         None => mime::icon_names(&mime::for_path(first)),

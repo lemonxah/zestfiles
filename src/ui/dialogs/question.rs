@@ -132,6 +132,7 @@ fn room<'a>(app: &'a App, asking: &Asking, folder: &Path, needed: u64, free: u64
             },
         ) => "Move anyway",
         Some(JobSpec::Extract { .. } | JobSpec::Unpack { .. }) => "Extract anyway",
+        Some(JobSpec::Download { .. }) => "Save anyway",
         _ => "Copy anyway",
     };
     let name = if folder == app.env.archives.folder() {

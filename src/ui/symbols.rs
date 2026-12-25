@@ -245,6 +245,10 @@ const SYMBOLS: &[(&str, &[u8])] = &[
         include_bytes!("../../assets/symbols/sliders-horizontal.svg"),
     ),
     (
+        "preferences-desktop-wallpaper",
+        include_bytes!("../../assets/symbols/wallpaper.svg"),
+    ),
+    (
         "preferences-keyboard",
         include_bytes!("../../assets/symbols/keyboard.svg"),
     ),
@@ -313,6 +317,10 @@ const SYMBOLS: &[(&str, &[u8])] = &[
         include_bytes!("../../assets/symbols/layout-grid.svg"),
     ),
     ("view-list", include_bytes!("../../assets/symbols/list.svg")),
+    (
+        "view-fullscreen",
+        include_bytes!("../../assets/symbols/maximize.svg"),
+    ),
     (
         "view-preview",
         include_bytes!("../../assets/symbols/panel-right.svg"),

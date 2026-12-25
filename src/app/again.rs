@@ -29,6 +29,15 @@ impl JobSpec {
 }
 
 pub(super) fn offer(job: &Job, done: &JobDone) -> Option<(String, Message)> {
+    if matches!(job.spec, JobSpec::Download { .. }) && done.error.is_some() && !done.cancelled {
+        return Some((
+            "Retry".into(),
+            Message::GoOn(Box::new(GoOn {
+                spec: job.spec.clone(),
+                cut: false,
+            })),
+        ));
+    }
     let (action, folder) = match &job.spec {
         JobSpec::Transfer { action, folder, .. } | JobSpec::GoOn { action, folder, .. } => {
             (*action, folder)

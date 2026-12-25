@@ -40,6 +40,9 @@ pub fn folder_icon(app: &App, path: &Path) -> (Vec<String>, &'static str) {
         "folder-remote" => "folder-remote",
         _ => "folder",
     };
+    if let Some(own) = app.folder_icons.chosen.get(path) {
+        names.insert(0, own.clone());
+    }
     (names, symbol)
 }
 

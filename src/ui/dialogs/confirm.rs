@@ -3,10 +3,12 @@ use super::shorten::{brief, shortened};
 use crate::app::App;
 use crate::app::dialog::{Confirm, DialogMessage, OpenHow, RunChoice};
 use crate::app::message::{Message, OpenIn};
+use crate::app::windows::WindowMessage;
 use crate::ui::kit::{self, Element, Look};
 use iced::Length;
 use iced::widget::Column;
 use std::path::{Path, PathBuf};
+use zestfiles_core::config::StartIn;
 use zestfiles_core::entry::display_name;
 use zestfiles_core::format::count;
 
@@ -134,6 +136,26 @@ pub fn view<'a>(app: &'a App, confirm: &'a Confirm) -> Element<'a> {
         .mark("warning", style.danger)
         .cancel(app)
         .button(app, "Replace", Look::Danger, submit),
+        Confirm::CloseTabs { ask_again } => question(
+            app,
+            format!("Close {}?", count(app.tabs.len(), "tab", "tabs")),
+            if app.config.behaviour.start_in == StartIn::LastSession {
+                "They open again with the next window.".into()
+            } else {
+                "The window has more than one tab.".into()
+            },
+        )
+        .part(kit::check(style, "Ask every time", *ask_again, |on| {
+            Message::Window(WindowMessage::AskAgain(on))
+        }))
+        .cancel(app)
+        .button(
+            app,
+            "Close this tab",
+            Look::Outlined,
+            Some(Message::Window(WindowMessage::CloseTabInstead)),
+        )
+        .submit(app, "Close window", true),
         Confirm::Leftovers(paths) => {
             let mut names: Vec<Element<'a>> = paths
                 .iter()

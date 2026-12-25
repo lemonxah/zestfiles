@@ -241,6 +241,10 @@ impl Pane {
             )
     }
 
+    pub fn is_listed(&self) -> bool {
+        self.status == Status::Ready && !self.is_asking()
+    }
+
     pub fn is_waiting(&self) -> bool {
         match &self.search {
             Some(search) if search.running => search.found == 0,

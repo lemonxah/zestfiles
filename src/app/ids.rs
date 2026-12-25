@@ -50,6 +50,30 @@ pub fn mark(name: &str, path: &Path) -> Id {
     Id::from(hex(&format!("mark:{name}:"), path))
 }
 
+pub fn quick_look() -> Id {
+    Id::new("quick-look")
+}
+
+pub fn quick_look_picture() -> Id {
+    Id::new("quick-look:picture")
+}
+
+pub fn quick_look_content() -> Id {
+    Id::new("quick-look:content")
+}
+
+pub fn quick_look_details() -> Id {
+    Id::new("quick-look:details")
+}
+
+pub fn quick_look_place() -> Id {
+    Id::new("quick-look:place")
+}
+
+pub fn folder_icon(name: &str) -> Id {
+    Id::from(format!("folder-icon:{name}"))
+}
+
 pub fn dialog() -> Id {
     Id::new("dialog")
 }

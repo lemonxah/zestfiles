@@ -7,6 +7,8 @@ A file browser for Wayland, written in Rust with iced. The interface is small, s
 - Icon, compact and details views, with sorting, grouping, zoom and thumbnails. Every folder can keep its own view
 - Details view with folders that open in the list, sizes of folders, and columns for the details of pictures, audio and video
 - Tabs, split view, folder tree and a preview panel for text, pictures, PDF files, archives and media details
+- Large preview at the size of the window with zoom
+- Tabs can move to a window of their own, and folders from other programs can open as tabs of the open window
 - Sidebar with places, bookmarks, devices, network and tags
 - Copy, move, link, duplicate and delete, with progress, pause, conflict questions, undo and redo
 - File commands for folders in the sidebar, the folder tree and the path bar, and for files in Recent, tag lists and search results
@@ -17,13 +19,15 @@ A file browser for Wayland, written in Rust with iced. The interface is small, s
 - Search by name and contents in a folder, the home folder or all local disks, with regular expressions and filters for type, name ending, size and date
 - Search in the text of PDF and office files, and saved searches in the sidebar
 - Renaming many files at once: replace text, insert, remove, number, date, change case and templates, with the date of photos and the tags of music
-- Drag and drop, and a clipboard shared with other programs
+- Drag and drop, also of links and pictures from web browsers, and a clipboard shared with other programs
 - Drives: mount, unmount, eject and unlock encrypted disks. Disk images can be mounted too
 - Network: SMB, SFTP, NFS, FTP, FTPS and WebDAV servers, and phones with MTP
 - Properties with permissions, owner, group and checksums (MD5, SHA-1, SHA-256, BLAKE3)
 - Own commands in the context menu, with import from Thunar
 - Tags with own names and colours, new files from templates, and git status in lists
 - Launchers (`.desktop`) with their name and icon, and web links (`.url`)
+- Colours, icons and own pictures for folders
+- Setting a picture as wallpaper
 - Every dialog, the sidebar, toolbar, path bar and tabs can be used by keyboard. Shortcuts for every command can be changed
 - File dialogs of other programs through xdg-desktop-portal, and a file chooser for scripts
 - Settings, themes and icon themes are read again when their files change
@@ -72,6 +76,8 @@ zestfiles starts other programs for some tasks. Without them only that task is m
 | `rsvg-convert` | librsvg | librsvg2-bin | Thumbnails of SVG files |
 | `ffprobe` | ffmpeg | ffmpeg | Details of audio and video, renaming music by its tags |
 | `git` | git | git | Git status |
+| `zesthue`, `swww`, `awww` or `hyprctl` | swww, hyprland | not packaged | Setting the wallpaper |
+| `curl` | curl | curl | Saving the file behind a dropped link |
 | `avahi-browse` | avahi | avahi-utils | Finding servers on the local network |
 | `gsettings` | glib2 | libglib2.0-bin | Name of the system icon theme |
 | `xdg-open` | xdg-utils | xdg-utils | Web links when no default web browser is set |
@@ -88,7 +94,7 @@ to show in its folder, a file:// address, a network address such as
 smb://server/share, or one of trash:, recent:, network: and tag:NAME.
 
 Options:
-  -n, --new-window       Do not restore the last session
+  -n, --new-window       Always open a window, without the last tabs
   -s, --select PATH      Open the folder of PATH and select it
   -p, --properties PATH  Show the properties of PATH
       --choose           Choose a file, see zestfiles --choose --help
@@ -98,7 +104,7 @@ Options:
   -V, --version          Print the version
 ```
 
-`--select` and `--properties` can be given more than once. Use `--` before a name that starts with `-`. The exit code is 2 when an option is wrong. Every call opens a new window.
+`--select` and `--properties` can be given more than once. Use `--` before a name that starts with `-`. The exit code is 2 when an option is wrong. A call opens a new window. With `open-folders-in = "tab"`, a call with a location adds tabs to the window that was used last instead. `--new-window` always opens a window.
 
 The location bar takes the same locations. `Ctrl+L` starts editing it, and it completes folder names.
 
@@ -117,7 +123,8 @@ The location bar takes the same locations. `Ctrl+L` starts editing it, and it co
 | Drag a column header | Move the column. `Esc` cancels. A click sorts, and dragging the line between two headers changes the width |
 | Rest on a shortened name | Show the whole name. This also works for the values of the columns |
 | `Ctrl` click, `Shift` click | Add one item, add everything up to the item |
-| `Ctrl` and wheel | Zoom |
+| `Ctrl` and wheel, `Ctrl` and touchpad scrolling | Zoom |
+| Wheel or touchpad scrolling on the tabs | Scroll the tabs when they do not fit |
 | Back and forward buttons | Back and forward |
 | Right click or long press on Back or Forward in the toolbar | List of the visited places. A click opens one and keeps the others |
 
@@ -143,6 +150,48 @@ Unfinished copies have hidden names that end in `.zestfiles-part`, and folders t
 
 When the window is closed while tasks run, they can be stopped or go on in a small window. The small window closes when all tasks are finished. Extracting items to open, copy or drag them stops with the window without a question, because the extracted copies are removed then. The file chooser has no small window, see [File chooser](#file-chooser).
 
+### Links and pictures from a browser
+
+A link that is dropped on a folder opens a question:
+
+| Answer | Result |
+| --- | --- |
+| Save the file | `curl` downloads the address into the folder. Progress, pause and cancel are at the bottom of the window. Only offered when `curl` is installed |
+| Save a link | Writes a `.url` file with the address, see [Opening files](#opening-files) |
+| Cancel | Nothing is written |
+
+A picture that the browser sends as data is written to the folder without a question. Dropped text is written to `Dropped text.txt`.
+
+Only `http` and `https` addresses are taken, also after a redirect. The name of the file comes from the server or the address, without folders, control characters and leading dots. A file that exists is not replaced, the new one gets a number. Saved files are not opened and not made executable. `curl` runs without the cookies of the browser and without its own settings file, so a file behind a login cannot be saved this way.
+
+### Views
+
+The "View" menu sets the view of the open folder, which is remembered for that folder with `remember-folders = true`. The last entries work on more than one folder:
+
+| Entry | Result |
+| --- | --- |
+| Use as default view | Folders without a view of their own use this view |
+| Use this view for all folders | The same, and the remembered views of all folders are removed |
+| Forget the views of all folders | The remembered views are removed, and all folders use the default view |
+
+The message that appears after the last two has an "Undo" button.
+
+### Large preview
+
+`Shift+Space` shows the selected file at the size of the window: pictures, the first page of PDF files, stills of videos, text, media details, and lists of archives and folders. When several files are selected, it goes through those.
+
+| Key or action | Result |
+| --- | --- |
+| Arrow keys | Next and previous file |
+| `Enter` | Open the file |
+| `Escape`, `Space`, `Shift+Space` | Close |
+| `+`, `-`, wheel, `Ctrl` and touchpad scrolling | Zoom |
+| `0`, `1`, double click | Fit into the window, full size |
+| Drag, touchpad scrolling | Move a zoomed picture |
+| `PageUp`, `PageDown`, `Home`, `End` | Scroll text and lists |
+
+Pictures larger than 4096 pixels are scaled down, pages and stills larger than 3072 pixels too. Pictures of more than 512 MiB in memory cannot be shown. The programs are those for [thumbnails](#programs-it-uses). Text stops after 64 KiB, archives after 200 and folders after 100 items.
+
 ### Folders in the details view
 
 The arrow before a folder shows its contents below it, at any depth. Every level is sorted and filtered like the list, and the filter keeps the folders of the items it finds. Selecting, dragging, renaming, deleting and all other commands work across the levels. When a folder and items inside it are selected, copying, moving, deleting and dragging use the folder only.
@@ -166,6 +215,18 @@ With `folder-sizes = "size"`, the size column shows the size of everything insid
 The columns `dimensions`, `duration`, `taken`, `artist`, `title` and `album` are chosen in the menu of the column header. The files are read in the background for the rows on the screen, or for up to 5000 more files when the folder is sorted by one of these columns. On network folders this needs `remote-thumbnails = true`. The size of common pictures and the date in their EXIF data are read without another program, everything else needs `ffprobe`. Files in an archive show none of these details.
 
 New sizes and details change the order of the rows only after the pointer and the keyboard rest for about a second.
+
+### Folder icons
+
+"Change icon" in the menu of a folder offers the folder colours of the icon theme, its other folder icons, a filter for all icons of the theme, and an own picture. "Reset" shows the standard icon again.
+
+The choice belongs to the path. It is kept when zestfiles renames or moves the folder or a folder above it, but not when another program does. Own pictures are copied at up to 512 pixels, so the original can be deleted. An `Icon` entry in the `.directory` file of a folder is shown too when nothing else was chosen. zestfiles does not write these files, and does not read them on network folders unless `remote-thumbnails` is set.
+
+### Wallpaper
+
+"Set as wallpaper" in the menu of a picture runs `wallpaper-command`. `{file}` in it is replaced by the path of the picture. Without `{file}` the path is added at the end. The command is not run by a shell, so quotes group words but `|` and `$` have no meaning.
+
+When the setting is empty, these are tried in order until one works: `zesthue set`, `swww img`, `awww img`, and hyprpaper through `hyprctl` for every monitor. hyprpaper must be version 0.8 or newer.
 
 ### Trash
 
@@ -301,6 +362,7 @@ The names in the first column are used in `[keys]`.
 | `tab-nine` | Go to tab 9 | `Alt+9` |
 | `move-tab-left` | Move tab left | `Ctrl+Shift+PageUp` |
 | `move-tab-right` | Move tab right | `Ctrl+Shift+PageDown` |
+| `move-tab-to-window` | Move tab to new window | |
 | `new-window` | New window | `Ctrl+N` |
 | `close-window` | Close window | `Ctrl+Q` |
 | `split-view` | Split view | `F3` |
@@ -351,8 +413,11 @@ The names in the first column are used in `[keys]`.
 | `toggle-sidebar` | Show sidebar | `F9` |
 | `toggle-tree` | Show folder tree | `F7` |
 | `toggle-preview` | Show preview | `F11` |
+| `quick-look` | Large preview | `Shift+Space` |
 | `toggle-status-bar` | Show status bar | |
 | `toggle-thumbnails` | Show thumbnails | |
+| `set-wallpaper` | Set as wallpaper | |
+| `change-icon` | Change icon | |
 | `add-bookmark` | Add bookmark | `Ctrl+B` |
 | `mount` | Mount or unmount drive | `Ctrl+M` |
 | `connect-server` | Connect to server | `Ctrl+K` |
@@ -442,7 +507,7 @@ uri = "smb://media/films"
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `start-in` | `"home"` | What a start without a location opens: `home` or `last-session` |
+| `start-in` | `"home"` | What a start without a location opens: `home`, `last-session` or `folder` for the one in `start-folder` |
 | `single-click` | `false` | Open with one click |
 | `confirm-trash` | `false` | Ask before moving to the trash |
 | `confirm-delete` | `true` | Ask before deleting permanently |
@@ -458,6 +523,10 @@ uri = "smb://media/films"
 | `keep-awake` | `"computer"` | What stays awake while a task runs: `computer` prevents suspend, `screen` also prevents what happens when the user is idle, such as locking, `no` prevents nothing |
 | `notify-after-seconds` | `10` | Send a notification for jobs that took at least this long when the window has no focus. 0 turns it off |
 | `on-connect` | `"show"` | What happens with a drive that is connected while a window is open: `nothing`, `show` for a message with buttons to open and mount it, `mount`, or `open` to mount it and open it in a new tab. See [Drives](#drives) |
+| `start-folder` | `""` | Location for `start-in = "folder"`, such as `"~/Work"`. When it is empty or missing, the home folder opens |
+| `open-folders-in` | `"window"` | Where folders from other programs and from the command line open: in a new `window`, or in a `tab` of the window that was used last |
+| `confirm-close-tabs` | `true` | Ask before closing a window with several tabs |
+| `wallpaper-command` | `""` | Command of "Set as wallpaper", such as `"feh --bg-fill {file}"`. See [Wallpaper](#wallpaper) |
 
 ### `[view]`
 
@@ -681,6 +750,7 @@ Open windows follow changes of these without a restart:
 - the icon theme and the GTK settings that name it
 - bookmarks, saved searches, drives and mounted network folders
 - the folders that are open
+- the chosen folder icons
 
 ## Drives
 
@@ -746,7 +816,7 @@ just install-service
 
 This adds a file to `~/.local/share/dbus-1/services`, which comes before those of other file browsers. The bus reads it at the next login. `just uninstall-service` removes it. The preferences show which program answers now, which one the bus starts, and the command that changes it. They do not run the command.
 
-The service starts when it is called, opens a window for each call, and ends after 60 seconds without one. The windows stay open. The bus must know the Wayland display, which most desktops arrange. If no window opens, run this when the compositor starts:
+The service starts when it is called, opens a window for each call, or tabs with `open-folders-in = "tab"`, and ends after 60 seconds without one. The windows stay open. The bus must know the Wayland display, which most desktops arrange. If no window opens, run this when the compositor starts:
 
 ```sh
 dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP
@@ -879,6 +949,8 @@ It is the normal window without tabs, split view and trash, with a bar for the n
 | `~/.config/zestfiles/searches.toml` | Saved searches |
 | `~/.local/state/zestfiles/session.toml` | Last session, the views of up to 500 folders, the last 5 targets of Copy to and Move to, and the number of days that was accepted for `trash-days` |
 | `~/.local/state/zestfiles/chooser.toml` | Size, last folder, views and targets of the file chooser |
+| `~/.local/share/zestfiles/folder-icons.json` | Chosen folder icons |
+| `~/.local/share/zestfiles/folder-icons/` | Copies of own pictures for folders |
 | `~/.config/gtk-3.0/bookmarks` | Bookmarks, shared with GTK programs |
 | `~/.local/share/recently-used.xbel` | Recent files, shared with GTK programs |
 | `~/.local/share/Trash` | Trash, shared with other programs |
@@ -924,7 +996,9 @@ just test
 - A search for contents reads the first 64 MiB of text of each file and stops after 20 seconds for a PDF or office file. doc, xls, ppt and files with a password are not read
 - "Everywhere" leaves out network folders and file systems in memory
 - Results follow changes of other programs in the folders of the results, up to 256 folders. All results are checked when the window gets the focus. Other new files of other programs appear when the search runs again (`F5`)
-- The activation token of other programs is passed on, but new windows do not use it. The compositor decides about the focus
+- Remembered views are stored when a view changes or a window closes. Of several open windows, the last one that stores them wins
+- A tab that moves to a new window keeps its folder, history, view, filter and selection. A running search does not move
+- The activation token of other programs is passed on. A window that gets new tabs uses it to ask for the focus, new windows do not use it. The compositor decides about the focus
 
 ## Licence
 

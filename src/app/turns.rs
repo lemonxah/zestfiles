@@ -142,6 +142,7 @@ pub fn packed(spec: &JobSpec) -> Option<&Path> {
             Destination::Here | Destination::OwnFolder => parent(archive),
         }),
         JobSpec::Compress { target, .. } => Some(parent(target)),
+        JobSpec::Download { folder, .. } => Some(folder),
         _ => None,
     }
 }

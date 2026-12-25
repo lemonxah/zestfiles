@@ -3,6 +3,7 @@ use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use zestfiles_core::chooser::{self, Parsed, Request};
+use zestfiles_core::moved::OPTION;
 use zestfiles_core::nav::normalise;
 use zestfiles_core::places::{path_to_uri, uri_to_path};
 
@@ -12,6 +13,7 @@ pub enum Run {
     Choose(Box<Request>),
     Service,
     Portal,
+    TakeTab,
     Print(String),
     Fail(String),
 }
@@ -24,7 +26,7 @@ to show in its folder, a file:// address, a network address such as
 smb://server/share, or one of trash:, recent:, network: and tag:NAME.
 
 Options:
-  -n, --new-window       Do not restore the last session
+  -n, --new-window       Always open a window, without the last tabs
   -s, --select PATH      Open the folder of PATH and select it
   -p, --properties PATH  Show the properties of PATH
       --choose           Choose a file, see zestfiles --choose --help
@@ -86,6 +88,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>, current: &Path) -> Run
             "--choose" => return Run::Fail("--choose must be the first option".into()),
             "--service" => service = true,
             "--portal" => portal = true,
+            OPTION => return Run::TakeTab,
             "-s" | "--select" | "-p" | "--properties" => {
                 let Some(path) = attached.or_else(|| arguments.next()) else {
                     return Run::Fail(format!("{name} needs a path"));

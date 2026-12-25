@@ -158,6 +158,15 @@ pub enum StartIn {
     #[default]
     Home,
     LastSession,
+    Folder,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OpenFoldersIn {
+    #[default]
+    Window,
+    Tab,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -292,6 +301,10 @@ pub struct Behaviour {
     pub notify_after_seconds: u64,
     pub trash_days: u64,
     pub on_connect: OnConnect,
+    pub start_folder: String,
+    pub open_folders_in: OpenFoldersIn,
+    pub confirm_close_tabs: bool,
+    pub wallpaper_command: String,
 }
 
 impl Default for Behaviour {
@@ -313,6 +326,10 @@ impl Default for Behaviour {
             notify_after_seconds: 10,
             trash_days: 0,
             on_connect: OnConnect::Show,
+            start_folder: String::new(),
+            open_folders_in: OpenFoldersIn::Window,
+            confirm_close_tabs: true,
+            wallpaper_command: String::new(),
         }
     }
 }
@@ -682,6 +699,10 @@ uri = "sftp://web"
                 notify_after_seconds: 3,
                 trash_days: 30,
                 on_connect: OnConnect::Mount,
+                start_folder: "~/Work in progress".into(),
+                open_folders_in: OpenFoldersIn::Tab,
+                confirm_close_tabs: false,
+                wallpaper_command: "feh --bg-fill {file}".into(),
             },
             view: View {
                 mode: ViewMode::Details,
@@ -961,7 +982,12 @@ uri = "sftp://web"
         check(
             "behaviour.start-in",
             |c| c.behaviour.start_in,
-            &["home", "last-session"],
+            &["home", "last-session", "folder"],
+        );
+        check(
+            "behaviour.open-folders-in",
+            |c| c.behaviour.open_folders_in,
+            &["window", "tab"],
         );
         check(
             "behaviour.executables",

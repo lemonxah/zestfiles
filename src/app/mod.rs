@@ -16,6 +16,7 @@ pub mod effect;
 pub mod errands;
 pub mod files;
 pub mod finder;
+pub mod folder_icon;
 mod folder_menu;
 pub mod folders;
 pub mod hidden;
@@ -41,6 +42,7 @@ pub mod panels;
 pub mod panes;
 pub mod pointer;
 pub mod questions;
+pub mod quick_look;
 mod recent;
 mod results;
 mod seeker;
@@ -52,7 +54,11 @@ mod targets;
 pub mod toolbar;
 pub mod tree;
 mod turns;
+pub mod views;
 mod visited;
+pub mod web_drop;
+pub mod wheel;
+pub mod windows;
 
 use crate::ui::icons::Icons;
 use crate::ui::style::Style;
@@ -77,6 +83,7 @@ use zestfiles_core::clipboard::Files;
 use zestfiles_core::config::{Config, KeepAwake, OneAtATime, Section, StartIn};
 use zestfiles_core::devices::{Device, Usage};
 use zestfiles_core::keymap::Keymap;
+use zestfiles_core::moved::MovedTab;
 use zestfiles_core::nav::{self, Input, Location};
 use zestfiles_core::network::{Host, Share, Support};
 use zestfiles_core::places::{Bookmark, Place};
@@ -210,6 +217,8 @@ pub struct App {
     pub preview_since: Instant,
     preview_of: Option<(PathBuf, Option<SystemTime>, u64)>,
     preview_control: Control,
+    pub quick_look: Option<quick_look::QuickLook>,
+    pub folder_icons: folder_icon::FolderIcons,
     dialog_control: Control,
     saving: Option<Config>,
     pub lookups: Vec<Waiting>,
@@ -240,6 +249,7 @@ pub struct Start {
     pub properties: bool,
     pub fresh: bool,
     pub choose: Option<Box<zestfiles_core::chooser::Request>>,
+    pub tab: Option<Box<MovedTab>>,
 }
 
 pub const TOOLBAR_HEIGHT: f32 = 48.0;
@@ -281,6 +291,8 @@ impl App {
             preview_since: Instant::now(),
             preview_of: None,
             preview_control: Control::default(),
+            quick_look: None,
+            folder_icons: folder_icon::FolderIcons::default(),
             dialog_control: Control::default(),
             saving: None,
             lookups: Vec::new(),
@@ -313,12 +325,13 @@ impl App {
     }
 
     fn start(&mut self, start: Start) {
-        let start = self.start_chooser(start);
+        let mut start = self.start_chooser(start);
         self.effects.extend([
             Effect::LoadIcons(self.config.appearance.icon_theme.clone()),
             Effect::LoadApps,
             Effect::LoadSearches,
             Effect::LoadPlaces,
+            Effect::FolderIcon(Box::new(folder_icon::Task::Load)),
             Effect::LoadDevices,
             Effect::LoadShares,
             Effect::SweepArchives,
@@ -344,11 +357,27 @@ impl App {
             }
             self.active = self.session.active.min(self.tabs.len().saturating_sub(1));
         }
+        if let Some(tab) = start.tab.take() {
+            self.take_tab(*tab);
+        }
+        let mut current = std::env::current_dir().unwrap_or_else(|_| self.env.home.clone());
+        if self.tabs.is_empty()
+            && start.locations.is_empty()
+            && start.select.is_empty()
+            && let Some(folder) = self.start_folder()
+        {
+            start.locations.push(folder);
+            current.clone_from(&self.env.home);
+        }
+        self.show(start, &current);
+        self.clean_trash();
+    }
+
+    fn show(&mut self, start: Start, current: &Path) {
         let mut remote = Vec::new();
         for text in &start.locations {
-            let current = std::env::current_dir().unwrap_or_else(|_| self.env.home.clone());
-            match nav::guess(text, &current, &self.env.home) {
-                Input::Location(_) => self.open_text(text, &current, Reason::Start, false),
+            match nav::guess(text, current, &self.env.home) {
+                Input::Location(_) => self.open_text(text, current, Reason::Start, false),
                 Input::File(path) => self.add_tab_showing(vec![path]),
                 Input::Remote(uri) => remote.push(uri),
                 Input::Missing(path) => {
@@ -372,13 +401,13 @@ impl App {
         for paths in folders {
             self.add_tab_showing(paths);
         }
-        if self.tabs.is_empty() {
+        let open = if self.tabs.is_empty() {
             self.add_tab(Location::Path(self.env.home.clone()));
-        }
-        for uri in remote {
-            self.connect(uri, None, message::OpenIn::Here);
-        }
-        self.clean_trash();
+            message::OpenIn::Here
+        } else {
+            message::OpenIn::NewTab
+        };
+        self.connect_all(remote, open);
         if start.properties {
             self.look_up(Lookup::Read {
                 paths: start.select,
@@ -499,6 +528,10 @@ impl App {
             || self.awaits_preview()
             || self.is_unsorted()
             || self.awaits_folders()
+            || self
+                .quick_look
+                .as_ref()
+                .is_some_and(|look| look.is_waiting())
         {
             Some(Duration::from_millis(250))
         } else {
@@ -630,6 +663,11 @@ impl App {
             Message::Folder(message) => self.folder_message(message),
             Message::Pane(id, message) => self.pane_message(id, message),
             Message::Tab(message) => self.tab_message(message),
+            Message::Window(message) => self.window_message(message),
+            Message::QuickLook(message) => self.quick_look_message(message),
+            Message::FolderIcon(message) => self.folder_icon_message(message),
+            Message::WebDrop(message) => self.web_drop_message(message),
+            Message::Views(message) => self.views_message(message),
             Message::Sidebar(message) => self.sidebar_message(message),
             Message::Dialog(message) => self.dialog_message(message),
             Message::Menu(message) => self.menu_message(message),
@@ -692,6 +730,7 @@ impl App {
         self.look_for_moved_folders();
         self.settle_chooser();
         self.refresh_preview();
+        self.settle_quick_look();
         let index = self.active.min(self.tabs.len() - 1);
         for pane in &mut self.tabs[index].panes {
             if pane.settle(&self.config) {
@@ -778,8 +817,8 @@ impl App {
                         | menu::Spot::Gap(depth) => depth,
                         menu::Spot::Outside => return,
                     };
-                    let by = if lines > 0.0 { -1 } else { 1 };
-                    menu.scroll(&levels, depth, by * lines.abs().ceil().max(1.0) as isize);
+                    let steps = menu.wheel.take(lines);
+                    menu.scroll(&levels, depth, -steps as isize);
                 }
             }
             MenuMessage::Hover(path) => {
@@ -947,6 +986,7 @@ impl App {
                 .join(format!("{}.toml", self.config.appearance.theme)),
             self.env.bookmarks_file.clone(),
             self.env.searches_file(),
+            self.env.folder_icons.file(),
         ];
         let trash = self.sidebar.trash_folders.iter();
         paths.extend(trash.map(|folder| folder.join("files")));

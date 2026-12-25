@@ -4,7 +4,7 @@ use super::menu::Menu;
 use super::message::{DragMessage, DropAction, DropZone, Dropped, OpenIn, PaneId};
 use super::outside::Outside;
 use super::pane::{Band, Press};
-use super::{App, Drag, DropTarget, ids};
+use super::{App, Drag, DropTarget, ToastKind, ids};
 use crate::ui::files::{is_arrow, is_grip};
 use crate::ui::pointer::{Kind, Pointer};
 use iced::keyboard::Modifiers;
@@ -107,7 +107,7 @@ impl App {
                     }
                 }
             }
-            Kind::Wheel(amount) => self.zoom(id, if amount > 0.0 { 1 } else { -1 }),
+            Kind::Wheel(steps) => self.zoom(id, steps),
             Kind::DoubleClick => {
                 if (config.behaviour.single_click && !self.clicked_before(path.as_deref()))
                     || modifiers.control()
@@ -489,6 +489,11 @@ impl App {
                 zones: self.zones(),
                 dropped: Some(Dropped::Text(text)),
             }),
+            DragMessage::DropOther { point, dropped } => self.effects.push(Effect::Locate {
+                point,
+                zones: self.zones(),
+                dropped: Some(dropped),
+            }),
             DragMessage::Finished(_) => {
                 self.drag = None;
             }
@@ -522,14 +527,25 @@ impl App {
                     }
                     Some(Dropped::Text(text)) => {
                         self.drop_drag();
-                        if let Some(parent) = target.and_then(|target| target.folder) {
-                            self.effects.push(Effect::NewFile {
-                                pane: self.pane().id,
-                                parent,
-                                name: "Dropped text.txt".into(),
-                                template: None,
-                                contents: Some(text.into_bytes()),
-                            });
+                        if let Some(folder) = self.folder_for_drop(target) {
+                            self.write_dropped(
+                                folder,
+                                "Dropped text.txt".into(),
+                                text.into_bytes(),
+                            );
+                        }
+                    }
+                    Some(Dropped::Link { url, title }) => {
+                        self.drop_drag();
+                        if let Some(folder) = self.folder_for_drop(target) {
+                            self.link_dropped(folder, &url, title);
+                        }
+                    }
+                    Some(Dropped::Data { mime, name, data }) => {
+                        self.drop_drag();
+                        if let Some(folder) = self.folder_for_drop(target) {
+                            let name = zestfiles_core::web::picture_name(&mime, name.as_deref());
+                            self.write_dropped(folder, name, data);
                         }
                     }
                 }
@@ -547,6 +563,19 @@ impl App {
                 });
             }
         }
+    }
+
+    fn folder_for_drop(&mut self, target: Option<DropTarget>) -> Option<PathBuf> {
+        let folder = target?.folder?;
+        let locked = self
+            .panes()
+            .any(|pane| !pane.writable && pane.folder() == Some(&*folder) && pane.is_listed());
+        if locked {
+            let text = super::access::read_only(&folder);
+            self.toast(ToastKind::Error, text);
+            return None;
+        }
+        Some(folder)
     }
 
     fn edge(&self, point: Point) -> Option<(PaneId, f32)> {

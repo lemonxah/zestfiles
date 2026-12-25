@@ -1,7 +1,9 @@
 use crate::app::archives::Purpose;
 use crate::app::finder::SaveSearch;
+use crate::app::folder_icon::ChangeIcon;
 use crate::app::message::{DropAction, Failure, JobId, OpenIn, PaneId};
 use crate::app::tags::{TagDialog, TagMessage};
+use crate::app::web_drop::WebDrop;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -29,6 +31,7 @@ pub enum Confirm {
     Open(Opening),
     OldTrash { items: usize, days: u64 },
     Close { jobs: usize },
+    CloseTabs { ask_again: bool },
     Finishing,
     Overwrite(PathBuf),
     Leftovers(Vec<PathBuf>),
@@ -610,6 +613,8 @@ pub enum Dialog {
         text: String,
     },
     Question(Box<super::questions::Asking>),
+    ChangeIcon(Box<ChangeIcon>),
+    WebDrop(WebDrop),
     Confirm(Confirm),
     New(NewItem),
     BulkRename(Box<BulkRename>),

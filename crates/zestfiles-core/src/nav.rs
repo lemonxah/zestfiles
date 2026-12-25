@@ -413,6 +413,14 @@ impl History {
         }
     }
 
+    pub fn with(past: Vec<Location>, current: Location, future: Vec<Location>) -> Self {
+        Self {
+            past,
+            current,
+            future,
+        }
+    }
+
     pub fn current(&self) -> &Location {
         &self.current
     }

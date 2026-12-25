@@ -35,7 +35,7 @@ fn needs_folder(command: Command) -> bool {
     )
 }
 
-fn read_only(folder: &Path) -> String {
+pub(super) fn read_only(folder: &Path) -> String {
     format!("{} is read-only", folder.display())
 }
 

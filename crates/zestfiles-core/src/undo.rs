@@ -131,6 +131,18 @@ struct Step {
     touched: Vec<PathBuf>,
 }
 
+pub fn moves(changes: &[Change], back: bool) -> Vec<(PathBuf, PathBuf)> {
+    let moved = changes.iter().filter_map(|change| match change {
+        Change::Moved { from, to } => Some((from.clone(), to.clone())),
+        _ => None,
+    });
+    if back {
+        moved.rev().map(|(from, to)| (to, from)).collect()
+    } else {
+        moved.collect()
+    }
+}
+
 pub fn undo(record: Record, control: &Control) -> Result<Reverted> {
     undo_with(&Trash::system(), record, control)
 }
@@ -1154,5 +1166,29 @@ mod tests {
             ]
         );
         cycle(&place, place.redo(undone.record).record);
+    }
+
+    #[test]
+    fn undone_moves_go_back_in_reverse_order() {
+        let changes = [
+            Change::Moved {
+                from: "/a".into(),
+                to: "/b".into(),
+            },
+            Change::Created("/x".into()),
+            Change::Moved {
+                from: "/b/c".into(),
+                to: "/b/d".into(),
+            },
+        ];
+        let pair = |from: &str, to: &str| (PathBuf::from(from), PathBuf::from(to));
+        assert_eq!(
+            moves(&changes, false),
+            [pair("/a", "/b"), pair("/b/c", "/b/d")]
+        );
+        assert_eq!(
+            moves(&changes, true),
+            [pair("/b/d", "/b/c"), pair("/b", "/a")]
+        );
     }
 }

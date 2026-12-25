@@ -116,6 +116,8 @@ pub fn test_env(root: &Path) -> Env {
         },
         arrivals: Arrivals::within(&root.join("devices")),
         outside: Arc::new(Network::default()),
+        folder_icons: zestfiles_core::folder_icons::Store::new(root.join("data/zestfiles")),
+        curl: root.join("bin/curl"),
         system: false,
         buses: Buses::default(),
         clipboard: Arc::new(Mutex::new(None)),
@@ -274,6 +276,12 @@ impl Screen {
                             x: None,
                             y: Some(offset),
                         },
+                    ));
+                }
+                Effect::ScrollBy(id, by) => {
+                    self.operate(operation::scrollable::scroll_by::<()>(
+                        id,
+                        operation::scrollable::AbsoluteOffset { x: 0.0, y: by },
                     ));
                 }
                 Effect::SelectText(id, length) => {

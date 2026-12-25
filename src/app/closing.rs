@@ -55,15 +55,26 @@ impl App {
         self.leaving.small || self.leaving.stopping.is_some() || self.is_finishing()
     }
 
+    pub fn takes_requests(&self) -> bool {
+        self.chooser.is_none() && !self.closing && !self.is_leaving()
+    }
+
     pub(super) fn close_requested(&mut self) {
         self.chooser_closes();
-        if self.jobs.is_empty() || self.leaving.stopping.is_some() {
+        if self.leaving.stopping.is_some() {
             self.close();
             return;
         }
         let jobs = self.tasks().count();
         if jobs == 0 {
-            self.stop_and_close();
+            if self.asks_about_tabs() {
+                return;
+            }
+            if self.jobs.is_empty() {
+                self.close();
+            } else {
+                self.stop_and_close();
+            }
             return;
         }
         self.dialogs
@@ -113,6 +124,7 @@ impl App {
             .push(Effect::SaveSession(Box::new(self.session.clone())));
         self.leaving.small = true;
         self.menu = None;
+        self.quick_look = None;
         self.drag = None;
         self.toasts.retain(|toast| toast.kind == ToastKind::Error);
         self.effects.push(Effect::Window {

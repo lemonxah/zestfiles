@@ -17,6 +17,8 @@ use std::sync::{Mutex, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+pub mod large;
+
 const PROGRAM_TIME: Duration = Duration::from_secs(20);
 const MAX_SIDE: u32 = 65_535;
 const MAX_ALLOC: u64 = 512 * 1024 * 1024;

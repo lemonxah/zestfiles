@@ -5,13 +5,18 @@ use crate::app::dialog::DialogMessage;
 use crate::app::drives::DriveMessage;
 use crate::app::errands::Report;
 use crate::app::finder::FinderMessage;
+use crate::app::folder_icon::FolderIconMessage;
 use crate::app::folders::FolderMessage;
 use crate::app::hidden::HiddenMessage;
 use crate::app::leftovers::LeftoverMessage;
 use crate::app::lookups::LookupMessage;
 use crate::app::menu::MenuMessage;
 use crate::app::pane::SearchForm;
+use crate::app::quick_look::QuickLookMessage;
 use crate::app::signin::SecretMessage;
+use crate::app::views::ViewsMessage;
+use crate::app::web_drop::WebDropMessage;
+use crate::app::windows::WindowMessage;
 use crate::ui::pointer::Pointer;
 use iced::keyboard::{Key, Modifiers};
 use iced::{Point, Rectangle, Size};
@@ -119,6 +124,11 @@ pub enum Message {
     Folder(FolderMessage),
     Pane(PaneId, PaneMessage),
     Tab(TabMessage),
+    Window(WindowMessage),
+    QuickLook(QuickLookMessage),
+    FolderIcon(FolderIconMessage),
+    WebDrop(WebDropMessage),
+    Views(ViewsMessage),
     Sidebar(SidebarMessage),
     Dialog(DialogMessage),
     Menu(MenuMessage),
@@ -319,6 +329,15 @@ pub enum DropZone {
 pub enum Dropped {
     Files(Vec<PathBuf>, DropAction),
     Text(String),
+    Link {
+        url: String,
+        title: Option<String>,
+    },
+    Data {
+        mime: String,
+        name: Option<String>,
+        data: Vec<u8>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -339,6 +358,10 @@ pub enum DragMessage {
     DropText {
         point: Point,
         text: String,
+    },
+    DropOther {
+        point: Point,
+        dropped: Dropped,
     },
     Finished(Option<DropAction>),
     Located {

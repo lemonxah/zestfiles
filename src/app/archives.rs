@@ -195,6 +195,68 @@ pub(super) fn items(folder: &Path, env: &Env) -> Option<usize> {
     Some(env.archives.known(&file)?.count(&inside))
 }
 
+pub(super) struct Item {
+    pub entry: Entry,
+    pub thumbnailer: Thumbnailer,
+}
+
+pub(super) fn item_of(
+    entry: &Entry,
+    control: &Control,
+    env: &Env,
+) -> Option<Result<Item, Preview>> {
+    let (file, inside) = env.archives.split(&entry.path)?;
+    Some(if entry.is_dir() {
+        Err(folder_preview(&file, &inside, env))
+    } else if archive::is_quick(&file, entry.size) {
+        real_item(entry, control, env)
+    } else {
+        Err(note("Not shown, the item or its archive is too large"))
+    })
+}
+
+fn folder_preview(file: &Path, inside: &Path, env: &Env) -> Preview {
+    let listed = env
+        .archives
+        .known(file)
+        .and_then(|catalog| catalog.entries(file, inside).ok());
+    let mut names: Vec<String> = listed
+        .into_iter()
+        .flatten()
+        .map(|entry| entry.name)
+        .collect();
+    names.sort_by(|a, b| natural_cmp(a, b, false));
+    let total = names.len();
+    names.truncate(NAMES);
+    Preview {
+        content: Content::Folder { names, total },
+        details: Vec::new(),
+    }
+}
+
+fn real_item(entry: &Entry, control: &Control, env: &Env) -> Result<Item, Preview> {
+    let real = copy_of(&entry.path, env, control)
+        .unwrap_or(Err(Error::Cancelled))
+        .and_then(|path| zestfiles_core::entry::read(&path));
+    match real {
+        Ok(entry) => {
+            let cache = entry.path.parent().and_then(Path::parent);
+            let cache = cache.unwrap_or_else(|| env.archives.folder());
+            Ok(Item {
+                thumbnailer: Thumbnailer {
+                    cache: cache.join("thumbnails"),
+                    programs: env.thumbnailer.programs.clone(),
+                },
+                entry,
+            })
+        }
+        Err(Error::PasswordNeeded | Error::WrongPassword) => {
+            Err(note("Open the item to enter the password"))
+        }
+        Err(error) => Err(note(error.to_string())),
+    }
+}
+
 fn note(text: impl Into<String>) -> Preview {
     Preview {
         content: Content::None,
@@ -209,7 +271,7 @@ pub(super) fn show_preview(
     env: &Env,
     loaded: &dyn Fn(Loaded),
 ) -> bool {
-    let Some((file, inside)) = env.archives.split(&entry.path) else {
+    let Some(item) = item_of(entry, control, env) else {
         return false;
     };
     let show = |preview| {
@@ -217,62 +279,24 @@ pub(super) fn show_preview(
             loaded(Loaded::Preview(entry.path.clone(), Box::new(preview)));
         }
     };
-    if entry.is_dir() {
-        let listed = env
-            .archives
-            .known(&file)
-            .and_then(|catalog| catalog.entries(&file, &inside).ok());
-        let mut names: Vec<String> = listed
-            .into_iter()
-            .flatten()
-            .map(|entry| entry.name)
-            .collect();
-        names.sort_by(|a, b| natural_cmp(a, b, false));
-        let total = names.len();
-        names.truncate(NAMES);
-        show(Preview {
-            content: Content::Folder { names, total },
-            details: Vec::new(),
-        });
-        return true;
-    }
-    if !archive::is_quick(&file, entry.size) {
-        show(note("Not shown, the item or its archive is too large"));
-        return true;
-    }
-    let real = copy_of(&entry.path, env, control)
-        .unwrap_or(Err(Error::Cancelled))
-        .and_then(|path| zestfiles_core::entry::read(&path));
-    let real = match real {
-        Ok(real) => real,
-        Err(Error::PasswordNeeded | Error::WrongPassword) => {
-            show(note("Open the item to enter the password"));
-            return true;
-        }
-        Err(error) => {
-            show(note(error.to_string()));
+    let item = match item {
+        Ok(item) => item,
+        Err(preview) => {
+            show(preview);
             return true;
         }
     };
-    show(preview::load(&real, control).unwrap_or_else(|error| note(error.to_string())));
-    let cache = real.path.parent().and_then(Path::parent);
-    if let (Some(size), Some(cache)) = (picture, cache) {
-        let thumbnailer = Thumbnailer {
-            cache: cache.join("thumbnails"),
-            programs: env.thumbnailer.programs.clone(),
-        };
-        let bytes = thumbnailer
-            .create(&real, size, control)
-            .ok()
-            .and_then(|file| std::fs::read(file).ok());
-        if let Some(bytes) = bytes
-            && !control.is_cancelled()
-        {
-            loaded(Loaded::PreviewPicture(
-                entry.path.clone(),
-                iced::widget::image::Handle::from_bytes(bytes),
-            ));
-        }
+    show(preview::load(&item.entry, control).unwrap_or_else(|error| note(error.to_string())));
+    let bytes = picture
+        .and_then(|size| item.thumbnailer.create(&item.entry, size, control).ok())
+        .and_then(|file| std::fs::read(file).ok());
+    if let Some(bytes) = bytes
+        && !control.is_cancelled()
+    {
+        loaded(Loaded::PreviewPicture(
+            entry.path.clone(),
+            iced::widget::image::Handle::from_bytes(bytes),
+        ));
     }
     true
 }
@@ -740,6 +764,18 @@ impl App {
                     "Folders in an archive cannot be bookmarked",
                 );
             }
+            Command::ChangeIcon => {
+                self.toast(
+                    ToastKind::Error,
+                    "Folders in an archive have no icon of their own",
+                );
+            }
+            Command::SetWallpaper => {
+                self.toast(
+                    ToastKind::Error,
+                    "Extract the picture to use it as the wallpaper",
+                );
+            }
             Command::Copy => {
                 self.take(&selected, &Purpose::Clipboard);
             }
@@ -868,6 +904,9 @@ impl App {
         }
         if files {
             entries.push(self.open_with_menu(selected));
+        }
+        if selected.len() == 1 {
+            entries.push(self.entry_for(Command::QuickLook));
         }
         entries.extend([
             MenuEntry::Separator,

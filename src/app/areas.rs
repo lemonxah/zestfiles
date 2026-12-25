@@ -43,6 +43,7 @@ fn leaves_the_files_alone(command: Command) -> bool {
             | Command::PreviousTab
             | Command::MoveTabLeft
             | Command::MoveTabRight
+            | Command::MoveTabToWindow
             | Command::NewWindow
             | Command::CloseWindow
             | Command::SplitView
@@ -71,7 +72,7 @@ fn leaves_the_files_alone(command: Command) -> bool {
 
 impl App {
     pub fn areas_take_keys(&self) -> bool {
-        self.menu.is_none() && self.dialogs.is_empty()
+        self.menu.is_none() && self.dialogs.is_empty() && self.quick_look.is_none()
     }
 
     pub fn bound(&self, key: &Key, modified: &Key, modifiers: Modifiers) -> Option<Command> {

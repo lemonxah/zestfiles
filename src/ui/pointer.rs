@@ -1,3 +1,4 @@
+use crate::app::wheel::{PIXELS_PER_STEP, Steps};
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Shell, Widget, mouse, overlay, renderer};
@@ -10,7 +11,7 @@ pub enum Kind {
     Release(mouse::Button),
     Move,
     Leave,
-    Wheel(f32),
+    Wheel(i32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -42,6 +43,7 @@ struct State {
     inside: bool,
     held: bool,
     control: bool,
+    wheel: Steps,
     click: Option<mouse::Click>,
 }
 
@@ -105,22 +107,30 @@ where
         viewport: &Rectangle,
     ) {
         if let Event::Keyboard(iced::keyboard::Event::ModifiersChanged(modifiers)) = event {
-            tree.state.downcast_mut::<State>().control = modifiers.control();
+            let state = tree.state.downcast_mut::<State>();
+            if state.control != modifiers.control() {
+                state.control = modifiers.control();
+                state.wheel = Steps::default();
+            }
         }
         if let Event::Mouse(mouse::Event::WheelScrolled { delta }) = event
             && tree.state.downcast_ref::<State>().control
             && let Some(position) = cursor.position_over(layout.bounds())
         {
             let amount = match delta {
-                mouse::ScrollDelta::Lines { y, .. } | mouse::ScrollDelta::Pixels { y, .. } => *y,
+                mouse::ScrollDelta::Lines { y, .. } => *y,
+                mouse::ScrollDelta::Pixels { y, .. } => y / PIXELS_PER_STEP,
             };
+            let steps = tree.state.downcast_mut::<State>().wheel.take(amount);
             let bounds = layout.bounds();
-            shell.publish((self.message)(Pointer {
-                kind: Kind::Wheel(amount),
-                point: Point::new(position.x - bounds.x, position.y - bounds.y),
-                window: position,
-                bounds: bounds.size(),
-            }));
+            if steps != 0 {
+                shell.publish((self.message)(Pointer {
+                    kind: Kind::Wheel(steps),
+                    point: Point::new(position.x - bounds.x, position.y - bounds.y),
+                    window: position,
+                    bounds: bounds.size(),
+                }));
+            }
             shell.capture_event();
             return;
         }

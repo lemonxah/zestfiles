@@ -3,6 +3,7 @@ mod compress;
 mod confirm;
 mod conflict;
 mod connect;
+mod folder_icon;
 mod frame;
 mod name;
 mod open_with;
@@ -18,6 +19,7 @@ mod search;
 mod sheet;
 mod shorten;
 mod tag;
+mod web_drop;
 
 use crate::app::App;
 use crate::app::dialog::Dialog;
@@ -35,6 +37,8 @@ pub fn view<'a>(app: &'a App, dialog: &'a Dialog) -> Element<'a> {
         } => conflict::view(app, *job, conflict, name, *for_all),
         Dialog::Failure { job, path, text } => conflict::failure(app, *job, path, text),
         Dialog::Question(asking) => question::view(app, asking),
+        Dialog::ChangeIcon(state) => folder_icon::view(app, state),
+        Dialog::WebDrop(state) => web_drop::view(app, state),
         Dialog::Confirm(confirm) => confirm::view(app, confirm),
         Dialog::New(new) => name::new_item(app, new),
         Dialog::BulkRename(state) => rename::view(app, state),

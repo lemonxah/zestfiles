@@ -69,6 +69,10 @@ impl Tree {
         self.open = other.open;
     }
 
+    pub(super) fn open_all(&mut self, folders: impl IntoIterator<Item = PathBuf>) {
+        self.open = folders.into_iter().collect();
+    }
+
     pub(super) fn take_added(&mut self, entries: &mut Vec<Entry>) {
         entries.truncate(entries.len().saturating_sub(self.added));
         self.forget_added();
@@ -396,11 +400,7 @@ impl App {
         };
         let paths: Vec<PathBuf> = entries.iter().map(|entry| entry.path.clone()).collect();
         let launchers = super::opening::launchers(&entries);
-        let folders: Vec<PathBuf> = entries
-            .iter()
-            .filter(|entry| entry.is_dir())
-            .map(|entry| entry.path.clone())
-            .collect();
+        let folders = super::folder_icon::folders(&entries);
         let known = pane.tree.branches.insert(folder.to_path_buf(), entries);
         if known.is_none() || !pane.tree.listing {
             pane.arrange(&config);
@@ -417,6 +417,7 @@ impl App {
             pane.selection.set_many(wanted);
         }
         self.read_tags(id, paths);
+        self.describe_folders(id, folders.clone());
         self.count_folders(id, folders);
         self.check_parents(id, BTreeSet::from([folder.to_path_buf()]));
         self.show_launchers(id, launchers);

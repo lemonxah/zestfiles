@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use zestfiles_core::entry::display_name;
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
-use zestfiles_core::undo::Change;
+use zestfiles_core::undo::{self, Change};
 
 #[derive(Clone, Debug)]
 pub enum FolderMessage {
@@ -302,6 +302,7 @@ impl App {
             self.effects.push(Effect::Tree(new, hidden));
         }
         self.refresh_tree(moves.iter().flat_map(|(from, to)| [from, to]));
+        self.move_icons(moves);
     }
 
     fn refresh_tree<'a>(&mut self, changed: impl Iterator<Item = &'a PathBuf>) {
@@ -322,17 +323,7 @@ impl App {
     }
 
     pub(super) fn follow_changes(&mut self, changes: &[Change], undone: bool) {
-        let mut moves: Vec<(PathBuf, PathBuf)> = changes
-            .iter()
-            .filter_map(|change| match change {
-                Change::Moved { from, to } if undone => Some((to.clone(), from.clone())),
-                Change::Moved { from, to } => Some((from.clone(), to.clone())),
-                _ => None,
-            })
-            .collect();
-        if undone {
-            moves.reverse();
-        }
+        let moves = undo::moves(changes, undone);
         self.follow_moves(&moves);
         self.move_recent(moves);
     }
