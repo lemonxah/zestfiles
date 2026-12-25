@@ -366,11 +366,11 @@ fn an_answer_to_an_older_name_is_ignored() {
     let mut screen = choosing(saving("alpha.txt"));
     screen.send(Message::Chooser(ChooserMessage::Accept));
     assert!(asks_to_replace(&screen.app));
-    let checks = screen.performed.iter().filter_map(|effect| match effect {
+    let mut checks = screen.performed.iter().filter_map(|effect| match effect {
         Effect::CheckChoice(number, _) => Some(*number),
         _ => None,
     });
-    let old = checks.last().expect("a check of the name");
+    let old = checks.next_back().expect("a check of the name");
     screen.key("escape");
     screen.send(Message::Chooser(ChooserMessage::Name("second.txt".into())));
     let first = screen.path("alpha.txt");
