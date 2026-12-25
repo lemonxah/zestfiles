@@ -34,6 +34,8 @@ install: build
     @echo "  xdg-mime default zestfiles.desktop inode/directory"
     @echo "To show files in zestfiles when other programs ask for it, run:"
     @echo "  just prefix={{ prefix }} install-service"
+    @echo "To choose files in zestfiles in other programs, run:"
+    @echo "  just prefix={{ prefix }} install-portal"
 
 [doc("Answer org.freedesktop.FileManager1 with the installed program")]
 install-service:
@@ -46,8 +48,30 @@ install-service:
 uninstall-service:
     rm -f {{ share }}/dbus-1/services/zestfiles.FileManager1.service
 
+[doc("Show the file dialogs of other programs with the installed program")]
+install-portal:
+    install -Dm644 data/zestfiles.portal {{ share }}/xdg-desktop-portal/portals/zestfiles.portal
+    install -Dm644 data/org.freedesktop.impl.portal.desktop.zestfiles.service {{ share }}/dbus-1/services/org.freedesktop.impl.portal.desktop.zestfiles.service
+    sed -i 's|@program@|{{ program }}|' {{ share }}/dbus-1/services/org.freedesktop.impl.portal.desktop.zestfiles.service
+    @echo "To use it on Hyprland, put these lines into ~/.config/xdg-desktop-portal/hyprland-portals.conf:"
+    @echo ""
+    @echo "[preferred]"
+    @echo "default=hyprland;gtk"
+    @echo "org.freedesktop.impl.portal.FileChooser=zestfiles"
+    @echo ""
+    @echo "If the file exists, add only the last line below [preferred]. On other desktops the file is portals.conf."
+    @echo "Then log in again, or run:"
+    @echo "  dbus-send --session --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.ReloadConfig"
+    @echo "  systemctl --user restart xdg-desktop-portal"
+
+[doc("Stop showing the file dialogs of other programs")]
+uninstall-portal:
+    rm -f {{ share }}/xdg-desktop-portal/portals/zestfiles.portal
+    rm -f {{ share }}/dbus-1/services/org.freedesktop.impl.portal.desktop.zestfiles.service
+    @echo "Remove the line with zestfiles from the files in ~/.config/xdg-desktop-portal"
+
 [doc("Remove the installed files, settings are kept")]
-uninstall: uninstall-service
+uninstall: uninstall-service uninstall-portal
     rm -f {{ bin }}/zestfiles
     rm -f {{ share }}/applications/zestfiles.desktop
     rm -f {{ share }}/icons/hicolor/scalable/apps/zestfiles.svg

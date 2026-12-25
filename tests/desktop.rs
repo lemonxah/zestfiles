@@ -450,6 +450,7 @@ fn installing_leaves_the_default_file_browser_alone() {
     assert_eq!(files(prefix), expected);
 
     just(prefix, &["install-service"]);
+    just(prefix, &["install-portal"]);
     let other = prefix.join("share/applications/other.desktop");
     std::fs::write(&other, "[Desktop Entry]\n").unwrap();
     output(

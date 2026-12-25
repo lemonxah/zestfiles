@@ -6,7 +6,7 @@ use zestfiles_core::actions::Action;
 use zestfiles_core::config::{self, Config};
 use zestfiles_core::keymap::{Command, Keymap};
 use zestfiles_core::theme::{self, Theme};
-use zestfiles_core::{network, places};
+use zestfiles_core::{chooser, network, places};
 
 const README: &str = include_str!("../README.md");
 
@@ -332,6 +332,7 @@ fn every_placeholder_is_described() {
 #[test]
 fn the_command_line_is_the_help_text() {
     assert!(README.contains(&format!("```\n{}```\n", cli::HELP)));
+    assert!(README.contains(&format!("```\n{}```\n", chooser::HELP)));
 }
 
 #[test]
@@ -394,8 +395,10 @@ fn links_lead_to_sections_and_recipes_exist() {
     for recipe in [
         "install",
         "install-service",
+        "install-portal",
         "uninstall",
         "uninstall-service",
+        "uninstall-portal",
         "build",
         "check",
         "test",
