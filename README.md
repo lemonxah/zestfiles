@@ -738,7 +738,7 @@ radius = 8
 | `shadow` | Shadows of menus and dialogs |
 | `radius` | Rounding of corners, from 0 to 64 |
 
-All keys can be left out. Colours are `#rgb`, `#rrggbb` or `#rrggbbaa`. The built-in themes are `dark` and `light`. A file with the same name replaces them.
+All keys can be left out. When `accent-text` or `selection-text` is left out, a colour is used that can be read on `accent` or `selection`. A theme with text that cannot be told apart from what is below it is reported and not used. Colours are `#rgb`, `#rrggbb` or `#rrggbbaa`. The built-in themes are `dark` and `light`. A file with the same name replaces them.
 
 ### zesthue
 
