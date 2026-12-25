@@ -374,8 +374,8 @@ pub(crate) fn copy_data(
             Ok(end) if end > start => end.min(size),
             _ => size,
         };
-        if start < size {
-            pump.span(start, Some(end), size, advance)?;
+        if start < size && pump.span(start, Some(end), size, advance)? < end {
+            return Ok(());
         }
         at = end;
     }

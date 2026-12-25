@@ -1056,6 +1056,12 @@ impl<'a> Engine<'a> {
             self.control,
             &mut |bytes| self.advance(0, bytes),
         )?;
+        if self.moving() && output.metadata().at(target)?.len() < metadata.len() {
+            return Err(Error::Invalid(format!(
+                "{} ended before its size was reached, so the original was kept",
+                label(source)
+            )));
+        }
         if self.remote || self.checks.is_remote() {
             self.drives
                 .settle(&output)
@@ -1410,6 +1416,30 @@ mod tests {
             "proc is a mount point and cannot be moved"
         );
         assert!(!exists(&part));
+    }
+
+    #[test]
+    fn a_file_that_ends_early_is_not_moved() {
+        let source = Path::new("/sys/kernel/uevent_seqnum");
+        let Ok(text) = fs::read(source) else {
+            return;
+        };
+        let size = lstat(source).unwrap().len();
+        if text.is_empty() || text.len() as u64 >= size {
+            return;
+        }
+        let root = tempdir().unwrap();
+        let control = Control::new();
+        let target = root.path().join("copy");
+        let mut engine = Engine::strict(Transfer::Copy, &control);
+        assert!(engine.build(source, &target, root.path()).is_ok());
+        let length = fs::metadata(&target).unwrap().len();
+        assert_eq!(length, text.len() as u64, "nothing is added to the end");
+        fs::remove_file(&target).unwrap();
+        let mut engine = Engine::strict(Transfer::Move, &control);
+        let error = engine.build(source, &target, root.path()).err().unwrap();
+        assert!(error.to_string().ends_with("the original was kept"));
+        assert!(!exists(&target));
     }
 
     #[test]
