@@ -11,6 +11,7 @@ use std::process::Command;
 use walkdir::WalkDir;
 
 mod associations;
+pub mod browser;
 mod desktop;
 pub(crate) mod paths;
 pub(crate) mod terminal;
