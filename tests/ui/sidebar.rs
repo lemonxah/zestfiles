@@ -874,7 +874,7 @@ fn a_remote_bookmark_connects() {
     click(&mut screen, "srv on box");
     assert!(screen.did(|effect| matches!(
         effect,
-        Effect::Connect { uri, open: OpenIn::Here, .. } if uri == "sftp://me@box/srv"
+        Effect::Connect { uri, open: OpenIn::Pane(_), .. } if uri == "sftp://me@box/srv"
     )));
 }
 
@@ -1027,7 +1027,7 @@ fn an_unmounted_device_is_mounted_and_shows_that_it_is_busy() {
     click(&mut screen, "Backup");
     assert!(screen.did(|effect| matches!(
         effect,
-        Effect::Mount(device, OpenIn::Here) if device.node == node
+        Effect::Mount(device, OpenIn::Pane(_)) if device.node == node
     )));
     let mark = screen.bounds(action.clone());
     let accent = screen.app.style.accent;
@@ -1171,7 +1171,7 @@ fn a_share_opens_or_is_mounted_first() {
     click(&mut screen, "archive");
     assert_eq!(location(&screen), Location::Path(screen.path("shared")));
     assert!(screen.did(
-        |effect| matches!(effect, Effect::MountShare(share, OpenIn::Here) if share.label == "archive")
+        |effect| matches!(effect, Effect::MountShare(share, OpenIn::Pane(_)) if share.label == "archive")
     ));
     let mark = ids::action(&screen.path("archive"));
     assert!(screen.is_shown(&mark));

@@ -14,7 +14,7 @@ use zestfiles_core::entry::display_name;
 use zestfiles_core::format::count;
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
-use zestfiles_core::undo::{Change, Record};
+use zestfiles_core::undo::{self, Change, Record};
 
 fn touched(changes: &[Change]) -> HashSet<PathBuf> {
     let mut folders = HashSet::new();
@@ -95,6 +95,7 @@ impl App {
         );
 
         self.icons_after_job(&job.spec, &done);
+        let moved = undo::moves(&done.changes, false);
         let trashed = done
             .changes
             .iter()
@@ -129,6 +130,7 @@ impl App {
                 self.record(label, done.changes);
             }
         }
+        self.leave_removed(&job.spec, &moved);
         if job.clears_clipboard && done.error.is_none() && !done.cancelled {
             self.clipboard = None;
             self.effects.push(Effect::ClearClipboard);
@@ -475,10 +477,11 @@ impl App {
             }
             Loaded::Clipboard {
                 pane,
+                folder,
                 link,
                 contents,
             } => match contents {
-                Ok(contents) => self.pasted(pane, link, contents),
+                Ok(contents) => self.pasted_into(pane, folder.into(), link, contents),
                 Err(failure) => self.toast(ToastKind::Error, failure.text),
             },
             Loaded::ClipboardChanged => self.clipboard = None,
@@ -543,11 +546,15 @@ impl App {
                     self.toast(ToastKind::Error, failure.text);
                 }
             }
-            Loaded::Created { pane, result, .. } => match result {
+            Loaded::Created {
+                pane,
+                asked,
+                result,
+            } => match result {
                 Ok((path, change)) => {
                     self.results_changed(std::slice::from_ref(&change), &[]);
                     self.record(format!("create “{}”", display_name(&path)), vec![change]);
-                    if let Some(waiting) = self.waiting_new() {
+                    if let Some(waiting) = self.waiting_new(asked) {
                         self.dialogs.remove(waiting);
                         if let Some(Dialog::Choose(_)) =
                             waiting.checked_sub(1).and_then(|at| self.dialogs.get(at))
@@ -562,7 +569,7 @@ impl App {
                     self.show_new(pane, &path);
                 }
                 Err(failure) => {
-                    let waiting = self.waiting_new();
+                    let waiting = self.waiting_new(asked);
                     match waiting.and_then(|waiting| self.dialogs.get_mut(waiting)) {
                         Some(Dialog::New(new)) => {
                             new.busy = false;
@@ -609,10 +616,10 @@ impl App {
         }
     }
 
-    fn waiting_new(&self) -> Option<usize> {
+    fn waiting_new(&self, asked: bool) -> Option<usize> {
         self.dialogs
             .iter()
-            .rposition(|dialog| matches!(dialog, Dialog::New(new) if new.busy))
+            .rposition(|dialog| asked && matches!(dialog, Dialog::New(new) if new.busy))
     }
 
     fn connect_failed(&mut self, uri: String, failure: Failure) {

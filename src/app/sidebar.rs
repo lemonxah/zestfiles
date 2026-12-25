@@ -314,6 +314,7 @@ impl App {
             }
             SidebarItem::Share(share) => {
                 if self.sidebar.busy.insert(share.path.clone()) {
+                    let open = self.asked_here(open);
                     self.effects.push(Effect::MountShare(share, open));
                 }
             }
@@ -333,6 +334,7 @@ impl App {
                     self.effects.push(Effect::Focus(ids::dialog()));
                 } else {
                     self.sidebar.busy.insert(device.node.clone());
+                    let open = self.asked_here(open);
                     self.effects.push(Effect::Mount(device, open));
                 }
             }

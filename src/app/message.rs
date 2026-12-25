@@ -21,7 +21,7 @@ use crate::ui::pointer::Pointer;
 use iced::keyboard::{Key, Modifiers};
 use iced::{Point, Rectangle, Size};
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use zestfiles_core::apps::Apps;
 use zestfiles_core::clipboard::Contents;
@@ -77,6 +77,7 @@ impl From<Error> for Failure {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpenIn {
     Here,
+    Pane(PaneId),
     NewTab,
     OtherPane,
     NewWindow,
@@ -408,6 +409,7 @@ pub enum Loaded {
     PreviewPicture(PathBuf, iced::widget::image::Handle),
     Clipboard {
         pane: PaneId,
+        folder: Box<Path>,
         link: bool,
         contents: Result<Option<Contents>, Failure>,
     },
@@ -431,7 +433,7 @@ pub enum Loaded {
     UnlockFailed(Failure),
     Created {
         pane: PaneId,
-        rename: bool,
+        asked: bool,
         result: Result<(PathBuf, Change), Failure>,
     },
     Renamed(PaneId, PathBuf, Result<(PathBuf, Change), Failure>),

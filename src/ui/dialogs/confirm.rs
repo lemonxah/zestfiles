@@ -33,6 +33,21 @@ fn question<'a>(app: &App, title: String, text: String) -> Frame<'a> {
     frame(title, width(app)).part(kit::wrapped(app.style, text))
 }
 
+fn deletion<'a>(app: &App, paths: &[PathBuf], submit: Option<Message>) -> Frame<'a> {
+    question(
+        app,
+        format!("Delete {} for good?", items(app, paths)),
+        if paths.len() == 1 {
+            "It cannot be restored.".into()
+        } else {
+            "They cannot be restored.".into()
+        },
+    )
+    .mark("warning", app.style.danger)
+    .cancel(app)
+    .button(app, "Delete", Look::Danger, submit)
+}
+
 fn titles<'a>(app: &'a App) -> Option<Element<'a>> {
     let style = app.style;
     let running = app.tasks().count();
@@ -62,18 +77,11 @@ pub fn view<'a>(app: &'a App, confirm: &'a Confirm) -> Element<'a> {
         )
         .cancel(app)
         .submit(app, "Move to trash", true),
-        Confirm::Delete(paths) => question(
-            app,
-            format!("Delete {} for good?", items(app, paths)),
-            if paths.len() == 1 {
-                "It cannot be restored.".into()
-            } else {
-                "They cannot be restored.".into()
-            },
-        )
-        .mark("warning", style.danger)
-        .cancel(app)
-        .button(app, "Delete", Look::Danger, submit),
+        Confirm::Delete(paths) => deletion(app, paths, submit),
+        Confirm::Erase(items) => {
+            let paths: Vec<PathBuf> = items.iter().map(|item| item.file.clone()).collect();
+            deletion(app, &paths, submit)
+        }
         Confirm::EmptyTrash => question(
             app,
             "Empty the trash?".into(),

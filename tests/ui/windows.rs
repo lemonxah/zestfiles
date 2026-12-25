@@ -126,7 +126,7 @@ fn a_network_address_from_another_program_keeps_the_open_tab() {
     assert_eq!(
         places(&fresh),
         [
-            (nas(), OpenIn::Here),
+            (nas(), OpenIn::Pane(fresh.app.pane().id)),
             ("sftp://box/srv".into(), OpenIn::NewTab)
         ]
     );

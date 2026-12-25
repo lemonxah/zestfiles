@@ -42,6 +42,10 @@ pub enum Lookup {
         next: Next,
     },
     Siblings(Vec<Entry>),
+    Nearest {
+        pane: PaneId,
+        place: PathBuf,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +89,7 @@ pub enum Answer {
     Begins(Option<PathBuf>, Vec<PathBuf>),
     Archives(Vec<Opened>),
     Names(HashSet<PathBuf>),
+    Nearest(Option<PathBuf>),
 }
 
 #[derive(Clone, Debug)]
@@ -157,6 +162,14 @@ fn siblings(entries: &[Entry], env: &Env) -> HashSet<PathBuf> {
         .collect()
 }
 
+fn nearest(place: &Path) -> Option<PathBuf> {
+    if place.exists() {
+        return None;
+    }
+    let above = place.ancestors().skip(1).find(|folder| folder.is_dir());
+    above.map(Path::to_path_buf)
+}
+
 impl Lookup {
     fn pane(&self) -> Option<PaneId> {
         match self {
@@ -164,7 +177,8 @@ impl Lookup {
                 reason: Reason::Go(id) | Reason::Start(id) | Reason::Restore(id),
                 ..
             }
-            | Self::Begin { pane: id, .. } => Some(*id),
+            | Self::Begin { pane: id, .. }
+            | Self::Nearest { pane: id, .. } => Some(*id),
             _ => None,
         }
     }
@@ -188,6 +202,7 @@ impl Lookup {
             },
             Self::Read { paths, .. } => shown(paths.first()),
             Self::Name { parent, .. } => parent.display().to_string(),
+            Self::Nearest { place, .. } => place.display().to_string(),
             Self::Begin { file, folders, .. } => shown(file.as_ref().or(folders.first())),
             Self::Archives { files: entries, .. } | Self::Siblings(entries) => {
                 shown(entries.first().map(|entry| &entry.path))
@@ -234,6 +249,10 @@ impl Lookup {
                     .collect(),
             ),
             Self::Siblings(entries) => Answer::Names(siblings(entries, env)),
+            Self::Nearest { place, .. } => {
+                env.outside.visit(place);
+                Answer::Nearest(nearest(place))
+            }
         }
     }
 }
@@ -384,6 +403,9 @@ impl App {
             (Lookup::Archives { next, .. }, Answer::Archives(files)) => {
                 self.archives_found(files, next);
             }
+            (Lookup::Nearest { pane, .. }, Answer::Nearest(Some(folder))) => {
+                self.leave_for(pane, Location::Path(folder));
+            }
             (Lookup::Siblings(entries), Answer::Names(names)) => {
                 self.rename_several(entries, Some(names));
             }
@@ -470,7 +492,7 @@ impl App {
             }
             Input::Remote(uri) => {
                 self.settle_at(pane, home, Vec::new());
-                self.connect(uri, None, OpenIn::Here);
+                self.connect(uri, None, OpenIn::Pane(pane));
             }
             Input::Missing(path) => {
                 self.toast(

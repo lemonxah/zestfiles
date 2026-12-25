@@ -212,7 +212,10 @@ impl App {
             };
             let location = history.current().clone();
             let id = if ids.is_empty() {
-                self.add_tab(location.clone())
+                let Some(id) = self.add_tab(location.clone()) else {
+                    return;
+                };
+                id
             } else {
                 self.add_pane(location.clone());
                 self.pane().id

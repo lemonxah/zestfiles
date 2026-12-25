@@ -409,7 +409,8 @@ impl App {
 
     pub(super) fn mount_image(&mut self, file: PathBuf) {
         if self.sidebar.busy.insert(file.clone()) {
-            self.effects.push(Effect::MountImage(file));
+            let open = self.asked_here(OpenIn::Here);
+            self.effects.push(Effect::MountImage(file, open));
         }
     }
 

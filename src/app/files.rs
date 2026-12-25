@@ -305,23 +305,13 @@ impl App {
         if self.waits_for_copies() {
             return;
         }
-        if self.writable_folder().is_some() {
+        if let Some(folder) = self.writable_folder() {
             self.effects.push(Effect::ReadClipboard {
                 pane: self.pane().id,
+                folder,
                 link,
             });
         }
-    }
-
-    pub(super) fn pasted(&mut self, id: PaneId, link: bool, contents: Option<Contents>) {
-        let Some(folder) = self
-            .find_pane(id)
-            .and_then(|pane| pane.folder())
-            .map(Path::to_path_buf)
-        else {
-            return;
-        };
-        self.pasted_into(id, folder, link, contents);
     }
 
     pub(super) fn pasted_into(
@@ -401,22 +391,19 @@ impl App {
         if paths.is_empty() {
             return;
         }
-        if self.config.behaviour.confirm_delete {
-            self.dialogs.push(Dialog::Confirm(Confirm::Delete(paths)));
-        } else {
-            self.delete_now(paths);
-        }
-    }
-
-    pub(super) fn delete_now(&mut self, paths: Vec<PathBuf>) {
         let items: Vec<_> = paths
             .iter()
             .filter_map(|path| self.pane().trashed.get(path).cloned())
             .collect();
-        if items.is_empty() {
-            self.start_job(JobSpec::Delete(paths));
-        } else {
-            self.start_job(JobSpec::Erase(items));
+        match (self.config.behaviour.confirm_delete, items.is_empty()) {
+            (true, true) => self.dialogs.push(Dialog::Confirm(Confirm::Delete(paths))),
+            (true, false) => self.dialogs.push(Dialog::Confirm(Confirm::Erase(items))),
+            (false, true) => {
+                self.start_job(JobSpec::Delete(paths));
+            }
+            (false, false) => {
+                self.start_job(JobSpec::Erase(items));
+            }
         }
     }
 

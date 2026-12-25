@@ -984,7 +984,7 @@ fn a_locked_drive_asks_for_its_password() {
     assert!(!screen.did(|effect| matches!(effect, Effect::Unlock(..))));
     fill(&mut screen, ids::dialog(), "hunter");
     screen.key("enter");
-    assert!(screen.did(|effect| matches!(effect, Effect::Unlock(_, text) if text == "hunter")));
+    assert!(screen.did(|effect| matches!(effect, Effect::Unlock(_, text, _) if text == "hunter")));
     assert!(screen.shows("Unlocking") && !screen.shows("Unlock"));
     screen.write("more");
     screen.key("enter");
@@ -1004,7 +1004,7 @@ fn a_locked_drive_asks_for_its_password() {
     screen.write("right");
     assert!(!screen.shows("The password is wrong"));
     screen.click("Unlock");
-    assert!(screen.did(|effect| matches!(effect, Effect::Unlock(_, text) if text == "right")));
+    assert!(screen.did(|effect| matches!(effect, Effect::Unlock(_, text, _) if text == "right")));
     let folder = screen.path("Music");
     screen.send(Message::Loaded(Loaded::Arrived(
         OpenIn::Here,

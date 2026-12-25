@@ -42,7 +42,7 @@ struct Look {
     folders: Vec<PathBuf>,
 }
 
-fn mentioned(changes: &[Change]) -> (HashSet<PathBuf>, Vec<(PathBuf, PathBuf)>) {
+pub(super) fn mentioned(changes: &[Change]) -> (HashSet<PathBuf>, Vec<(PathBuf, PathBuf)>) {
     let mut paths = HashSet::new();
     let mut moves = Vec::new();
     for change in changes {
@@ -72,7 +72,7 @@ fn mentioned(changes: &[Change]) -> (HashSet<PathBuf>, Vec<(PathBuf, PathBuf)>) 
     (paths, moves)
 }
 
-fn is_under(path: &Path, folders: &HashSet<PathBuf>) -> bool {
+pub(super) fn is_under(path: &Path, folders: &HashSet<PathBuf>) -> bool {
     path.ancestors().any(|folder| folders.contains(folder))
 }
 
@@ -329,6 +329,7 @@ impl App {
     }
 
     fn apply_check(&mut self, id: PaneId, asked: Vec<PathBuf>, hits: Vec<Hit>, config: &Config) {
+        let keeps = self.has_menu_on(id);
         let Some(pane) = self.find_pane_mut(id) else {
             return;
         };
@@ -380,7 +381,7 @@ impl App {
         pane.arrange(config);
         let wanted: Vec<PathBuf> = std::mem::take(&mut pane.select_after)
             .into_iter()
-            .filter(|path| pane.index_of(path).is_some())
+            .filter(|path| !keeps && pane.index_of(path).is_some())
             .collect();
         if !wanted.is_empty() {
             pane.selection.set_many(wanted);

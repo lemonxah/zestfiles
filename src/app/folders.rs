@@ -5,8 +5,9 @@ use super::lookups::{Lookup, Purpose};
 use super::menu::MenuEntry;
 use super::menus::item;
 use super::message::{DropAction, Failure, Message, PaneId, SidebarItem};
+use super::results::{is_under, mentioned};
 use super::{App, ToastKind, ids};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use zestfiles_core::entry::display_name;
 use zestfiles_core::keymap::Command;
@@ -328,6 +329,61 @@ impl App {
         self.move_recent(moves);
     }
 
+    pub(super) fn leave_removed(&mut self, spec: &JobSpec, moved: &[(PathBuf, PathBuf)]) {
+        let removed: HashSet<PathBuf> = match spec {
+            JobSpec::Delete(paths) | JobSpec::Trash(paths) => paths.iter().cloned().collect(),
+            JobSpec::Undo(record) | JobSpec::Redo(record) => mentioned(&record.changes).0,
+            JobSpec::Transfer {
+                action: DropAction::Move,
+                sources,
+                ..
+            }
+            | JobSpec::Gather { sources, .. } => sources.iter().cloned().collect(),
+            JobSpec::GoOn {
+                action: DropAction::Move,
+                items,
+                ..
+            } => items.iter().map(|item| item.source.clone()).collect(),
+            _ => return,
+        };
+        let shown: Vec<PathBuf> = self
+            .panes()
+            .filter_map(|pane| self.real_folder(pane))
+            .chain(self.sidebar.tree_open.iter().cloned())
+            .collect();
+        let moved: Vec<(PathBuf, PathBuf)> = moved
+            .iter()
+            .filter(|(from, _)| shown.iter().any(|folder| folder.starts_with(from)))
+            .cloned()
+            .collect();
+        if !moved.is_empty() {
+            self.follow_moves(&moved);
+        }
+        let inside: Vec<(PaneId, PathBuf)> = self
+            .panes()
+            .filter_map(|pane| {
+                let place = match self.lasting(pane.location()) {
+                    Location::Path(path) | Location::Archive { file: path, .. } => path,
+                    _ => return None,
+                };
+                is_under(&place, &removed).then_some((pane.id, place))
+            })
+            .collect();
+        for (pane, place) in inside {
+            self.look_up(Lookup::Nearest { pane, place });
+        }
+        self.refresh_tree(removed.iter());
+    }
+
+    pub(super) fn leave_for(&mut self, id: PaneId, above: Location) {
+        let elsewhere = self
+            .find_pane(id)
+            .is_some_and(super::pane::Pane::searches_elsewhere);
+        if !(elsewhere && self.search_follows(id, above.clone())) {
+            self.navigate(id, above);
+        }
+    }
+
     pub(super) fn leave_trashed(&mut self, changes: &[Change]) {
         let trashed: Vec<&PathBuf> = changes
             .iter()
@@ -349,13 +405,7 @@ impl App {
                 .map(|pane| pane.id)
                 .collect();
             for id in inside {
-                let above = Location::Path(parent.to_path_buf());
-                let elsewhere = self
-                    .find_pane(id)
-                    .is_some_and(super::pane::Pane::searches_elsewhere);
-                if !(elsewhere && self.search_follows(id, above.clone())) {
-                    self.navigate(id, above);
-                }
+                self.leave_for(id, Location::Path(parent.to_path_buf()));
             }
         }
         self.refresh_tree(trashed.into_iter());

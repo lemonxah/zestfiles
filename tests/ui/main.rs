@@ -11,6 +11,7 @@ mod drives;
 mod files;
 mod jobs;
 mod keys;
+mod late;
 mod menus;
 mod mouse;
 mod navigation;

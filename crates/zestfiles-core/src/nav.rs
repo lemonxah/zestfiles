@@ -457,13 +457,16 @@ impl History {
         Some(&self.current)
     }
 
-    pub fn jump(&mut self, by: isize) -> bool {
-        let steps = by.unsigned_abs();
+    pub fn reaches(&self, by: isize) -> bool {
         let known = if by < 0 { &self.past } else { &self.future };
-        if steps == 0 || steps > known.len() {
+        (1..=known.len()).contains(&by.unsigned_abs())
+    }
+
+    pub fn jump(&mut self, by: isize) -> bool {
+        if !self.reaches(by) {
             return false;
         }
-        for _ in 0..steps {
+        for _ in 0..by.unsigned_abs() {
             if by < 0 {
                 self.back();
             } else {

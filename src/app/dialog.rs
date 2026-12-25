@@ -21,11 +21,13 @@ use zestfiles_core::properties::{Checksums, Totals};
 use zestfiles_core::rename::media::{Found, Wanted};
 use zestfiles_core::rename::{Case, DateSource, Part, Place, Preview, Rule};
 use zestfiles_core::theme::Theme;
+use zestfiles_core::trash::TrashItem;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Confirm {
     Trash(Vec<PathBuf>),
     Delete(Vec<PathBuf>),
+    Erase(Vec<TrashItem>),
     EmptyTrash,
     ClearRecent,
     Open(Opening),

@@ -772,12 +772,14 @@ fn a_disk_image_is_mounted_from_its_menu() {
         }
         screen.choose("Mount");
         screen.settle();
-        assert!(screen.did(|effect| matches!(effect, Effect::MountImage(file) if *file == image)));
+        assert!(
+            screen.did(|effect| matches!(effect, Effect::MountImage(file, _) if *file == image))
+        );
         let asked = |screen: &Screen| {
             screen
                 .performed
                 .iter()
-                .filter(|effect| matches!(effect, Effect::MountImage(file) if *file == image))
+                .filter(|effect| matches!(effect, Effect::MountImage(file, _) if *file == image))
                 .count()
         };
         screen.menu_on(name);

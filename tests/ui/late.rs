@@ -1,0 +1,454 @@
+use crate::drives::server::Network;
+use crate::paste::holds;
+use crate::support::{Screen, plain, sample, write};
+use crate::tree::{details, nested, toggle};
+use iced::Point;
+use iced::mouse::Button;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use zestfiles::app::Start;
+use zestfiles::app::dialog::{Confirm, Dialog};
+use zestfiles::app::effect::{Effect, JobSpec};
+use zestfiles::app::finder::FinderMessage;
+use zestfiles::app::message::{
+    Loaded, Message, OpenIn, PaneMessage, SidebarItem, SidebarMessage, TabMessage,
+};
+use zestfiles_core::actions::Action;
+use zestfiles_core::chooser::Mode;
+use zestfiles_core::keymap::Command;
+use zestfiles_core::nav::Location;
+use zestfiles_core::search::{Query, SavedSearch, Scope};
+use zestfiles_core::session::Session;
+
+fn here(screen: &Screen) -> PathBuf {
+    screen.app.pane().folder().unwrap().to_path_buf()
+}
+
+fn slow_start(network: &Arc<Network>, places: &[&str]) -> Screen {
+    network.remote("Documents");
+    network.silence("Documents");
+    Screen::start_on(
+        network.clone(),
+        plain(),
+        |_| Session::default(),
+        sample,
+        |_| {},
+        |home| Start {
+            locations: places
+                .iter()
+                .map(|name| home.join(name).display().to_string())
+                .collect(),
+            ..Start::default()
+        },
+    )
+}
+
+fn tab(screen: &mut Screen, folder: &str) {
+    let place = Location::Path(screen.path(folder));
+    screen.send(Message::Go(OpenIn::NewTab, place));
+}
+
+fn search(screen: &mut Screen, text: &str) {
+    let id = screen.app.pane().id;
+    screen.command(Command::Search);
+    screen.send(Message::Pane(
+        id,
+        PaneMessage::SearchEdited(Box::new(Query {
+            text: text.into(),
+            ..Query::default()
+        })),
+    ));
+}
+
+#[test]
+fn files_are_pasted_where_it_was_asked() {
+    let mut screen = Screen::new();
+    holds(&screen, &["alpha.txt"], true);
+    screen.go(screen.path("Documents"));
+    screen.hold_back(|effect| matches!(effect, Effect::ReadClipboard { .. }));
+    screen.command(Command::Paste);
+    screen.go(screen.path("Music"));
+    screen.let_go();
+    assert!(screen.path("Documents/alpha.txt").exists());
+    assert!(!screen.path("Music/alpha.txt").exists());
+}
+
+#[test]
+fn a_menu_works_on_the_files_it_was_opened_for() {
+    let mut screen = Screen::new();
+    screen.menu_on("alpha.txt");
+    let pane = screen.app.pane().id;
+    screen.app.pane_mut().select_after = vec![screen.path("beta.txt")];
+    screen.app.load(pane);
+    screen.pump();
+    screen.settle();
+    if screen.app.menu.is_some() {
+        screen.choose("Move to trash");
+    }
+    assert!(screen.path("beta.txt").exists());
+}
+
+#[test]
+fn a_finished_task_does_not_change_the_files_of_an_open_menu() {
+    let mut screen = Screen::new();
+    let source = screen.path("Documents/letter.txt");
+    screen.app.start_job(JobSpec::Transfer {
+        action: zestfiles::app::message::DropAction::Copy,
+        sources: vec![source],
+        folder: screen.home(),
+    });
+    screen.hold_back(|effect| matches!(effect, Effect::Job { .. } | Effect::List { .. }));
+    screen.settle();
+    screen.pump();
+    screen.menu_on("alpha.txt");
+    screen.let_go();
+    assert!(screen.path("letter.txt").exists());
+    if screen.app.menu.is_some() {
+        screen.choose("Move to trash");
+    }
+    assert!(screen.path("letter.txt").exists());
+}
+
+#[test]
+fn trash_files_are_deleted_with_their_records() {
+    let mut screen = Screen::new();
+    screen.select(&["alpha.txt"]);
+    screen.command(Command::Trash);
+    screen.send(Message::Go(OpenIn::Here, Location::Trash));
+    screen.command(Command::SelectAll);
+    screen.command(Command::Delete);
+    assert!(matches!(
+        screen.app.dialogs.last(),
+        Some(Dialog::Confirm(Confirm::Erase(_)))
+    ));
+    tab(&mut screen, "");
+    screen.key("enter");
+    let trash = screen.folder.path().join("trash");
+    let left = |part: &str| std::fs::read_dir(trash.join(part)).map_or(0, Iterator::count);
+    assert_eq!((left("files"), left("info")), (0, 0));
+}
+
+#[test]
+fn an_own_action_of_an_open_menu_is_not_mistaken_for_another() {
+    let action = |name: &str| Action {
+        name: name.into(),
+        command: format!("{name} %f"),
+        ..Action::default()
+    };
+    let mut config = plain();
+    config.actions = vec![action("first"), action("second")];
+    let mut screen = Screen::with(config, sample);
+    screen.menu_on("alpha.txt");
+    let mut changed = screen.app.config.clone();
+    changed.actions.remove(0);
+    changed.actions.push(action("third"));
+    screen.send(Message::Loaded(Loaded::Config(Ok((
+        Box::new(changed),
+        Vec::new(),
+    )))));
+    if screen.app.menu.is_some() {
+        screen.choose("second");
+    }
+    assert!(!screen.did(|effect| {
+        matches!(effect, Effect::RunAction { action, .. } if action.name != "second")
+    }));
+}
+
+#[test]
+fn a_menu_of_a_tab_works_on_that_tab() {
+    let network = Arc::new(Network::default());
+    let mut screen = slow_start(&network, &["Documents/gone", "Music", "Pictures"]);
+    assert_eq!(places(&screen).len(), 3);
+    screen.send(Message::Tab(TabMessage::Select(2)));
+    screen.send(Message::Tab(TabMessage::Menu(1, Point::new(300.0, 60.0))));
+    network.answer();
+    screen.settle();
+    assert_eq!(places(&screen).len(), 2);
+    if screen.app.menu.is_some() {
+        screen.choose("Close tab");
+    }
+    assert!(places(&screen).contains(&screen.path("Pictures")));
+}
+
+#[test]
+fn a_menu_closes_when_its_pane_goes_elsewhere() {
+    let mut screen = Screen::new();
+    holds(&screen, &["alpha.txt"], true);
+    screen.menu_on_background();
+    let arrived = Loaded::Arrived(OpenIn::Here, Ok(Location::Path(screen.path("Music"))));
+    screen.send(Message::Loaded(arrived));
+    if screen.app.menu.is_some() {
+        screen.choose("Paste");
+    }
+    assert!(!screen.path("Music/alpha.txt").exists());
+}
+
+#[test]
+fn going_back_without_a_way_does_not_stop_the_start() {
+    for command in [Command::Back, Command::Forward] {
+        let network = Arc::new(Network::default());
+        let mut screen = slow_start(&network, &["Documents"]);
+        screen.command(command);
+        network.answer();
+        screen.settle();
+        assert_eq!(screen.names(), ["letter.txt", "notes.md"], "{command:?}");
+    }
+}
+
+fn places(screen: &Screen) -> Vec<PathBuf> {
+    let tabs = screen.app.tabs.iter();
+    tabs.map(|tab| tab.pane().folder().unwrap().into())
+        .collect()
+}
+
+fn deep(home: &Path) {
+    sample(home);
+    write(home.join("Documents/one/two/deep.txt"), "deep");
+}
+
+#[test]
+fn panes_leave_a_folder_that_was_deleted_for_good() {
+    let mut screen = Screen::with(plain(), deep);
+    tab(&mut screen, "Documents/one/two");
+    tab(&mut screen, "Documents");
+    screen.select(&["one"]);
+    screen.command(Command::Delete);
+    screen.key("enter");
+    assert!(!screen.path("Documents/one").exists());
+    let documents = screen.path("Documents");
+    assert_eq!(
+        places(&screen),
+        [screen.home(), documents.clone(), documents]
+    );
+}
+
+#[test]
+fn panes_leave_a_folder_whose_creation_was_undone() {
+    let mut screen = Screen::new();
+    screen.command(Command::NewFolder);
+    screen.key("enter");
+    tab(&mut screen, "New folder");
+    screen.command(Command::Undo);
+    assert!(!screen.path("New folder").exists());
+    assert_eq!(places(&screen), [screen.home(), screen.home()]);
+    screen.command(Command::Redo);
+    assert_eq!(places(&screen), [screen.home(), screen.home()]);
+}
+
+#[test]
+fn panes_follow_a_folder_that_was_moved_and_moved_back() {
+    let mut screen = Screen::with(plain(), deep);
+    tab(&mut screen, "Documents/one/two");
+    tab(&mut screen, "Music");
+    holds(&screen, &["Documents/one"], true);
+    screen.command(Command::Paste);
+    assert!(screen.path("Music/one/two").is_dir());
+    let moved = [
+        screen.home(),
+        screen.path("Music/one/two"),
+        screen.path("Music"),
+    ];
+    assert_eq!(places(&screen), moved);
+    screen.command(Command::Undo);
+    let back = [
+        screen.home(),
+        screen.path("Documents/one/two"),
+        screen.path("Music"),
+    ];
+    assert_eq!(places(&screen), back);
+}
+
+#[test]
+fn panes_stay_in_a_folder_that_could_not_be_deleted() {
+    let mut screen = Screen::with(plain(), deep);
+    tab(&mut screen, "Documents/one/two");
+    tab(&mut screen, "Documents");
+    let one = screen.path("Documents/one");
+    let before = places(&screen);
+    let id = screen.app.start_job(JobSpec::Delete(vec![one]));
+    screen.hold_back(|effect| matches!(effect, Effect::Job { .. }));
+    screen.pump();
+    screen.app.jobs[0].control.cancel();
+    screen.let_go();
+    assert!(screen.app.jobs.iter().all(|job| job.id != id));
+    assert!(screen.path("Documents/one/two").is_dir());
+    assert_eq!(places(&screen), before);
+}
+
+#[test]
+fn a_place_that_was_asked_for_opens_in_its_own_tab() {
+    let mut screen = Screen::new();
+    screen.hold_back(|effect| matches!(effect, Effect::Mount(..)));
+    let device = crate::drives::stick("sdq", 1, "Photos");
+    crate::drives::devices(&mut screen, std::slice::from_ref(&device));
+    screen.send(Message::Sidebar(SidebarMessage::Mount(Box::new(device))));
+    tab(&mut screen, "Documents");
+    let [Effect::Mount(_, open)] = screen.held.as_slice() else {
+        panic!("one drive is mounted: {:?}", screen.held);
+    };
+    let arrived = Loaded::Arrived(*open, Ok(Location::Path(screen.path("Pictures"))));
+    screen.send(Message::Loaded(arrived));
+    assert_eq!(here(&screen), screen.path("Documents"));
+    let first = screen.app.tabs[0].pane();
+    assert_eq!(first.folder(), Some(&*screen.path("Pictures")));
+}
+
+#[test]
+fn a_renamed_result_is_checked_again_after_the_selection_moved_on() {
+    let mut screen = Screen::with(details(), |home| {
+        sample(home);
+        write(home.join("report one.txt"), "1");
+        write(home.join("report two.txt"), "2");
+    });
+    search(&mut screen, "report");
+    assert_eq!(screen.names(), ["report one.txt", "report two.txt"]);
+    screen.select(&["report one.txt"]);
+    screen.command(Command::Rename);
+    let id = screen.app.pane().id;
+    screen.send(Message::Pane(
+        id,
+        PaneMessage::RenameEdited("other.txt".into()),
+    ));
+    screen.hold_back(|effect| matches!(effect, Effect::Rename { .. }));
+    screen.send(Message::Pane(id, PaneMessage::RenameSubmitted));
+    screen.click_file("report two.txt");
+    screen.let_go();
+    assert!(screen.path("other.txt").exists());
+    let names = screen.names();
+    assert!(!names.contains(&"report one.txt".to_string()), "{names:?}");
+}
+
+#[test]
+fn the_closed_tab_comes_back_where_it_was_or_stays_closed() {
+    let mut screen = Screen::new();
+    tab(&mut screen, "Documents");
+    screen.command(Command::CloseTab);
+    while screen.app.tabs.len() < 100 {
+        tab(&mut screen, "Music");
+    }
+    let order: Vec<u64> = screen.app.tabs.iter().map(|tab| tab.id).collect();
+    screen.command(Command::ReopenTab);
+    let after: Vec<u64> = screen.app.tabs.iter().map(|tab| tab.id).collect();
+    assert_eq!(order, after);
+    let shown = here(&screen);
+    let search = SavedSearch {
+        name: "letters".into(),
+        text: "letter".into(),
+        ..SavedSearch::default()
+    };
+    screen.send(Message::Sidebar(SidebarMessage::Open(
+        OpenIn::NewTab,
+        SidebarItem::Search(Box::new(search)),
+    )));
+    assert!(screen.app.pane().search.is_none());
+    assert_eq!(here(&screen), shown);
+    screen.command(Command::CloseTab);
+    screen.app.closed.pop();
+    screen.command(Command::ReopenTab);
+    assert_eq!(here(&screen), screen.path("Documents"));
+}
+
+#[test]
+fn files_are_not_sent_into_the_folder_behind_a_search() {
+    let mut screen = Screen::new();
+    screen.command(Command::SplitView);
+    screen.go(screen.path("Documents"));
+    search(&mut screen, "letter");
+    let id = screen.app.pane().id;
+    let everywhere = FinderMessage::Scope(Scope::Home);
+    screen.send(Message::Pane(id, PaneMessage::Finder(everywhere)));
+    screen.command(Command::OtherPane);
+    screen.select(&["alpha.txt"]);
+    screen.key("shift+f6");
+    assert!(screen.path("alpha.txt").exists());
+}
+
+#[test]
+fn the_answer_of_a_paste_leaves_the_dialog_for_a_new_folder_alone() {
+    let mut screen = Screen::new();
+    *screen.app.env.clipboard.lock().unwrap() = Some(zestfiles_core::clipboard::Contents::Text(
+        "some text".into(),
+    ));
+    screen.hold_back(|effect| matches!(effect, Effect::NewFile { .. } | Effect::NewFolder { .. }));
+    screen.command(Command::Paste);
+    screen.command(Command::NewFolder);
+    screen.key("enter");
+    let first = screen.held.remove(0);
+    assert!(matches!(first, Effect::NewFile { .. }));
+    screen.runtime.run(first);
+    screen.settle();
+    assert!(matches!(screen.app.dialogs.last(), Some(Dialog::New(new)) if new.busy));
+    screen.let_go();
+    assert!(screen.app.dialogs.is_empty());
+    assert!(screen.path("New folder").is_dir());
+}
+
+#[test]
+fn a_closed_tab_is_not_waited_for() {
+    let network = Arc::new(Network::default());
+    let mut screen = slow_start(&network, &[]);
+    tab(&mut screen, "Music");
+    let id = screen.app.pane().id;
+    let text = screen.path("Documents").display().to_string();
+    screen.send(Message::GoInput(id, text));
+    screen.wait("the note", |app| !app.toasts.is_empty());
+    screen.command(Command::CloseTab);
+    assert!(screen.toasts().is_empty());
+    assert!(screen.app.lookups.is_empty());
+    network.answer();
+    screen.settle();
+}
+
+#[test]
+fn the_middle_button_on_back_steps_back_in_the_file_chooser() {
+    let mut screen = crate::chooser::choosing(crate::chooser::mode(Mode::Open));
+    screen.open_file("Documents");
+    assert_eq!(here(&screen), screen.path("Documents"));
+    let back = screen
+        .bounds(zestfiles::app::ids::tool(Command::Back))
+        .center();
+    screen.click_at(back, Button::Middle);
+    assert_eq!(here(&screen), screen.home());
+    assert!(screen.app.pane().history.past().is_empty());
+    assert_eq!(screen.app.pane().history.future().len(), 1);
+}
+
+#[test]
+fn a_new_file_in_an_opened_folder_is_selected_alone() {
+    let mut screen = Screen::with(details(), nested);
+    toggle(&mut screen, "one");
+    holds(&screen, &["last.txt"], false);
+    screen.click_file("one");
+    screen.command(Command::PasteInto);
+    assert_eq!(screen.selected(), ["last.txt"]);
+    let one = screen.path("one/last.txt");
+    assert_eq!(screen.app.pane().every_selected(), [one]);
+}
+
+#[test]
+fn files_of_several_levels_are_selected_whichever_folder_answers_first() {
+    for touched in [false, true] {
+        let mut screen = Screen::with(details(), nested);
+        toggle(&mut screen, "one");
+        toggle(&mut screen, "two");
+        write(screen.path("one/new.txt"), "new");
+        write(screen.path("two/other.txt"), "other");
+        let wanted = ["last.txt", "one/new.txt", "two/other.txt"];
+        let paths = wanted.iter().map(|name| screen.path(name)).collect();
+        screen.app.pane_mut().select_after = paths;
+        screen.hold_back(|effect| matches!(effect, Effect::Branch { .. }));
+        screen.command(Command::Reload);
+        assert_eq!(screen.selected(), ["last.txt"]);
+        if touched {
+            screen.click_file("file.txt");
+        }
+        screen.let_go();
+        let mut selected = screen.selected();
+        selected.sort();
+        if touched {
+            assert!(!selected.contains(&"last.txt".to_string()), "{selected:?}");
+        } else {
+            assert_eq!(selected, ["last.txt", "new.txt", "other.txt"]);
+        }
+    }
+}

@@ -1,7 +1,7 @@
 use super::effect::{Effect, next_id};
 use super::errands::Errand;
 use super::folders::FolderMessage;
-use super::menu::MenuEntry;
+use super::menu::{Basis, MenuEntry};
 use super::message::{DropAction, Generation, Message, PaneId};
 use super::pane::Pane;
 use super::{App, ToastKind};
@@ -181,7 +181,37 @@ impl App {
         }
     }
 
+    fn menu_basis(&self) -> Box<Basis> {
+        let pane = self.pane();
+        Box::new(Basis {
+            tabs: self.tabs.iter().map(|tab| tab.id).collect(),
+            pane: pane.id,
+            location: pane.location().clone(),
+            selected: pane.every_selected(),
+            actions: self.config.actions.clone(),
+        })
+    }
+
+    pub(super) fn has_menu_on(&self, id: PaneId) -> bool {
+        self.menu.is_some() && self.pane().id == id
+    }
+
+    fn close_stale_menu(&mut self) {
+        if self.menu.is_none() || self.tabs.is_empty() {
+            return;
+        }
+        let basis = self.menu_basis();
+        self.menu = self
+            .menu
+            .take()
+            .filter(|menu| menu.basis.is_none() || menu.basis.as_ref() == Some(&basis));
+        if let Some(menu) = &mut self.menu {
+            menu.basis = Some(basis);
+        }
+    }
+
     pub(super) fn check_menu(&mut self) {
+        self.close_stale_menu();
         let Some(menu) = self.menu.as_mut().filter(|menu| menu.check.is_none()) else {
             return;
         };

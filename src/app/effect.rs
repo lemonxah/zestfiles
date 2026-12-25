@@ -287,6 +287,7 @@ pub enum Effect {
     CopyText(String),
     ReadClipboard {
         pane: PaneId,
+        folder: PathBuf,
         link: bool,
     },
     ClearClipboard,
@@ -308,7 +309,7 @@ pub enum Effect {
     Mount(Box<Device>, OpenIn),
     Unmount(Box<Device>),
     Eject(Box<Device>),
-    Unlock(Box<Device>, String),
+    Unlock(Box<Device>, String, OpenIn),
     Connect {
         uri: String,
         credentials: Option<Credentials>,
@@ -317,7 +318,7 @@ pub enum Effect {
         control: Control,
     },
     CountTrash,
-    MountImage(PathBuf),
+    MountImage(PathBuf, OpenIn),
     OldTrash {
         days: u64,
         erase: bool,
@@ -1536,7 +1537,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             env.outside.visit(&parent);
             loaded(Loaded::Created {
                 pane,
-                rename: false,
+                asked: true,
                 result: ops::create_folder(&parent, &name).map_err(Failure::from),
             });
         }
@@ -1548,7 +1549,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             contents,
         } => loaded(Loaded::Created {
             pane,
-            rename: false,
+            asked: contents.is_none() && template.is_none(),
             result: match contents {
                 Some(contents) => {
                     env.outside.visit(&parent);
@@ -1705,7 +1706,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
                 *lock(&env.clipboard) = Some(Contents::Text(text));
             }
         }
-        Effect::ReadClipboard { pane, link } => {
+        Effect::ReadClipboard { pane, folder, link } => {
             let contents = if env.system {
                 clipboard::read().map_err(Failure::from)
             } else {
@@ -1713,6 +1714,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             };
             loaded(Loaded::Clipboard {
                 pane,
+                folder: folder.into(),
                 link,
                 contents,
             });
@@ -1816,11 +1818,11 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
                 emit(Message::Drives(ejected));
             }
         }
-        Effect::Unlock(device, passphrase) => {
+        Effect::Unlock(device, passphrase, open) => {
             if env.system {
                 match devices::unlock(&device, &passphrase, &Control::default()) {
                     Ok(path) => {
-                        loaded(Loaded::Arrived(OpenIn::Here, Ok(Location::Path(path))));
+                        loaded(Loaded::Arrived(open, Ok(Location::Path(path))));
                     }
                     Err(error) => loaded(Loaded::UnlockFailed(error.into())),
                 }
@@ -1854,12 +1856,12 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
                 loaded(Loaded::TrashCounted(items.len()));
             }
         }
-        Effect::MountImage(file) => {
+        Effect::MountImage(file, open) => {
             if env.system {
                 let result = devices::mount_image(&file, &Control::default());
                 loaded(Loaded::Settled(file));
                 loaded(Loaded::Arrived(
-                    OpenIn::Here,
+                    open,
                     result.map(Location::Path).map_err(Failure::from),
                 ));
             }

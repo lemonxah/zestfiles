@@ -395,6 +395,7 @@ impl App {
         };
         self.thumbs_stale = true;
         self.thumbs_changed(id, &entries);
+        let keeps = self.has_menu_on(id);
         let Some(pane) = self.find_pane_mut(id) else {
             return;
         };
@@ -405,16 +406,27 @@ impl App {
         if known.is_none() || !pane.tree.listing {
             pane.arrange(&config);
         }
-        let wanted: Vec<PathBuf> = pane
+        if !pane.select_after.is_empty() && !pane.tree.listing {
+            let moved_on = pane.every_selected() != pane.selected_so_far;
+            if keeps || moved_on {
+                pane.select_after.clear();
+            }
+        }
+        let mut wanted: Vec<PathBuf> = pane
             .select_after
             .iter()
             .filter(|path| path.parent() == Some(folder) && pane.index_of(path).is_some())
             .cloned()
             .collect();
-        let selects = !wanted.is_empty();
+        let selects = !pane.tree.listing && !wanted.is_empty();
         if selects {
             pane.select_after.retain(|path| !wanted.contains(path));
+            if pane.selects_more {
+                wanted.extend(pane.every_selected());
+            }
             pane.selection.set_many(wanted);
+            pane.selected_so_far = pane.every_selected();
+            pane.selects_more = true;
         }
         self.read_tags(id, paths);
         self.describe_folders(id, folders.clone());

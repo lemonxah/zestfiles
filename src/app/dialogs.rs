@@ -707,7 +707,12 @@ impl App {
                     Confirm::Trash(paths) => {
                         self.start_job(JobSpec::Trash(paths));
                     }
-                    Confirm::Delete(paths) => self.delete_now(paths),
+                    Confirm::Delete(paths) => {
+                        self.start_job(JobSpec::Delete(paths));
+                    }
+                    Confirm::Erase(items) => {
+                        self.start_job(JobSpec::Erase(items));
+                    }
                     Confirm::EmptyTrash => {
                         self.start_job(JobSpec::EmptyTrash);
                     }
@@ -809,7 +814,9 @@ impl App {
                         if let Some(Dialog::Password(open)) = self.dialogs.last_mut() {
                             open.busy = true;
                         }
-                        self.effects.push(Effect::Unlock(device, password.password));
+                        let open = self.asked_here(OpenIn::Here);
+                        self.effects
+                            .push(Effect::Unlock(device, password.password, open));
                     }
                     PasswordFor::Archive { file, waiting } => {
                         self.dialogs.pop();
@@ -1051,6 +1058,7 @@ impl App {
                 self.toast(ToastKind::Info, format!("Connecting to {shown}"));
             }
         }
+        let open = self.asked_here(open);
         self.effects.push(Effect::Connect {
             uri,
             credentials,
