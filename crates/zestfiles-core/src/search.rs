@@ -1693,6 +1693,7 @@ mod tests {
     #[test]
     fn binary_data_is_skipped() {
         assert_eq!(line_in(b"needle\0", contents("needle")), None);
+        assert_eq!(line_in(b"\0\nneedle\n", contents("needle")), None);
         let mut late = vec![b'x'; 200_000];
         late.extend(b"\nneedle\0binary\n");
         assert_eq!(line_in(&late, contents("needle")), None);
