@@ -11,7 +11,7 @@ use crate::keys::{focused_in, reach, renamed, round, shown_folder, stop, stop_te
 use crate::paste::{enabled, go, lock, unlock};
 use crate::pictures::NEW;
 use crate::search::{machine, save_as, searched};
-use crate::support::{Screen, plain, sample, write};
+use crate::support::{PATIENCE, Screen, plain, sample, write};
 use crate::tree::{details, listed, nested, rows, toggle};
 use crate::windows::folder_icon::{
     GREEN, RED, change, choice, chosen as icons, shows_colour, theme,
@@ -24,12 +24,13 @@ use iced::{Point, window};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use zestfiles::app::Start;
+use std::time::Instant;
 use zestfiles::app::dialog::{Confirm, Dialog};
 use zestfiles::app::effect::{Effect, JobSpec};
 use zestfiles::app::ids;
 use zestfiles::app::message::{DragMessage, Dropped, Message, PaneMessage};
 use zestfiles::app::views::ViewsMessage;
+use zestfiles::app::{App, Start};
 use zestfiles::ui::focus::Part;
 use zestfiles::ui::jobs;
 use zestfiles_core::archive::Format;
@@ -703,6 +704,76 @@ fn a_moved_tab_shows_its_archive() {
     assert_eq!(there.names(), ["docs", "top.txt"]);
     there.key("alt+left");
     assert_eq!(there.app.pane().folder(), Some(&*screen.home()));
+}
+
+fn listings(screen: &mut Screen) -> Vec<Message> {
+    for effect in screen.app.take_effects() {
+        if matches!(effect, Effect::List { .. } | Effect::Branch { .. }) {
+            screen.runtime.run(effect);
+        }
+    }
+    let started = Instant::now();
+    while screen.runtime.pending() > 0 {
+        assert!(started.elapsed() < PATIENCE);
+        std::thread::yield_now();
+    }
+    let deep = screen.path("one/deep");
+    let mut found: Vec<Message> = screen
+        .receiver
+        .try_iter()
+        .filter(|message| {
+            matches!(
+                message,
+                Message::Pane(_, PaneMessage::Listed(..) | PaneMessage::Branched { .. })
+            )
+        })
+        .collect();
+    found.sort_by_key(|message| match message {
+        Message::Pane(_, PaneMessage::Branched { folder, .. }) => 1 + usize::from(*folder == deep),
+        _ => 0,
+    });
+    found
+}
+
+#[test]
+fn a_moved_tab_keeps_its_selection_in_every_order_of_the_answers() {
+    let mut screen = Screen::with(details(), nested);
+    screen.command(Command::NewTab);
+    toggle(&mut screen, "one");
+    toggle(&mut screen, "one/deep");
+    screen.select(&["x.txt", "last.txt"]);
+    screen.command(Command::MoveTabToWindow);
+    let tab = Box::new(moved(&screen));
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        for picks in [false, true] {
+            let mut there = Screen::with(details(), sample);
+            let start = Start {
+                fresh: true,
+                tab: Some(tab.clone()),
+                ..Start::default()
+            };
+            there.app = App::new(there.app.env.clone(), details(), Session::default(), start);
+            let answers = listings(&mut there);
+            assert_eq!(answers.len(), 3);
+            for at in order {
+                there.app.handle(answers[at].clone());
+                if picks && at == 0 {
+                    there.app.handle(Message::Command(Command::SelectNone));
+                }
+            }
+            let mut selected = there.selected();
+            selected.sort();
+            let expected: &[&str] = if picks { &[] } else { &["last.txt", "x.txt"] };
+            assert_eq!(selected, expected, "{order:?} {picks}");
+        }
+    }
 }
 
 #[test]

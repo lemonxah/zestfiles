@@ -123,6 +123,7 @@ impl App {
             pane.status = Status::Loading;
             pane.apply_view(&session, &config);
             pane.select_after = select.into_iter().collect();
+            pane.select_part.clear();
         }
         self.session = session;
         self.scroll_stale = true;
@@ -757,6 +758,10 @@ impl App {
             .filter(|path| path.parent().is_some_and(|folder| pane.is_open(folder)))
             .cloned()
             .collect();
+        pane.select_part.clear();
+        if !pane.select_after.is_empty() {
+            pane.select_part.clone_from(&present);
+        }
         if !present.is_empty() {
             pane.selection.set_many(present);
             self.scroll_to_cursor(id);

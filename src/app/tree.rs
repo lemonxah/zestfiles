@@ -185,6 +185,29 @@ impl Pane {
             && !self.shows_folders()
     }
 
+    fn select_more(&mut self, folder: &Path) -> bool {
+        let (wanted, rest): (Vec<PathBuf>, Vec<PathBuf>) = std::mem::take(&mut self.select_after)
+            .into_iter()
+            .partition(|path| path.starts_with(folder) && self.index_of(path).is_some());
+        self.select_after = rest;
+        if wanted.is_empty() {
+            return false;
+        }
+        let mut chosen = std::mem::take(&mut self.select_part);
+        let kept = self.selection.len() == chosen.len()
+            && chosen.iter().all(|path| self.selection.contains(path));
+        if !chosen.is_empty() && !kept {
+            self.select_after.clear();
+            return false;
+        }
+        chosen.extend(wanted);
+        self.selection.set_many(chosen.iter().cloned());
+        if !self.select_after.is_empty() {
+            self.select_part = chosen;
+        }
+        true
+    }
+
     pub fn is_open(&self, folder: &Path) -> bool {
         self.expands() && self.tree.open.contains(folder)
     }
@@ -405,17 +428,7 @@ impl App {
         if known.is_none() || !pane.tree.listing {
             pane.arrange(&config);
         }
-        let wanted: Vec<PathBuf> = pane
-            .select_after
-            .iter()
-            .filter(|path| path.parent() == Some(folder) && pane.index_of(path).is_some())
-            .cloned()
-            .collect();
-        let selects = !wanted.is_empty();
-        if selects {
-            pane.select_after.retain(|path| !wanted.contains(path));
-            pane.selection.set_many(wanted);
-        }
+        let selects = pane.select_more(folder);
         self.read_tags(id, paths);
         self.describe_folders(id, folders.clone());
         self.count_folders(id, folders);
