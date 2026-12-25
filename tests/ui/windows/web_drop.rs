@@ -141,7 +141,7 @@ fn a_failed_download_is_reported_and_leaves_nothing() {
 #[test]
 fn a_download_shows_progress_and_can_be_cancelled() {
     let mut screen = with_curl(
-        "printf 'HTTP/2 200\\r\\ncontent-length: 8\\r\\n' >&2; printf 'half'; exec sleep 600",
+        "printf 'HTTP/2 200\\r\\ncontent-length: 8\\r\\n' >&2; printf 'half'; exec sleep 40",
     );
     let id = screen.app.start_job(JobSpec::Download {
         address: ADDRESS.into(),

@@ -833,7 +833,8 @@ mod tests {
 
     #[test]
     fn cancelling_stops_the_program_and_removes_the_part() {
-        let desk = Desk::new("echo $$ > pid; printf 'half'; exec sleep 600");
+        let started = Instant::now();
+        let desk = Desk::new("echo $$ > pid; printf 'half'; exec sleep 40");
         let control = Control::new();
         let cancel = |progress: &Progress| {
             assert_eq!(progress.done_bytes, 4);
@@ -845,11 +846,12 @@ mod tests {
         assert!(desk.names().is_empty());
         let pid = desk.read("pid");
         assert!(!Path::new("/proc").join(pid.trim()).exists());
+        assert!(started.elapsed() < Duration::from_secs(20));
     }
 
     #[test]
     fn a_silent_server_is_given_up() {
-        let desk = Desk::new("printf 'half'; exec sleep 600");
+        let desk = Desk::new("printf 'half'; exec sleep 40");
         let error = save_within(
             &desk.folder.path().join("curl"),
             "https://a.example/b",
