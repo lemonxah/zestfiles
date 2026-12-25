@@ -17,7 +17,7 @@ inside() {
         [ -s /usr/share/icons/hicolor/scalable/apps/zestfiles.svg ]
         [ -s /usr/share/xdg-desktop-portal/portals/zestfiles.portal ]
         grep -qx 'Exec=/usr/bin/zestfiles --portal' /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.zestfiles.service
-        grep -qx 'Exec=/usr/bin/zestfiles --service' /usr/share/zestfiles/zestfiles.FileManager1.service
+        grep -qx 'Exec=/usr/bin/zestfiles --service' /usr/share/dbus-1/services/zestfiles.FileManager1.service
         starts zestfiles
     }
     starts() {
@@ -59,7 +59,10 @@ inside() {
         tar -xJf "${tarball[0]}" -C /tmp/tree
         /tmp/tree/*/install.sh
         grep -q "^Exec=$HOME/.local/bin/zestfiles %U" "$HOME/.local/share/applications/zestfiles.desktop"
-        grep -qx "Exec=$HOME/.local/bin/zestfiles --portal" "$HOME"/.local/share/dbus-1/services/*.service
+        services="$HOME/.local/share/dbus-1/services"
+        grep -qx "Exec=$HOME/.local/bin/zestfiles --portal" "$services/org.freedesktop.impl.portal.desktop.zestfiles.service"
+        grep -qx "Exec=$HOME/.local/bin/zestfiles --service" "$services/zestfiles.FileManager1.service"
+        [ -s "$HOME/.local/share/xdg-desktop-portal/portals/zestfiles.portal" ]
         starts "$HOME/.local/bin/zestfiles"
         tried=1
     fi

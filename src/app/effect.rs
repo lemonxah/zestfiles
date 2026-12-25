@@ -37,6 +37,7 @@ use std::time::{Duration, Instant, SystemTime};
 use zestfiles_core::actions::Action;
 use zestfiles_core::apps::Apps;
 use zestfiles_core::apps::browser::Sources;
+use zestfiles_core::apps::roles::Role;
 use zestfiles_core::archive::{self, Choice, Compression, Destination, Visits};
 use zestfiles_core::arrivals::Arrivals;
 use zestfiles_core::clipboard::{self, Contents, Files};
@@ -336,6 +337,10 @@ pub enum Effect {
     PreferencesLists,
     Defaults {
         set: bool,
+    },
+    Role {
+        role: Role,
+        own: bool,
     },
     ImportThunar,
     KeepAwake(KeepAwake),
@@ -2128,6 +2133,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             },
         })),
         Effect::Defaults { set } => defaults::work(set, env, emit),
+        Effect::Role { role, own } => defaults::assign(role, own, env, emit),
         Effect::ImportThunar => {
             let result = std::fs::read_to_string(&env.thunar_file)
                 .map_err(|_| Error::Invalid("No Thunar actions were found".into()))

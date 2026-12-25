@@ -119,6 +119,10 @@ impl App {
                 self.effects.push(Effect::Defaults { set: true });
                 return;
             }
+            DialogMessage::Role(role, own) => {
+                self.effects.push(Effect::Role { role, own });
+                return;
+            }
             DialogMessage::FileBrowser(browser) => {
                 self.file_browser = Some(*browser);
                 return;

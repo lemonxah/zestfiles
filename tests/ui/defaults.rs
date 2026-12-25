@@ -17,6 +17,7 @@ use zestfiles_core::rename::Note;
 
 const BROWSER: &str = "defaults.browser";
 const SHOW: &str = "defaults.show";
+const DIALOGS: &str = "defaults.dialogs";
 pub const ORIGINAL: u16 = 0x9003;
 const DIGITISED: u16 = 0x9004;
 
@@ -153,47 +154,108 @@ fn the_program_for_show_in_folder_is_named() {
     service(&root, "usr", "other", "/usr/bin/other");
     screen.send(Message::Focused(true));
     assert!(screen.shows("One of these is started for it, the bus chooses: Dolphin, other"));
-    assert!(screen.shows_part("To give it to zestfiles, run \"just install-service\""));
-    let button = scroll_to(&mut screen, SHOW);
-    screen.click_at(button.center(), Button::Left);
-    assert!(
-        screen.did(
-            |effect| matches!(effect, Effect::CopyText(text) if text == "just install-service")
-        )
-    );
-    service(&root, "data", "zestfiles", "/usr/bin/zestfiles --service");
+    service(&root, "data", "own", "/usr/bin/zestfiles --service");
     screen.send(Message::Focused(true));
     assert!(screen.shows("zestfiles is started for it"));
-    assert!(screen.shows_part("run \"just uninstall-service\""));
 }
 
 #[test]
-fn an_installed_package_needs_no_justfile() {
+fn show_in_folder_is_given_and_taken_back_by_a_click() {
     let mut screen = desktop(true);
     let root = root(&screen);
-    let packaged = root.join("usr/zestfiles/zestfiles.FileManager1.service");
-    write(&packaged, "[D-BUS Service]\n");
-    let services = root.join("data/dbus-1/services");
-    let expected = format!(
-        "mkdir -p {0} && ln -sf {1} {0}",
-        services.display(),
-        packaged.display()
-    );
-    let button = open_row(&mut screen, SHOW);
-    assert!(!screen.shows_part("just install-service"));
-    screen.click_at(button.center(), Button::Left);
-    assert!(screen.did(|effect| matches!(effect, Effect::CopyText(text) if *text == expected)));
+    write(root.join("bin/zestfiles"), "");
+    service(&root, "usr", "dolphin", "/usr/bin/sh --daemon");
+    let own = root.join("data/dbus-1/services/zestfiles.FileManager1.service");
+    for _ in 0..2 {
+        let button = open_row(&mut screen, SHOW);
+        assert!(screen.shows("Dolphin is started for it"));
+        screen.click_at(button.center(), Button::Left);
+        assert!(screen.shows("zestfiles is started for it"));
+        assert!(own.is_file());
+        assert!(screen.shows("Stop using zestfiles"));
+        let button = scroll_to(&mut screen, SHOW);
+        screen.click_at(button.center(), Button::Left);
+        assert!(screen.shows("Dolphin is started for it"));
+        assert!(!own.exists());
+        assert!(screen.toasts().is_empty());
+        screen.key("escape");
+    }
+}
+
+#[test]
+fn a_package_next_to_another_file_browser_can_be_chosen() {
+    let mut screen = desktop(true);
+    let root = root(&screen);
+    let program = root.join("bin/zestfiles");
+    write(&program, "");
+    let packaged = "zestfiles.FileManager1";
     service(
         &root,
-        "data",
-        "zestfiles.FileManager1",
-        "/usr/bin/zestfiles --service",
+        "usr",
+        packaged,
+        &format!("{} --service", program.display()),
     );
+    let button = open_row(&mut screen, SHOW);
+    assert!(screen.shows("zestfiles is started for it"));
+    screen.click_at(button.center(), Button::Left);
+    assert!(!root.join("data/dbus-1").exists());
+    service(&root, "usr", "dolphin", "/usr/bin/sh --daemon");
     screen.send(Message::Focused(true));
-    let expected = format!("rm {}/zestfiles.FileManager1.service", services.display());
+    assert!(screen.shows_part("the bus chooses: Dolphin, zestfiles"));
     let button = scroll_to(&mut screen, SHOW);
     screen.click_at(button.center(), Button::Left);
-    assert!(screen.did(|effect| matches!(effect, Effect::CopyText(text) if *text == expected)));
+    assert!(screen.shows("zestfiles is started for it"));
+    let link = root.join(format!("data/dbus-1/services/{packaged}.service"));
+    assert!(link.is_symlink());
+}
+
+#[test]
+fn file_dialogs_are_given_and_taken_back_by_a_click() {
+    let mut screen = desktop(true);
+    let root = root(&screen);
+    write(root.join("bin/zestfiles"), "");
+    let button = open_row(&mut screen, DIALOGS);
+    assert!(screen.shows("xdg-desktop-portal is not installed"));
+    screen.click_at(button.center(), Button::Left);
+    let file = root.join("config/xdg-desktop-portal/test-portals.conf");
+    assert!(!file.exists());
+    let portal = "usr/dbus-1/services/org.freedesktop.portal.Desktop.service";
+    write(root.join(portal), "");
+    write(
+        root.join("usr/xdg-desktop-portal/portals/gtk.portal"),
+        "[portal]\nInterfaces=org.freedesktop.impl.portal.FileChooser;\n",
+    );
+    let system = root.join("usr/xdg-desktop-portal/test-portals.conf");
+    write(&system, "[preferred]\ndefault=gtk\n");
+    screen.send(Message::Focused(true));
+    assert!(screen.shows("The gtk portal shows them"));
+    let button = scroll_to(&mut screen, DIALOGS);
+    screen.click_at(button.center(), Button::Left);
+    assert!(screen.shows("zestfiles shows them"));
+    let text = fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        text,
+        "[preferred]\ndefault=gtk\norg.freedesktop.impl.portal.FileChooser=zestfiles;gtk\n"
+    );
+    let button = scroll_to(&mut screen, DIALOGS);
+    screen.click_at(button.center(), Button::Left);
+    assert!(screen.shows("The gtk portal shows them"));
+    assert!(!file.exists());
+    assert_eq!(
+        fs::read_to_string(&system).unwrap(),
+        "[preferred]\ndefault=gtk\n"
+    );
+}
+
+#[test]
+fn a_service_that_cannot_be_written_is_reported() {
+    let mut screen = desktop(true);
+    let root = root(&screen);
+    write(root.join("data/dbus-1"), "");
+    let button = open_row(&mut screen, SHOW);
+    screen.click_at(button.center(), Button::Left);
+    assert_eq!(screen.toasts().len(), 1);
+    assert!(screen.shows("No program is started for it"));
 }
 
 fn labels(entries: &[MenuEntry]) -> Vec<&str> {

@@ -12,6 +12,7 @@ use zestfiles_core::Entry;
 use zestfiles_core::actions::Action;
 use zestfiles_core::apps::browser::FileBrowser;
 use zestfiles_core::apps::launcher::Launcher;
+use zestfiles_core::apps::roles::Role;
 use zestfiles_core::archive::{Choice, Destination, Format};
 use zestfiles_core::devices::{Device, Usage};
 use zestfiles_core::keymap::Command;
@@ -728,6 +729,7 @@ pub enum DialogMessage {
         fonts: Vec<String>,
     },
     UseAsDefault,
+    Role(Role, bool),
     FileBrowser(Box<FileBrowser>),
     ConfigFolder,
     DateFormat(String),

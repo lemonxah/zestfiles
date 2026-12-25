@@ -9,6 +9,7 @@ use iced::Length;
 use iced::widget::text::Wrapping;
 use iced::widget::{column, container, row};
 use zestfiles_core::apps::browser::{FileBrowser, OWN, Program};
+use zestfiles_core::apps::roles::{Dialogs, Role};
 
 const NAME: usize = 40;
 const FILE: usize = 60;
@@ -41,6 +42,36 @@ fn shows(browser: &FileBrowser) -> String {
     text
 }
 
+fn dialogs(dialogs: &Dialogs) -> Vec<String> {
+    if !dialogs.portal {
+        return vec!["xdg-desktop-portal is not installed".into()];
+    }
+    let shown = match &dialogs.shown_by {
+        Some(_) if dialogs.own() => "zestfiles shows them".into(),
+        Some(name) => format!("The {} portal shows them", shorten(name, NAME)),
+        None => "No portal is set for them".into(),
+    };
+    let restart = "A change restarts the portal, which ends screen sharing";
+    vec![shown, restart.into()]
+}
+
+fn switch<'a>(page: Page<'a>, id: &str, role: Role, given: bool, usable: bool) -> Element<'a> {
+    let (icon, label) = if given {
+        ("edit-undo", "Stop using zestfiles")
+    } else {
+        ("folder", "Use zestfiles")
+    };
+    let change = Message::Dialog(DialogMessage::Role(role, !given));
+    container(small_button(
+        page.app,
+        icon,
+        label,
+        (given || usable).then_some(change),
+    ))
+    .id(ids::setting(id))
+    .into()
+}
+
 fn part<'a>(
     page: Page<'a>,
     title: &'a str,
@@ -69,7 +100,7 @@ fn part<'a>(
 
 pub fn rows(page: Page<'_>) -> Vec<Element<'_>> {
     let Some(browser) = &page.app.file_browser else {
-        return vec![nothing(), nothing()];
+        return vec![nothing(), nothing(), nothing()];
     };
     let mut lines = vec![opens(browser)];
     if let Some(file) = &browser.overruled {
@@ -87,29 +118,33 @@ pub fn rows(page: Page<'_>) -> Vec<Element<'_>> {
         usable.then_some(Message::Dialog(DialogMessage::UseAsDefault)),
     ))
     .id(ids::setting("defaults.browser"));
-    let command = browser.command();
-    let does = if browser.answers() {
-        "give it to another program"
-    } else {
-        "give it to zestfiles"
-    };
-    let copy = container(small_button(
-        page.app,
-        "edit-copy",
-        "Copy command",
-        Some(Message::CopyText(command.clone())),
-    ))
-    .id(ids::setting("defaults.show"));
+    let show = switch(
+        page,
+        "defaults.show",
+        Role::ShowInFolder,
+        browser.given,
+        !browser.answers(),
+    );
+    let choose = switch(
+        page,
+        "defaults.dialogs",
+        Role::FileDialogs,
+        browser.dialogs.given,
+        browser.dialogs.portal && !browser.dialogs.own(),
+    );
     vec![
         part(page, "Default file browser", lines, set.into()),
         part(
             page,
             "\"Show in folder\" of other programs",
-            vec![
-                shows(browser),
-                format!("To {does}, run \"{command}\" and log in again"),
-            ],
-            copy.into(),
+            vec![shows(browser)],
+            show,
+        ),
+        part(
+            page,
+            "File dialogs of other programs",
+            dialogs(&browser.dialogs),
+            choose,
         ),
     ]
 }

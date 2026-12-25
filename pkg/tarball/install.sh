@@ -12,6 +12,6 @@ done < <(find share -type f -print0)
 sed -i "s|Exec=zestfiles|Exec=$BIN/zestfiles|" "$SHARE/applications/zestfiles.desktop"
 sed -i "s|^Exec=[^ ]*|Exec=$BIN/zestfiles|" \
     "$SHARE/dbus-1/services/org.freedesktop.impl.portal.desktop.zestfiles.service" \
-    "$SHARE/zestfiles/zestfiles.FileManager1.service"
+    "$SHARE/dbus-1/services/zestfiles.FileManager1.service"
 
 echo "The program is $BIN/zestfiles"

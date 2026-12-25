@@ -845,13 +845,9 @@ Tick "Save the password" when a server asks for it to keep it in the password st
 xdg-mime default zestfiles.desktop inode/directory
 ```
 
-"Show in folder" in web browsers and other programs uses the D-Bus name `org.freedesktop.FileManager1`. To let zestfiles answer it:
+"Show in folder" in web browsers and other programs uses the D-Bus name `org.freedesktop.FileManager1`. Packages contain the service file for it. When another file browser is installed too, the bus takes one of them in no fixed order.
 
-```sh
-just install-service
-```
-
-This adds a file to `~/.local/share/dbus-1/services`, which comes before those of other file browsers. The bus reads it at the next login. `just uninstall-service` removes it. The preferences show which program answers now, which one the bus starts, and the command that changes it. They do not run the command.
+"Use zestfiles" next to "Show in folder" in the preferences makes sure that zestfiles is taken. It adds `zestfiles.FileManager1.service` to `~/.local/share/dbus-1/services`, which is read first, and tells the bus. "Stop using zestfiles" removes it. The row shows which program the bus starts, and which one answers now. A file browser that already answers keeps the name until it ends. `just install-service` and `just uninstall-service` add and remove the same file.
 
 The service starts when it is called, opens a window for each call, or tabs with `open-folders-in = "tab"`, and ends after 60 seconds without one. The windows stay open. The bus must know the Wayland display, which most desktops arrange. If no window opens, run this when the compositor starts:
 
@@ -863,18 +859,18 @@ dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP
 
 Programs that use xdg-desktop-portal, such as browsers and Flatpak programs, can show zestfiles to open, save and upload files. Hyprland has no file dialog of its own, so these come from the GTK or KDE portal otherwise.
 
-After `just install`, run this with the same `prefix`:
+"Use zestfiles" next to "File dialogs of other programs" under Behaviour in the preferences chooses zestfiles for them. The row shows which portal is used now. The button
 
-```sh
-just install-portal
-```
+- adds `zestfiles.portal` and its service file to `~/.local/share`, unless a package or `just install-portal` did
+- puts zestfiles first in the settings file of xdg-desktop-portal in `~/.config/xdg-desktop-portal`. When the settings come from the system, they are copied there first
+- restarts the portal, which ends screen sharing
 
-This adds `zestfiles.portal` and a D-Bus service file. It does not change settings. To choose zestfiles, put this into `~/.config/xdg-desktop-portal/hyprland-portals.conf`:
+"Stop using zestfiles" undoes this. To do it by hand, run `just install-portal` with the `prefix` of `just install`, or install a package, and put this into `~/.config/xdg-desktop-portal/hyprland-portals.conf`:
 
 ```ini
 [preferred]
 default=hyprland;gtk
-org.freedesktop.impl.portal.FileChooser=zestfiles
+org.freedesktop.impl.portal.FileChooser=zestfiles;gtk
 ```
 
 This file takes the place of the one in `/usr/share/xdg-desktop-portal`, so keep the other lines of that one. On other desktops the file is named after the desktop, or `portals.conf`. Then log in again, or run:
@@ -904,7 +900,7 @@ The window has the class `zestfiles-chooser`. To let it float in Hyprland:
 hl.window_rule({ name = "zestfiles-chooser", match = { class = "zestfiles-chooser" }, float = true })
 ```
 
-To go back, remove the line with `zestfiles` from the settings file, run `just uninstall-portal`, and restart the portal as above.
+To go back by hand, remove the line with `zestfiles` from the settings file and restart the portal as above. `just uninstall-portal` removes the files.
 
 Limits:
 

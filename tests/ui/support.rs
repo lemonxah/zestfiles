@@ -101,6 +101,8 @@ pub fn test_env(root: &Path) -> Env {
             ],
             desktops: vec!["test".into()],
             runtime: Some(root.join("run")),
+            config: vec![root.join("config"), root.join("etc")],
+            program: root.join("bin/zestfiles"),
         },
         thunar_file: root.join("config/uca.xml"),
         templates: home.join("Templates"),

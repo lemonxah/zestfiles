@@ -539,10 +539,10 @@ fn packages_have_the_same_files_and_both_services() {
             "share/applications/zestfiles.desktop",
             "share/bash-completion/completions/zestfiles",
             "share/dbus-1/services/org.freedesktop.impl.portal.desktop.zestfiles.service",
+            "share/dbus-1/services/zestfiles.FileManager1.service",
             "share/fish/vendor_completions.d/zestfiles.fish",
             "share/icons/hicolor/scalable/apps/zestfiles.svg",
             "share/xdg-desktop-portal/portals/zestfiles.portal",
-            "share/zestfiles/zestfiles.FileManager1.service",
             "share/zestfiles/zestfiles.zsh",
         ]
     );
@@ -554,7 +554,9 @@ fn packages_have_the_same_files_and_both_services() {
         portal["D-BUS Service"]["Exec"],
         "/opt/zest/bin/zestfiles --portal"
     );
-    let service = groups(&read("share/zestfiles/zestfiles.FileManager1.service"));
+    let service = groups(&read(
+        "share/dbus-1/services/zestfiles.FileManager1.service",
+    ));
     assert_eq!(
         service["D-BUS Service"]["Exec"],
         "/opt/zest/bin/zestfiles --service"

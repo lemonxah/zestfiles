@@ -153,6 +153,19 @@ pub fn own_program() -> Result<PathBuf> {
         .map_err(|error| Error::Invalid(format!("The program cannot be found: {error}")))
 }
 
+pub fn lasting_program() -> Result<PathBuf> {
+    let variable = |name| std::env::var_os(name).map(PathBuf::from);
+    own_program().map(|program| packed(program, variable("APPIMAGE"), variable("APPDIR")))
+}
+
+fn packed(program: PathBuf, image: Option<PathBuf>, folder: Option<PathBuf>) -> PathBuf {
+    let inside = folder.is_some_and(|folder| folder.is_absolute() && program.starts_with(folder));
+    match image {
+        Some(image) if inside && image.is_absolute() => image,
+        _ => program,
+    }
+}
+
 fn present(program: PathBuf) -> PathBuf {
     let replaced = program
         .as_os_str()
@@ -324,6 +337,26 @@ mod tests {
         let odd = folder.path().join("a (deleted)");
         std::fs::write(&odd, "").unwrap();
         assert_eq!(present(odd.clone()), odd);
+    }
+
+    #[test]
+    fn a_program_in_an_image_is_started_from_the_image() {
+        let path = |name: &str| Some(PathBuf::from(name));
+        let program = || PathBuf::from("/tmp/.mount/usr/bin/zestfiles");
+        let image = || path("/apps/zestfiles.AppImage");
+        assert_eq!(
+            packed(program(), image(), path("/tmp/.mount")),
+            image().unwrap()
+        );
+        for (image, folder) in [
+            (image(), path("/tmp/.other")),
+            (image(), path("")),
+            (image(), None),
+            (path("zestfiles.AppImage"), path("/tmp/.mount")),
+            (None, path("/tmp/.mount")),
+        ] {
+            assert_eq!(packed(program(), image, folder), program());
+        }
     }
 
     #[test]

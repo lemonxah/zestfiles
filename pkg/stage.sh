@@ -21,4 +21,4 @@ install -Dm644 "$ROOT/data/completions/zestfiles.zsh" "$DEST/share/zestfiles/zes
 install -Dm644 "$ROOT/data/zestfiles.portal" "$DEST/share/xdg-desktop-portal/portals/zestfiles.portal"
 service org.freedesktop.impl.portal.desktop.zestfiles.service \
     dbus-1/services/org.freedesktop.impl.portal.desktop.zestfiles.service
-service org.freedesktop.FileManager1.service zestfiles/zestfiles.FileManager1.service
+service org.freedesktop.FileManager1.service dbus-1/services/zestfiles.FileManager1.service

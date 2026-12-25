@@ -7,14 +7,19 @@ use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 use zbus::blocking::connection::Builder;
 use zbus::blocking::fdo::DBusProxy;
 use zestfiles_core::apps::browser::{FOLDER, FileBrowser, OWN};
+use zestfiles_core::apps::roles::{self, Role};
 use zestfiles_core::apps::{self, Apps};
+use zestfiles_core::process::capture;
+use zestfiles_core::{Control, Error};
 
 const PATIENCE: Duration = Duration::from_secs(5);
+const PORTAL: &str = "xdg-desktop-portal.service";
 const DELETED: &[u8] = b" (deleted)";
 
 fn executable(process: u32) -> Option<PathBuf> {
@@ -30,12 +35,7 @@ fn executable(process: u32) -> Option<PathBuf> {
 }
 
 pub fn running() -> Option<PathBuf> {
-    let bus = Builder::session()
-        .ok()?
-        .method_timeout(PATIENCE)
-        .build()
-        .ok()?;
-    let proxy = DBusProxy::new(&bus).ok()?;
+    let proxy = session().ok()?;
     let owner = proxy.get_name_owner(service::NAME.try_into().ok()?).ok()?;
     let process = proxy
         .get_connection_unix_process_id(owner.into_inner().into())
@@ -57,6 +57,35 @@ pub(super) fn work(set: bool, env: &Env, emit: &Emit) {
     emit(Message::Dialog(DialogMessage::FileBrowser(Box::new(
         browser,
     ))));
+}
+
+fn session() -> zbus::Result<DBusProxy<'static>> {
+    let bus = Builder::session()?.method_timeout(PATIENCE).build()?;
+    DBusProxy::new(&bus)
+}
+
+fn restart_portal() -> bool {
+    let mut restart = Command::new("systemctl");
+    restart.args(["--user", "try-restart", PORTAL]);
+    capture(&mut restart, None, &Control::default()).is_ok_and(|output| output.success)
+}
+
+fn reload(role: Role) -> Result<(), Error> {
+    let known = session().is_ok_and(|bus| bus.reload_config().is_ok());
+    if known && (role == Role::ShowInFolder || restart_portal()) {
+        return Ok(());
+    }
+    Err(Error::Invalid(
+        "The setting is saved and is used after the next login".into(),
+    ))
+}
+
+pub(super) fn assign(role: Role, own: bool, env: &Env, emit: &Emit) {
+    let change = if own { roles::give } else { roles::take_back };
+    let result =
+        change(&env.programs, role).and_then(|()| if env.system { reload(role) } else { Ok(()) });
+    emit(Message::Loaded(Loaded::Saved(result.map_err(Into::into))));
+    work(false, env, emit);
 }
 
 impl App {

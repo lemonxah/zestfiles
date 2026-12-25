@@ -182,6 +182,7 @@ fn rule(effect: &Effect) -> Rule {
         | Effect::Disconnect(_)
         | Effect::Discover
         | Effect::Defaults { .. }
+        | Effect::Role { .. }
         | Effect::KeepAwake(_)
         | Effect::Notify { .. }
         | Effect::Drives(_)

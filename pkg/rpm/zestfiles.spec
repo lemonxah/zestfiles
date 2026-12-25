@@ -64,6 +64,7 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/zestfiles.desktop
 %{_datadir}/applications/zestfiles.desktop
 %{_datadir}/bash-completion/completions/zestfiles
 %{_datadir}/dbus-1/services/org.freedesktop.impl.portal.desktop.zestfiles.service
+%{_datadir}/dbus-1/services/zestfiles.FileManager1.service
 %{_datadir}/fish/vendor_completions.d/zestfiles.fish
 %{_datadir}/icons/hicolor/scalable/apps/zestfiles.svg
 %{_datadir}/xdg-desktop-portal/portals/zestfiles.portal

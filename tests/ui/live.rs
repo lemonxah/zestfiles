@@ -145,6 +145,21 @@ fn look(screen: &mut Screen) -> image::RgbaImage {
     picture
 }
 
+fn difference(one: &image::RgbaImage, other: &image::RgbaImage) -> Vec<(u32, u32)> {
+    let different = one
+        .enumerate_pixels()
+        .filter(|(x, y, pixel)| other.get_pixel_checked(*x, *y) != Some(pixel))
+        .map(|(x, y, _)| (x, y));
+    let (columns, rows): (Vec<u32>, Vec<u32>) = different.unzip();
+    let start = columns.iter().min().zip(rows.iter().min());
+    let end = columns.iter().max().zip(rows.iter().max());
+    start
+        .into_iter()
+        .chain(end)
+        .map(|(x, y)| (*x, *y))
+        .collect()
+}
+
 #[test]
 fn every_setting_changes_an_open_window_like_a_new_one() {
     for mode in ["icons", "details", "compact"] {
@@ -159,7 +174,14 @@ fn every_setting_changes_an_open_window_like_a_new_one() {
             assert!(changed != before, "{line} changes nothing");
             let mut fresh = Screen::with(config, files);
             fresh.select(&["red.png"]);
-            assert!(changed == look(&mut fresh), "{line} looks different");
+            let expected = look(&mut fresh);
+            assert!(
+                changed == expected,
+                "{line} looks different at {:?}\nopen: {:?}\nnew: {:?}",
+                difference(&changed, &expected),
+                open.texts(),
+                fresh.texts()
+            );
         }
     }
 }

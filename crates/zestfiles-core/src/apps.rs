@@ -15,6 +15,7 @@ pub mod browser;
 mod desktop;
 pub mod launcher;
 pub(crate) mod paths;
+pub mod roles;
 pub(crate) mod terminal;
 
 use associations::{Associations, ids};
