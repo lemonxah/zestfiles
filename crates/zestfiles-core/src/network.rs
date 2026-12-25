@@ -1681,6 +1681,18 @@ pub fn is_remote(path: &Path) -> bool {
     remote_in(&mountinfo(), &fstab(), &plain_path(path))
 }
 
+fn automounted_in(mountinfo: &[u8], path: &Path) -> bool {
+    mount_table(mountinfo)
+        .iter()
+        .any(|mount| mount.kind == "autofs" && path.starts_with(&mount.path))
+}
+
+pub fn is_local_disk(path: &Path) -> bool {
+    let mounts = mountinfo();
+    let path = plain_path(path);
+    !remote_in(&mounts, &fstab(), &path) && !automounted_in(&mounts, &path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1786,6 +1798,17 @@ broken line
         let table = mount_table(b"1 1 0:1 / /mnt/\xff\\040x rw - nfs nas:/a rw\n");
         assert_eq!(table[0].path.as_os_str().as_bytes(), b"/mnt/\xff x");
         assert_eq!(octal_unescape(b"a\\04 \\400\\089\\"), b"a\\04 \\400\\089\\");
+    }
+
+    #[test]
+    fn folders_below_an_automount_are_known() {
+        let below = |path: &str| automounted_in(MOUNTINFO.as_bytes(), Path::new(path));
+        assert!(below("/home/me/shared"));
+        assert!(below("/home/me/shared/films"));
+        assert!(below("/net/auto/x"));
+        assert!(!below("/home/me"));
+        assert!(!below("/home/me/shared films"));
+        assert!(!below("/tmp"));
     }
 
     #[test]

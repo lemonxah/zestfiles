@@ -1,6 +1,6 @@
 use super::{
-    Appearance, Behaviour, COLUMN_WIDTH, Column, ColumnWidth, Config, FONT_SIZE, ICON_SIZE,
-    Interface, OPACITY, PREVIEW_WIDTH, RADIUS, SCALE, SIDEBAR_WIDTH, View,
+    Appearance, Behaviour, COLUMN_WIDTH, Column, ColumnWidth, Config, FONT_SIZE, FolderSizes,
+    ICON_SIZE, Interface, OPACITY, PREVIEW_WIDTH, RADIUS, SCALE, SIDEBAR_WIDTH, TRASH_DAYS, View,
 };
 use crate::actions::Action;
 use crate::format::{DateStyle, is_date_format};
@@ -412,7 +412,7 @@ pub fn known_items(path: &str, values: Vec<Value>) -> Vec<Option<Value>> {
             .collect()
     }
     match path {
-        "view.columns" => plain(column_items(values, &mut notes)),
+        "view.columns" | "view.trash-columns" => plain(column_items(values, &mut notes)),
         "servers" => plain(items(values, &mut notes, server)),
         "actions" => plain(items(values, &mut notes, action)),
         _ => values.into_iter().map(Some).collect(),
@@ -471,6 +471,7 @@ fn behaviour(behaviour: &mut Behaviour) -> impl FnOnce(&mut Fields) {
             &mut behaviour.notify_after_seconds,
             whole(0..=i64::MAX as u64),
         );
+        fields.read("trash-days", &mut behaviour.trash_days, whole(TRASH_DAYS));
     }
 }
 
@@ -492,6 +493,7 @@ fn view(view: &mut View) -> impl FnOnce(&mut Fields) {
             whole(ICON_SIZE),
         );
         fields.read("columns", &mut view.columns, list(column_items));
+        fields.read("trash-columns", &mut view.trash_columns, list(column_items));
         fields.read("thumbnails", &mut view.thumbnails, flag);
         fields.read("remote-thumbnails", &mut view.remote_thumbnails, flag);
         fields.read(
@@ -499,8 +501,14 @@ fn view(view: &mut View) -> impl FnOnce(&mut Fields) {
             &mut view.thumbnail_limit_mb,
             whole(0..=i64::MAX as u64),
         );
+        fields.read("folder-previews", &mut view.folder_previews, flag);
         fields.read("git-status", &mut view.git_status, flag);
-        fields.read("folder-counts", &mut view.folder_counts, flag);
+        let mut counts = true;
+        fields.read("folder-counts", &mut counts, flag);
+        if !counts {
+            view.folder_sizes = FolderSizes::Off;
+        }
+        fields.read("folder-sizes", &mut view.folder_sizes, choice);
         fields.read("date-style", &mut view.date_style, date_style);
         fields.read("units", &mut view.units, choice);
         fields.read("show-extensions", &mut view.show_extensions, flag);

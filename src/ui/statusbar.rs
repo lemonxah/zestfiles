@@ -1,6 +1,7 @@
 use crate::app::message::{Message, PaneMessage};
 use crate::app::pane::{Pane, Status, ZOOM_STEPS};
 use crate::app::{App, STATUS_HEIGHT, pane_message};
+use crate::ui::files::folder_size;
 use crate::ui::kit::{self, Element, SMALL, filled, nothing};
 use crate::ui::shorten;
 use iced::widget::{Id, container, row, tooltip};
@@ -111,10 +112,7 @@ fn summary(app: &App, pane: &Pane) -> (String, String) {
         [] => {}
         [entry] => {
             let tail = match entry.kind {
-                Kind::Directory => pane
-                    .counts
-                    .get(&entry.path)
-                    .map(|items| format!(", {}", count(*items, "item", "items"))),
+                Kind::Directory => folder_size(app, pane, entry).map(|text| format!(", {text}")),
                 Kind::File => Some(format!(", {}", size(entry.size, units))),
                 _ => None,
             };

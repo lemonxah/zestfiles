@@ -1,5 +1,5 @@
 use crate::app::layout::PADDING;
-use crate::app::menus::COLUMNS;
+use crate::app::menus::column_title;
 use crate::app::message::{Message, PaneId, PaneMessage};
 use crate::app::pane::Pane;
 use crate::app::{App, DETAILS_HEADER, ids};
@@ -49,10 +49,7 @@ pub fn view<'a>(app: &'a App, pane: &'a Pane, slots: &[Slot]) -> Element<'a> {
 
 fn cell<'a>(app: &'a App, pane: &'a Pane, slot: Slot) -> Element<'a> {
     let style = app.style;
-    let label = COLUMNS
-        .iter()
-        .find(|(column, _)| *column == slot.column)
-        .map_or("", |(_, label)| label);
+    let label = column_title(slot.column, pane.is_trash());
     let key = slot.column.sort_key();
     let sorted = key == Some(pane.sort.key);
     let title = fit(style, label)

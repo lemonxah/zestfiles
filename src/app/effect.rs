@@ -1,3 +1,5 @@
+pub mod reads;
+
 use crate::app::dialog::{DialogMessage, Facts, Folders, ModeChange};
 use crate::app::message::{
     DropAction, DropZone, Dropped, Failure, Generation, JobDone, JobId, JobMessage, Listing,
@@ -144,6 +146,7 @@ pub enum Effect {
         text: String,
         folder: PathBuf,
     },
+    Read(reads::Wanted),
     Thumbnails(Vec<(Entry, thumbs::Size)>),
     Preview(Box<Entry>, Option<thumbs::Size>, Control),
     Job {
@@ -353,6 +356,7 @@ pub struct Runtime {
     pending: Arc<(Mutex<usize>, Condvar)>,
     watcher: Arc<Mutex<Option<Watcher>>>,
     thumbs: Arc<ThumbQueue>,
+    reads: Arc<reads::Reads>,
     saver: Arc<Saver>,
     saves: Arc<Queue>,
     watches: Arc<Watches>,
@@ -399,6 +403,7 @@ impl Runtime {
             pending: Arc::default(),
             watcher: Arc::new(Mutex::new(watcher)),
             thumbs: Arc::default(),
+            reads: Arc::default(),
             saver: Arc::default(),
             saves: Arc::default(),
             watches: Arc::default(),
@@ -445,6 +450,7 @@ impl Runtime {
     pub fn run(&self, effect: Effect) {
         match effect {
             Effect::Thumbnails(wanted) => self.thumbnails(wanted),
+            Effect::Read(wanted) => self.read(wanted),
             Effect::Watch(paths) => {
                 let watcher = self.watcher.clone();
                 let watches = self.watches.clone();
@@ -905,6 +911,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
         | Effect::Exit
         | Effect::Watch(_)
         | Effect::Thumbnails(_)
+        | Effect::Read(_)
         | Effect::LoadConfig
         | Effect::SaveConfig(_) => {}
         Effect::List {

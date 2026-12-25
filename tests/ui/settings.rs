@@ -211,13 +211,14 @@ fn fields(config: &Config) -> Vec<(String, String)> {
             middle_click_opens_tab,
             open_extracted,
             ask_on_drop,
-            notify_after_seconds
+            notify_after_seconds,
+            trash_days
         }
     );
     fields!(list, "view.", &config.view, View {
         mode, show_hidden, group, icon_size, compact_icon_size, details_icon_size, columns,
-        thumbnails, remote_thumbnails, thumbnail_limit_mb, git_status, folder_counts,
-        date_style, units, show_extensions; sort
+        trash_columns, thumbnails, remote_thumbnails, thumbnail_limit_mb, folder_previews,
+        git_status, folder_sizes, date_style, units, show_extensions; sort
     });
     fields!(
         list,
@@ -261,10 +262,10 @@ fn toggle(screen: &mut Screen, name: &str) {
 
 fn second(screen: &mut Screen, name: &str) {
     let options = match name {
-        "view.sort.key" => SORTS.len(),
+        "view.sort.key" => SORTS.len() - 1,
         "view.group" => GROUPS.len(),
         "view.thumbnail-limit-mb" => 8,
-        "behaviour.notify-after-seconds" => 7,
+        "behaviour.notify-after-seconds" | "behaviour.trash-days" => 7,
         "view.date-style" => 4,
         "behaviour.start-in" => 2,
         _ => 3,
@@ -308,7 +309,7 @@ const CONTROLS: &[(PreferencesPage, &str, Use)] = &[
     (PreferencesPage::View, "view.sort.case-sensitive", toggle),
     (PreferencesPage::View, "view.show-hidden", toggle),
     (PreferencesPage::View, "view.show-extensions", toggle),
-    (PreferencesPage::View, "view.folder-counts", toggle),
+    (PreferencesPage::View, "view.folder-sizes", second),
     (PreferencesPage::View, "view.git-status", toggle),
     (PreferencesPage::View, "view.units", second),
     (PreferencesPage::View, "view.date-style", second),
@@ -317,10 +318,18 @@ const CONTROLS: &[(PreferencesPage, &str, Use)] = &[
     (PreferencesPage::View, "view.details-icon-size", high),
     (PreferencesPage::View, "view.thumbnails", toggle),
     (PreferencesPage::View, "view.remote-thumbnails", toggle),
+    (PreferencesPage::View, "view.folder-previews", toggle),
     (PreferencesPage::View, "view.thumbnail-limit-mb", second),
     (PreferencesPage::View, "view.columns", |screen, name| {
         click(screen, &format!("{name}:Owner:on"));
     }),
+    (
+        PreferencesPage::View,
+        "view.trash-columns",
+        |screen, name| {
+            click(screen, &format!("{name}:Type:on"));
+        },
+    ),
     (PreferencesPage::View, "interface.always-show-tabs", toggle),
     (PreferencesPage::View, "interface.status-bar", toggle),
     (PreferencesPage::View, "interface.preview", toggle),
@@ -355,6 +364,7 @@ const CONTROLS: &[(PreferencesPage, &str, Use)] = &[
         "behaviour.confirm-delete",
         toggle,
     ),
+    (PreferencesPage::Behaviour, "behaviour.trash-days", second),
     (PreferencesPage::Behaviour, "behaviour.ask-on-drop", toggle),
     (
         PreferencesPage::Behaviour,
@@ -630,7 +640,7 @@ fn choices_store_the_option_that_was_clicked() {
     pick(&mut screen, "view.mode", 2, 3);
     assert_eq!(screen.app.config.view.mode, ViewMode::Details);
     assert_eq!(screen.app.pane().mode, ViewMode::Details);
-    pick(&mut screen, "view.sort.key", 1, SORTS.len());
+    pick(&mut screen, "view.sort.key", 1, SORTS.len() - 1);
     assert_eq!(screen.app.config.view.sort.key, SORTS[1].0);
     pick(&mut screen, "view.group", 1, GROUPS.len());
     assert_eq!(screen.app.config.view.group, GROUPS[1].0);
@@ -758,7 +768,8 @@ fn every_toolbar_item_and_section_and_column_is_offered() {
     assert_eq!(toolbar.len(), before + 6);
     assert_eq!(toolbar.len(), rows(&mut screen, "interface.toolbar"));
     open_page(&mut screen, PreferencesPage::View);
-    assert_eq!(rows(&mut screen, "view.columns"), Column::ALL.len());
+    assert_eq!(rows(&mut screen, "view.columns"), Column::ALL.len() - 1);
+    assert_eq!(rows(&mut screen, "view.trash-columns"), Column::ALL.len());
 }
 
 #[test]

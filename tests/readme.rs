@@ -162,7 +162,9 @@ fn every_setting_is_described_with_its_default() {
         let mut expected: Vec<&str> = groups[group]
             .iter()
             .map(String::as_str)
-            .filter(|key| !groups.contains_key(&format!("{group}.{key}")) || *key == "columns")
+            .filter(|key| {
+                !groups.contains_key(&format!("{group}.{key}")) || key.ends_with("columns")
+            })
             .collect();
         known.sort();
         expected.sort();

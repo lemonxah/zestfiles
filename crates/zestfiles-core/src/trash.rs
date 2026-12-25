@@ -1,3 +1,7 @@
+mod old;
+
+pub use old::Erased;
+
 use crate::ops::{
     Engine, Numbered, Transfer, exists, explain, fit, free, label, lstat, name_of, names_in,
     protect, relocate, remove_tree, tidy, transfer_exact,

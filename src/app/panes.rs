@@ -6,12 +6,11 @@ use super::{App, Drag, ToastKind, ids};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use zestfiles_core::Control;
-use zestfiles_core::config::{ColumnWidth, ViewMode};
+use zestfiles_core::config::ViewMode;
 use zestfiles_core::format::parse_size;
 use zestfiles_core::nav::{Input, Location, parse_input};
 use zestfiles_core::search::Query;
 use zestfiles_core::session::FolderView;
-use zestfiles_core::view::SortKey;
 
 impl App {
     pub fn load(&mut self, id: PaneId) {
@@ -97,6 +96,7 @@ impl App {
             pane.rename = None;
             pane.repository = None;
             pane.counts.clear();
+            pane.known = Default::default();
             pane.tags.clear();
             pane.lines.clear();
             pane.trashed.clear();
@@ -179,6 +179,7 @@ impl App {
     }
 
     pub fn reload_showing(&mut self, folders: &[PathBuf], select: &[PathBuf]) {
+        self.touch_sizes(folders);
         let current = self.pane().id;
         let affected: Vec<PaneId> = self
             .tabs
@@ -441,10 +442,7 @@ impl App {
                     pane.sort.descending = !pane.sort.descending;
                 } else {
                     pane.sort.key = key;
-                    pane.sort.descending = matches!(
-                        key,
-                        SortKey::Size | SortKey::Modified | SortKey::Created | SortKey::Accessed
-                    );
+                    pane.sort.descending = key.starts_descending();
                 }
             }),
             PaneMessage::SetSort { key, descending } => self.change_view(id, |pane| {
@@ -455,42 +453,10 @@ impl App {
                 self.change_view(id, |pane| pane.sort.folders_first = first);
             }
             PaneMessage::GroupBy(group) => self.change_view(id, |pane| pane.group = group),
-            PaneMessage::ResizeColumn(column, width) => {
-                if let Some(entry) = self
-                    .config
-                    .view
-                    .columns
-                    .iter_mut()
-                    .find(|entry| entry.column == column)
-                {
-                    entry.width = width.clamp(40.0, 1200.0);
-                }
-            }
+            PaneMessage::ResizeColumn(column, width) => self.resize_column(id, column, width),
             PaneMessage::ResizeColumnDone => self.save_config(),
-            PaneMessage::ToggleColumn(column) => {
-                self.menu = None;
-                self.change_config(|config| {
-                    let columns = &mut config.view.columns;
-                    match columns.iter().position(|entry| entry.column == column) {
-                        Some(at) if column != zestfiles_core::config::Column::Name => {
-                            columns.remove(at);
-                        }
-                        Some(_) => {}
-                        None => columns.push(ColumnWidth::from(column)),
-                    }
-                });
-            }
-            PaneMessage::MoveColumn { column, by } => {
-                self.menu = None;
-                self.change_config(|config| {
-                    let columns = &mut config.view.columns;
-                    if let Some(at) = columns.iter().position(|entry| entry.column == column) {
-                        let to = (at as i32 + by).clamp(0, columns.len() as i32 - 1) as usize;
-                        let entry = columns.remove(at);
-                        columns.insert(to, entry);
-                    }
-                });
-            }
+            PaneMessage::ToggleColumn(column) => self.toggle_column(id, column),
+            PaneMessage::MoveColumn { column, by } => self.move_column(id, column, by),
             PaneMessage::ColumnMenu(point) => {
                 self.menu = Some(Menu::new(point, self.column_menu()));
             }
@@ -746,22 +712,6 @@ impl App {
                 control: control.clone(),
             });
         }
-        if config.view.folder_counts {
-            let folders: Vec<PathBuf> = pane
-                .entries
-                .iter()
-                .filter(|entry| entry.is_dir())
-                .map(|entry| entry.path.clone())
-                .collect();
-            if !folders.is_empty() {
-                effects.push(Effect::Counts {
-                    pane: id,
-                    generation,
-                    folders,
-                    control: control.clone(),
-                });
-            }
-        }
         if !pane.entries.is_empty() {
             effects.push(Effect::Tags {
                 pane: id,
@@ -775,6 +725,7 @@ impl App {
             });
         }
         self.effects.extend(effects);
+        self.count_items(id);
     }
 
     pub(super) fn drop_drag(&mut self) -> Option<Drag> {
@@ -782,6 +733,7 @@ impl App {
     }
 
     pub fn reload_all(&mut self) {
+        self.renew_sizes();
         let panes: Vec<PaneId> = self.tab().panes.iter().map(|pane| pane.id).collect();
         for id in panes {
             self.load(id);

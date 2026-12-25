@@ -293,6 +293,7 @@ pub enum DragMessage {
 
 #[derive(Clone, Debug)]
 pub enum Loaded {
+    Read(Vec<crate::app::effect::reads::Reading>),
     Changed(Vec<PathBuf>),
     Config(Result<(Box<Config>, Vec<String>), Failure>),
     ConfigSaved(Box<Config>, Result<(), Failure>),

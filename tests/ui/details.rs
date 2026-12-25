@@ -2,12 +2,88 @@ use crate::support::{Screen, plain, sample, write};
 use iced::keyboard::Modifiers;
 use iced::mouse::Button;
 use iced::{Point, Vector};
-use zestfiles_core::config::{Config, ViewMode};
+use std::fs;
+use std::path::Path;
+use std::time::Duration;
+use zestfiles::app::effect::Effect;
+use zestfiles::app::effect::reads::Wanted;
+use zestfiles::app::known::REST;
+use zestfiles::app::message::DropZone;
+use zestfiles_core::config::{Column, ColumnWidth, Config, FolderSizes, ViewMode};
+use zestfiles_core::format::{self, Units};
+use zestfiles_core::view::SortKey;
 
 fn details() -> Config {
     let mut config = plain();
     config.view.mode = ViewMode::Details;
     config
+}
+
+fn with_columns(columns: &[Column]) -> Config {
+    let mut config = details();
+    config.view.columns = columns.iter().copied().map(ColumnWidth::from).collect();
+    config
+}
+
+fn measured() -> Config {
+    let mut config = with_columns(&[Column::Name, Column::Size]);
+    config.view.folder_sizes = FolderSizes::Size;
+    config.view.sort.key = SortKey::Size;
+    config.view.sort.descending = true;
+    config
+}
+
+fn weighty(home: &Path) {
+    write(home.join("large/deep/a.bin"), [0; 5000]);
+    write(home.join("middle/b.bin"), [0; 2500]);
+    write(home.join("small/c.bin"), [0; 10]);
+    write(home.join("file.txt"), "x");
+}
+
+fn picture(path: &Path, width: u32, height: u32) {
+    image::RgbImage::from_pixel(width, height, image::Rgb([200, 40, 40]))
+        .save(path)
+        .unwrap();
+}
+
+fn asked_sizes(screen: &Screen) -> usize {
+    screen
+        .performed
+        .iter()
+        .map(|effect| match effect {
+            Effect::Read(Wanted::Sizes { folders, .. }) => folders.len(),
+            _ => 0,
+        })
+        .sum()
+}
+
+fn asked_media(screen: &Screen) -> Vec<String> {
+    screen
+        .performed
+        .iter()
+        .flat_map(|effect| match effect {
+            Effect::Read(Wanted::Media { entries, .. }) => entries.as_slice(),
+            _ => &[],
+        })
+        .map(|entry| entry.name.clone())
+        .collect()
+}
+
+fn on_row(screen: &mut Screen, name: &str) -> Vec<String> {
+    let y = screen.file_point(name).y;
+    let list = screen.zone(&DropZone::Pane(screen.app.pane().id));
+    let mut texts: Vec<(String, f32)> = screen
+        .texts()
+        .into_iter()
+        .filter(|(text, bounds)| {
+            !text.is_empty()
+                && bounds.x >= list.x
+                && (bounds.y..bounds.y + bounds.height).contains(&y)
+        })
+        .map(|(text, bounds)| (text, bounds.x))
+        .collect();
+    texts.sort_by(|one, other| one.1.total_cmp(&other.1));
+    texts.into_iter().map(|(text, _)| text).collect()
 }
 
 fn row_end(screen: &mut Screen, name: &str) -> Point {
@@ -114,4 +190,171 @@ fn a_row_in_the_compact_view_is_dragged_from_any_part() {
     screen.press(Button::Left);
     screen.move_to(point + Vector::new(12.0, 0.0));
     assert!(screen.app.drag.is_some());
+}
+
+#[test]
+fn sizes_of_folders_are_shown_and_sorted_when_the_pointer_rests() {
+    let mut screen = Screen::with(measured(), weighty);
+    for size in ["4.88 KiB", "2.44 KiB", "10 B"] {
+        assert!(screen.shows(size), "{size} in {:?}", screen.texts());
+    }
+    let point = screen.file_point("small");
+    screen.move_to(point);
+    write(screen.path("small/more/d.bin"), [0; 9000]);
+    screen.key("f5");
+    screen.wait("the new size", |app| {
+        app.pane().known.size(&app.env.home.join("small")) == Some(9010)
+    });
+    assert_eq!(screen.names(), ["large", "middle", "small", "file.txt"]);
+    screen.later(REST / 2);
+    assert_eq!(screen.names(), ["large", "middle", "small", "file.txt"]);
+    assert!(screen.app.tick_every().is_some());
+    screen.later(REST + Duration::from_millis(100));
+    assert_eq!(screen.names(), ["small", "large", "middle", "file.txt"]);
+    assert!(screen.shows(&format::size(9010, Units::Binary)));
+}
+
+#[test]
+fn rows_stay_in_place_while_a_menu_or_a_frame_is_open() {
+    let mut screen = Screen::with(measured(), weighty);
+    write(screen.path("small/d.bin"), [0; 9000]);
+    screen.key("f5");
+    screen.menu_on("large");
+    screen.later(REST * 2);
+    assert_eq!(screen.names()[0], "large");
+    screen.key("escape");
+    screen.later(REST * 2);
+    assert_eq!(screen.names()[0], "small");
+}
+
+#[test]
+fn folders_are_measured_only_when_their_size_is_used() {
+    let mut config = measured();
+    config.view.sort.key = SortKey::Name;
+    config.view.mode = ViewMode::Icons;
+    let mut screen = Screen::with(config, weighty);
+    assert_eq!(asked_sizes(&screen), 0);
+    screen.key("ctrl+3");
+    assert_eq!(asked_sizes(&screen), 3);
+    screen.select(&["large"]);
+    assert!(screen.shows("large, 4.88 KiB"));
+    screen
+        .app
+        .change_config(|config| config.view.folder_sizes = FolderSizes::Items);
+    screen.send(zestfiles::app::message::Message::Nothing);
+    assert!(!screen.shows("4.88 KiB"));
+    assert_eq!(on_row(&mut screen, "large"), ["large", "1 item"]);
+    screen
+        .app
+        .change_config(|config| config.view.folder_sizes = FolderSizes::Off);
+    screen.send(zestfiles::app::message::Message::Nothing);
+    assert_eq!(on_row(&mut screen, "large"), ["large"]);
+}
+
+#[test]
+fn measuring_stops_when_the_folder_is_left() {
+    let mut screen = Screen::with(measured(), weighty);
+    let controls: Vec<_> = screen
+        .performed
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Read(Wanted::Sizes { control, .. }) => Some(control.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(controls.len(), 1);
+    assert!(!controls[0].is_cancelled());
+    screen.open_file("large");
+    assert_eq!(screen.names(), ["deep"]);
+    assert!(controls[0].is_cancelled());
+}
+
+#[test]
+fn a_file_operation_measures_the_changed_folder_again() {
+    let mut screen = Screen::with(measured(), weighty);
+    screen.select(&["file.txt"]);
+    screen.key("ctrl+c");
+    screen.open_file("small");
+    screen.key("ctrl+v");
+    screen.key("alt+up");
+    assert_eq!(
+        screen.app.pane().known.size(&screen.path("small")),
+        Some(11)
+    );
+}
+
+#[test]
+fn a_link_to_a_folder_is_not_measured() {
+    let mut screen = Screen::with(measured(), |home| {
+        weighty(home);
+        std::os::unix::fs::symlink(home.join("large"), home.join("link")).unwrap();
+    });
+    assert_eq!(on_row(&mut screen, "link"), ["link"]);
+    assert_eq!(asked_sizes(&screen), 3);
+}
+
+#[test]
+fn details_of_pictures_are_read_for_visible_rows_only() {
+    let mut config = with_columns(&[Column::Name, Column::Dimensions]);
+    config.view.thumbnails = false;
+    let mut screen = Screen::with(config, |home| {
+        picture(&home.join("a.png"), 40, 30);
+        for index in 0..200 {
+            write(home.join(format!("f{index:03}.txt")), "x");
+        }
+        picture(&home.join("z.png"), 20, 10);
+    });
+    assert_eq!(on_row(&mut screen, "a.png"), ["a.png", "40 × 30"]);
+    assert_eq!(asked_media(&screen), ["a.png"]);
+    screen.key("end");
+    assert_eq!(on_row(&mut screen, "z.png"), ["z.png", "20 × 10"]);
+    screen.key("home");
+    assert_eq!(asked_media(&screen), ["a.png", "z.png"]);
+}
+
+#[test]
+fn nothing_is_read_without_a_column_for_it() {
+    let mut screen = Screen::with(with_columns(&[Column::Name]), |home| {
+        picture(&home.join("a.png"), 40, 30);
+    });
+    assert!(asked_media(&screen).is_empty());
+    let header = screen.bounds(zestfiles::app::ids::column(
+        screen.app.pane().id,
+        Column::Name,
+    ));
+    screen.click_at(header.center(), Button::Right);
+    screen.choose("Dimensions");
+    assert_eq!(on_row(&mut screen, "a.png"), ["a.png", "40 × 30"]);
+}
+
+#[test]
+fn sorting_by_a_detail_reads_every_file_and_waits_for_a_rest() {
+    let mut config = with_columns(&[Column::Name, Column::Dimensions]);
+    config.view.thumbnails = false;
+    let mut screen = Screen::with(config, |home| {
+        for index in 0..60 {
+            picture(&home.join(format!("p{index:02}.png")), index + 1, 1);
+        }
+        write(home.join("note.txt"), "x");
+    });
+    let header = screen.bounds(zestfiles::app::ids::column(
+        screen.app.pane().id,
+        Column::Dimensions,
+    ));
+    screen.click_at(header.center(), Button::Left);
+    screen.later(REST * 2);
+    let names = screen.names();
+    assert_eq!(names[..2], ["p59.png", "p58.png"]);
+    assert_eq!(names[59..], ["p00.png", "note.txt"]);
+}
+
+#[test]
+fn a_changed_picture_is_read_again() {
+    let mut screen = Screen::with(with_columns(&[Column::Name, Column::Dimensions]), |home| {
+        picture(&home.join("a.png"), 40, 30);
+    });
+    fs::remove_file(screen.path("a.png")).unwrap();
+    picture(&screen.path("a.png"), 77, 55);
+    screen.key("f5");
+    assert_eq!(on_row(&mut screen, "a.png"), ["a.png", "77 × 55"]);
 }

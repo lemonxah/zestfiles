@@ -23,7 +23,7 @@ pub fn is_grip(
         return false;
     };
     let icon = pane.zoom as f32;
-    let slots = columns::slots(&app.config, icon, geometry.cell.width);
+    let slots = columns::slots(&app.config, pane, geometry.cell.width);
     let Some(at) = slots.iter().position(|slot| slot.column == Column::Name) else {
         return false;
     };

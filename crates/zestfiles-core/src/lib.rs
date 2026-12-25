@@ -9,6 +9,7 @@ pub mod entry;
 pub mod format;
 pub mod icons;
 pub mod keymap;
+pub mod measure;
 pub mod mime;
 pub mod nav;
 pub mod network;

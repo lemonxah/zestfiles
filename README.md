@@ -104,6 +104,27 @@ The location bar takes the same locations. `Ctrl+L` starts editing it, and it co
 
 Dropping files moves them on the same disk and copies them to another disk or the network. Hold `Shift` to move, `Ctrl` to copy, and `Ctrl+Shift` or `Alt` to link. With `ask-on-drop = true`, a menu asks when no key is held.
 
+### Folder sizes
+
+With `folder-sizes = "size"`, the size column shows the size of everything inside a folder, and sorting by size uses it. The sizes are added up in the background, two folders at a time, when the size column is shown or the folder is sorted by size. "…" stands for a folder that is not done. Leaving the folder stops the work.
+
+- Links are not followed, and links to folders have no size. A file with several hard links counts once
+- Other file systems and btrfs subvolumes inside a folder are not counted. Folders that cannot be read count as empty
+- Folders on the network and below an automount have no size
+- A change deep inside a folder is seen after a reload (`F5`), after a file operation in the same window, or when the folder is opened again after a minute
+
+### Media columns
+
+The columns `dimensions`, `duration`, `taken`, `artist`, `title` and `album` are chosen in the menu of the column header. The files are read in the background for the rows on the screen, or for up to 5000 more files when the folder is sorted by one of these columns. On network folders this needs `remote-thumbnails = true`. The size of common pictures and the date in their EXIF data are read without another program, everything else needs `ffprobe`.
+
+New sizes and details change the order of the rows only after the pointer and the keyboard rest for about a second.
+
+### Trash
+
+The trash starts with the newest deletion first. In the details view it has its own columns, among them the original folder and the time of deletion.
+
+With `trash-days = 30`, items that were deleted 30 days ago or earlier are removed for good when a window opens, and every six hours while it is open. The first time, and again when the number of days gets smaller, a question lists how many items that are. "Turn off" sets the option back to 0. Items whose date of deletion cannot be read stay in the trash.
+
 ### Shortcuts
 
 The names in the first column are used in `[keys]`.
@@ -238,6 +259,7 @@ uri = "smb://media/films"
 | `middle-click-opens-tab` | `true` | Middle click opens a tab. When false, it opens a window |
 | `open-extracted` | `false` | Open the folder after extracting an archive |
 | `ask-on-drop` | `false` | Ask whether to move, copy or link on every drop without a key |
+| `trash-days` | `0` | Remove items from the trash this many days after they were deleted, from 0 to 3650. 0 turns it off. See [Trash](#trash) |
 | `notify-after-seconds` | `10` | Send a notification for jobs that took at least this long when the window has no focus. 0 turns it off |
 
 ### `[view]`
@@ -252,12 +274,14 @@ These are the defaults for folders without a remembered view.
 | `icon-size` | `64` | Icon size in the icon view, from 16 to 256 |
 | `compact-icon-size` | `24` | Icon size in the compact view, from 16 to 256 |
 | `details-icon-size` | `24` | Icon size in the details view, from 16 to 256 |
-| `columns` | `["name", "size", "type", "modified"]` | Columns of the details view. Each is a name, or `{ column = "size", width = 90 }` with a width from 40 to 1200. Names: `name`, `size`, `modified`, `created`, `accessed`, `type`, `extension`, `owner`, `group`, `permissions`, `link-target`, `location`, `git-status`. `name` is always shown |
+| `columns` | `["name", "size", "type", "modified"]` | Columns of the details view. Each is a name, or `{ column = "size", width = 90 }` with a width from 40 to 1200. Names: `name`, `size`, `modified`, `created`, `accessed`, `type`, `extension`, `owner`, `group`, `permissions`, `link-target`, `location`, `git-status`, `dimensions`, `duration`, `taken`, `artist`, `title`, `album`, `deleted`. `name` is always shown. See [Media columns](#media-columns) |
+| `trash-columns` | `["name", "location", "deleted", "size"]` | Columns of the details view in the trash, written like `columns`: a name, or a name with a width from 40 to 1200. Names: `name`, `size`, `modified`, `created`, `accessed`, `type`, `extension`, `owner`, `group`, `permissions`, `link-target`, `location`, `git-status`, `dimensions`, `duration`, `taken`, `artist`, `title`, `album`, `deleted`. There, `location` is the original folder |
 | `thumbnails` | `true` | Show thumbnails |
 | `remote-thumbnails` | `false` | Also make thumbnails in network folders |
 | `thumbnail-limit-mb` | `200` | No thumbnails for files larger than this, in MiB |
+| `folder-previews` | `true` | Show up to four pictures of a folder on its icon in the icon view. Only on local disks, and not in folders below an automount |
 | `git-status` | `true` | Show changes in git repositories |
-| `folder-counts` | `true` | Show the number of items of folders as their size |
+| `folder-sizes` | `"items"` | What the size column shows for folders: `items` for the number of items, `size` for the size of everything inside, or `off`. See [Folder sizes](#folder-sizes). `folder-counts = false` of older versions means `off` |
 | `date-style` | `"relative"` | `relative`, `iso`, `long` or `{ custom = "%Y-%m-%d" }` with [these codes](https://docs.rs/chrono/latest/chrono/format/strftime/) |
 | `units` | `"binary"` | Sizes in `binary` (KiB), `decimal` (kB) or `bytes` |
 | `show-extensions` | `true` | Show file name extensions |
@@ -268,7 +292,7 @@ This can also be written as `sort = { key = "size" }` in `[view]`.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `key` | `"name"` | `name`, `size`, `modified`, `created`, `accessed`, `type`, `extension`, `owner`, `group` or `permissions` |
+| `key` | `"name"` | `name`, `size`, `modified`, `created`, `accessed`, `type`, `extension`, `owner`, `group`, `permissions`, `dimensions`, `duration`, `taken`, `artist`, `title`, `album` or `deleted` |
 | `descending` | `false` | Reverse the order |
 | `folders-first` | `true` | Put folders before files |
 | `natural` | `true` | Compare numbers in names by value, so that 2 comes before 10 |

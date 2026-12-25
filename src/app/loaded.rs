@@ -275,6 +275,7 @@ impl App {
     pub(super) fn loaded(&mut self, loaded: Loaded) {
         match loaded {
             Loaded::Changed(paths) => self.changed(&paths),
+            Loaded::Read(found) => self.known_read(&found),
             Loaded::ConfigSaved(config, result) => {
                 if self.saving.as_ref() == Some(&*config) {
                     self.saving = None;

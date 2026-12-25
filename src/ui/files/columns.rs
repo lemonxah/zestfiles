@@ -4,7 +4,8 @@ use crate::ui::files::names::{plain, short_path};
 use iced::alignment::Horizontal;
 use std::path::Path;
 use std::time::SystemTime;
-use zestfiles_core::config::{Column, ColumnWidth, Config};
+use zestfiles_core::config::{Column, ColumnWidth, Config, FolderSizes};
+use zestfiles_core::preview::media::clock;
 use zestfiles_core::{Entry, Kind, format, mime, properties, vcs};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -17,8 +18,8 @@ pub fn least_name(config: &Config, icon: f32) -> f32 {
     icon + config.appearance.font_size * 10.0
 }
 
-pub fn slots(config: &Config, icon: f32, room: f32) -> Vec<Slot> {
-    let mut chosen: Vec<ColumnWidth> = config.view.columns.clone();
+pub fn slots(config: &Config, pane: &Pane, room: f32) -> Vec<Slot> {
+    let mut chosen: Vec<ColumnWidth> = pane.columns(config).to_vec();
     if chosen.iter().all(|entry| entry.column != Column::Name) {
         chosen.insert(0, Column::Name.into());
     }
@@ -29,7 +30,7 @@ pub fn slots(config: &Config, icon: f32, room: f32) -> Vec<Slot> {
             .map(|entry| entry.width)
             .sum()
     };
-    let least = least_name(config, icon);
+    let least = least_name(config, pane.zoom as f32);
     while others(&chosen) + least > room
         && let Some(last) = chosen
             .iter()
@@ -82,12 +83,7 @@ pub fn value(app: &App, pane: &Pane, entry: &Entry, column: Column, now: SystemT
     match column {
         Column::Name => entry.name.clone(),
         Column::Size => match entry.kind {
-            Kind::Directory => pane
-                .counts
-                .get(&entry.path)
-                .filter(|_| view.folder_counts)
-                .map(|count| format::count(*count, "item", "items"))
-                .unwrap_or_default(),
+            Kind::Directory => folder_size(app, pane, entry).unwrap_or_default(),
             Kind::File => format::size(entry.size, view.units),
             _ => String::new(),
         },
@@ -111,12 +107,44 @@ pub fn value(app: &App, pane: &Pane, entry: &Entry, column: Column, now: SystemT
         Column::GitStatus => git_status(app, pane, entry)
             .map(|status| git_text(status).to_string())
             .unwrap_or_default(),
+        Column::Deleted => date(pane.trashed.get(&entry.path).and_then(|item| item.deleted)),
+        column => pane
+            .known
+            .media(&entry.path)
+            .and_then(|media| match column {
+                Column::Dimensions => media
+                    .size
+                    .map(|(width, height)| format!("{width} × {height}")),
+                Column::Duration => media.duration.map(clock),
+                Column::Taken => Some(date(media.taken)),
+                Column::Artist => media.artist.clone(),
+                Column::Title => media.title.clone(),
+                Column::Album => media.album.clone(),
+                _ => None,
+            })
+            .unwrap_or_default(),
+    }
+}
+
+pub fn folder_size(app: &App, pane: &Pane, folder: &Entry) -> Option<String> {
+    let view = &app.config.view;
+    match view.folder_sizes {
+        FolderSizes::Off => None,
+        FolderSizes::Items => pane
+            .counts
+            .get(&folder.path)
+            .map(|count| format::count(*count, "item", "items")),
+        FolderSizes::Size if pane.known.is_measuring(&folder.path) => Some("…".into()),
+        FolderSizes::Size => pane
+            .known
+            .size(&folder.path)
+            .map(|size| format::size(size, view.units)),
     }
 }
 
 pub fn align(column: Column) -> Horizontal {
     match column {
-        Column::Size => Horizontal::Right,
+        Column::Size | Column::Dimensions | Column::Duration => Horizontal::Right,
         _ => Horizontal::Left,
     }
 }

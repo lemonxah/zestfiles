@@ -1,3 +1,4 @@
+use crate::app::known::Known;
 use crate::app::layout::{Geometry, cell_size, with_details};
 use crate::app::message::{Generation, PaneId};
 use iced::keyboard::Modifiers;
@@ -13,7 +14,7 @@ use zestfiles_core::selection::{Layout, Selection};
 use zestfiles_core::session::Session;
 use zestfiles_core::trash::TrashItem;
 use zestfiles_core::vcs::Repository;
-use zestfiles_core::view::{Arrangement, Filter, GroupKey, Sort, arrange};
+use zestfiles_core::view::{Arrangement, Filter, GroupKey, Sort, SortKey, arrange};
 use zestfiles_core::{Control, Entry};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -149,6 +150,7 @@ pub struct Pane {
     pub writable: bool,
     pub repository: Option<Repository>,
     pub counts: HashMap<PathBuf, usize>,
+    pub known: Known,
     pub tags: HashMap<PathBuf, Vec<String>>,
     pub lines: HashMap<PathBuf, (usize, String)>,
     pub offset: f32,
@@ -188,6 +190,7 @@ impl Pane {
             writable: false,
             repository: None,
             counts: HashMap::new(),
+            known: Known::default(),
             tags: HashMap::new(),
             lines: HashMap::new(),
             offset: 0.0,
@@ -256,8 +259,13 @@ impl Pane {
                 self.zoom = default_zoom(self.mode, config);
             }
         }
-        if *self.location() == Location::Recent {
-            self.sort.key = zestfiles_core::view::SortKey::Modified;
+        let newest = match self.location() {
+            Location::Recent => Some(SortKey::Modified),
+            Location::Trash => Some(SortKey::Deleted),
+            _ => None,
+        };
+        if let Some(key) = newest {
+            self.sort.key = key;
             self.sort.descending = true;
             self.sort.folders_first = false;
         }
@@ -278,7 +286,12 @@ impl Pane {
             &self.sort,
             self.group,
             SystemTime::now(),
+            &|entry| match self.sort.key {
+                SortKey::Deleted => self.trashed.get(&entry.path)?.deleted.map(Into::into),
+                key => self.known.value(key, entry),
+            },
         );
+        self.known.arranged();
         self.hovered = None;
         let order: Vec<&Path> = self
             .arrangement
@@ -304,6 +317,10 @@ impl Pane {
 
     pub fn entry(&self, index: usize) -> Option<&Entry> {
         self.entries.get(*self.arrangement.order.get(index)?)
+    }
+
+    pub fn listed(&self) -> impl Iterator<Item = &Entry> {
+        self.entries.iter()
     }
 
     pub fn find(&self, path: &Path) -> Option<&Entry> {

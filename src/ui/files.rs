@@ -15,6 +15,7 @@ use crate::app::pane::Pane;
 use crate::app::{App, ids};
 use crate::ui::kit::{self, Element, SMALL, fade, nothing, strong};
 use crate::ui::pointer::area;
+pub use columns::folder_size;
 use fit::fit;
 use iced::border::{Border, Radius};
 use iced::widget::{column, container, keyed_column, pin, row, stack};
@@ -32,7 +33,7 @@ pub fn view<'a>(app: &'a App, pane: &'a Pane) -> Element<'a> {
     let id = pane.id;
     let geometry = pane.geometry(&app.config);
     let slots = if geometry.mode == ViewMode::Details {
-        columns::slots(&app.config, pane.zoom as f32, geometry.cell.width)
+        columns::slots(&app.config, pane, geometry.cell.width)
     } else {
         Vec::new()
     };
