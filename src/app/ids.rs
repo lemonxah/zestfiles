@@ -70,6 +70,10 @@ pub fn quick_look_place() -> Id {
     Id::new("quick-look:place")
 }
 
+pub fn folder_icon(name: &str) -> Id {
+    Id::from(format!("folder-icon:{name}"))
+}
+
 pub fn dialog() -> Id {
     Id::new("dialog")
 }

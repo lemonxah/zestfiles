@@ -1,6 +1,6 @@
 use crate::app::{App, Thumb};
 use std::path::{Path, PathBuf};
-use zestfiles_core::{icons, mime};
+use zestfiles_core::mime;
 
 pub const SIDE: u32 = 48;
 
@@ -59,7 +59,7 @@ pub fn picture(app: &App, paths: &[PathBuf]) -> Option<Picture> {
         return Some(picture);
     }
     let names = if first.is_dir() {
-        icons::for_folder(first)
+        app.folder_names(first)
     } else {
         mime::icon_names(&mime::for_path(first))
     };

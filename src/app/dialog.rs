@@ -1,3 +1,4 @@
+use crate::app::folder_icon::ChangeIcon;
 use crate::app::message::{DropAction, Failure, JobId, PaneId};
 use std::path::PathBuf;
 use std::time::Instant;
@@ -539,6 +540,7 @@ pub enum Dialog {
         path: PathBuf,
         text: String,
     },
+    ChangeIcon(Box<ChangeIcon>),
     Confirm(Confirm),
     New(NewItem),
     BulkRename(Box<BulkRename>),

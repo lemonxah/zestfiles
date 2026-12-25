@@ -3,6 +3,7 @@ mod compress;
 mod confirm;
 mod conflict;
 mod connect;
+mod folder_icon;
 mod frame;
 mod name;
 mod open_with;
@@ -29,6 +30,7 @@ pub fn view<'a>(app: &'a App, dialog: &'a Dialog) -> Element<'a> {
             for_all,
         } => conflict::view(app, *job, conflict, name, *for_all),
         Dialog::Failure { job, path, text } => conflict::failure(app, *job, path, text),
+        Dialog::ChangeIcon(state) => folder_icon::view(app, state),
         Dialog::Confirm(confirm) => confirm::view(app, confirm),
         Dialog::New(new) => name::new_item(app, new),
         Dialog::BulkRename(state) => rename::view(app, state),

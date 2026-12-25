@@ -12,7 +12,7 @@ pub fn names(icons: &[String]) -> Vec<&str> {
 }
 
 pub fn folder_picture<'a>(app: &App, path: &Path, size: f32) -> Element<'a> {
-    let icons = zestfiles_core::icons::for_folder(path);
+    let icons = app.folder_names(path);
     kit::themed(app, &names(&icons), "folder", size)
 }
 

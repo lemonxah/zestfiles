@@ -4,11 +4,11 @@ use crate::ui::kit::{self, Element, fade, mix};
 use iced::ContentFit;
 use iced::widget::{image, svg};
 use zestfiles_core::search::TypeFilter;
-use zestfiles_core::{Entry, Kind, icons, mime};
+use zestfiles_core::{Entry, Kind, mime};
 
-fn names(entry: &Entry) -> Vec<String> {
+fn names(app: &App, entry: &Entry) -> Vec<String> {
     match entry.kind {
-        Kind::Directory => icons::for_folder(&entry.path),
+        Kind::Directory => app.folder_names(&entry.path),
         Kind::BrokenLink => mime::icon_names(&mime::for_name(&entry.name, Kind::File)),
         _ => mime::icon_names(&entry.mime),
     }
@@ -48,7 +48,7 @@ pub fn icon<'a>(app: &App, entry: &Entry, size: f32, strength: f32) -> Element<'
             .opacity(strength)
             .into();
     }
-    let names = names(entry);
+    let names = names(app, entry);
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let pixels = (size * app.config.appearance.scale).ceil() as u32;
     match app.icons.find(&names, pixels) {

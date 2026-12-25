@@ -1,4 +1,5 @@
 use crate::app::dialog::DialogMessage;
+use crate::app::folder_icon::FolderIconMessage;
 use crate::app::menu::MenuMessage;
 use crate::app::pane::SearchForm;
 use crate::app::quick_look::QuickLookMessage;
@@ -105,6 +106,7 @@ pub enum Message {
     Tab(TabMessage),
     Window(WindowMessage),
     QuickLook(QuickLookMessage),
+    FolderIcon(FolderIconMessage),
     Sidebar(SidebarMessage),
     Dialog(DialogMessage),
     Menu(MenuMessage),

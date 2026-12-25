@@ -28,6 +28,10 @@ impl Icons {
         self.theme.as_ref().map_or("", |theme| &theme.name)
     }
 
+    pub fn theme(&self) -> Option<Arc<IconTheme>> {
+        self.theme.clone()
+    }
+
     pub fn path(&self, names: &[&str], size: u32) -> Option<PathBuf> {
         self.theme.as_ref()?.find(names, size)
     }

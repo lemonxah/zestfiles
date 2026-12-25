@@ -1,3 +1,4 @@
+mod folder_icon;
 mod quick_look;
 
 use crate::support::{Screen, plain, sample, test_env, write};

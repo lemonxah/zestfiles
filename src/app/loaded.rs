@@ -1,5 +1,6 @@
 use super::dialog::{Connect, Dialog, DialogMessage, Password, PasswordFor};
 use super::effect::{DISKS, Effect, JobSpec, MOUNTS};
+use super::folder_icon;
 use super::jobs::Job;
 use super::message::{Failure, FailureKind, JobDone, Loaded, Message, PaneId};
 use super::{App, Thumb, ToastKind, ids};
@@ -43,6 +44,7 @@ fn touched(changes: &[Change]) -> HashSet<PathBuf> {
 
 impl App {
     fn record(&mut self, label: impl Into<String>, changes: Vec<Change>) {
+        self.follow_moves(&changes, false);
         if !changes.is_empty() {
             self.withdraw_undo();
             self.journal.push(Record {
@@ -86,6 +88,9 @@ impl App {
                 .filter_map(|path| path.parent().map(Path::to_path_buf)),
         );
 
+        if let JobSpec::Delete(paths) = &job.spec {
+            self.forget_icons(paths);
+        }
         let trashed = done
             .changes
             .iter()
@@ -94,6 +99,9 @@ impl App {
         match &job.spec {
             JobSpec::Undo(_) | JobSpec::Redo(_) => {
                 let undo = matches!(job.spec, JobSpec::Undo(_));
+                if let Some(record) = &done.reverted {
+                    self.follow_moves(&record.changes, undo);
+                }
                 let (reverted, remaining) = if undo {
                     (done.reverted, done.remaining)
                 } else {
@@ -208,6 +216,9 @@ impl App {
             } else if *path == theme_file {
                 self.effects
                     .push(Effect::LoadTheme(self.config.appearance.theme.clone()));
+            } else if *path == self.env.folder_icons.file() {
+                self.effects
+                    .push(Effect::FolderIcon(Box::new(folder_icon::Task::Load)));
             } else if *path == self.env.bookmarks_file {
                 self.effects.push(Effect::LoadPlaces);
             } else if path.as_path() == Path::new(MOUNTS) || path.starts_with(DISKS) {

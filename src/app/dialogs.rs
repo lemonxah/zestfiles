@@ -785,6 +785,7 @@ impl App {
                     });
                 }
             }
+            Dialog::ChangeIcon(_) => {}
             Dialog::Executable(_) => {
                 self.dialog_message(DialogMessage::Execute(RunChoice::Run));
             }

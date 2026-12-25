@@ -17,7 +17,7 @@ use zestfiles_core::entry::Kind;
 use zestfiles_core::format::{self, count};
 use zestfiles_core::nav::Location;
 use zestfiles_core::preview::{Content, Preview};
-use zestfiles_core::{icons, mime, vcs};
+use zestfiles_core::{mime, vcs};
 
 const PATIENCE: Duration = Duration::from_millis(300);
 const MARGIN: f32 = 12.0;
@@ -92,7 +92,7 @@ fn folder<'a>(app: &App, pane: &Pane) -> Subject<'a> {
     let location = pane.location();
     let (icons, symbol, kind) = match location {
         Location::Path(path) => (
-            icons::for_folder(path),
+            app.folder_names(path),
             "folder",
             path.to_string_lossy().into_owned(),
         ),
@@ -282,7 +282,7 @@ fn file<'a>(app: &'a App, pane: &'a Pane, entry: &'a Entry, size: Size) -> Subje
     Subject {
         key: key(&entry.path),
         icons: if entry.is_dir() {
-            icons::for_folder(&entry.path)
+            app.folder_names(&entry.path)
         } else {
             mime::icon_names(&entry.mime)
         },

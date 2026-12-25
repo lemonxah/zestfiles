@@ -14,7 +14,7 @@ use iced::widget::image::Handle;
 use iced::widget::{column, container, opaque, row, tooltip};
 use iced::{Alignment, Event, Length, Point, Rectangle, Size, Vector};
 use zestfiles_core::entry::Kind;
-use zestfiles_core::{format, icons, mime};
+use zestfiles_core::{format, mime};
 
 const PIXELS_PER_STEP: f32 = 60.0;
 const WIDEST_LIST: f32 = 900.0;
@@ -259,7 +259,7 @@ fn plain<'a>(app: &'a App, look: &'a QuickLook, lines: Vec<String>) -> Element<'
     let style = app.style;
     let entry = &look.entry;
     let (names, symbol) = if entry.is_dir() {
-        (icons::for_folder(&entry.path), "folder")
+        (app.folder_names(&entry.path), "folder")
     } else {
         (mime::icon_names(&entry.mime), "file")
     };

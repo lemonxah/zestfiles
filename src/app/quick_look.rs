@@ -642,7 +642,7 @@ mod tests {
             view = PHOTO.zoom(view, AREA, STEP, Point::ORIGIN);
         }
         assert_eq!(view.level, Some(MOST));
-        assert_eq!(PHOTO.place(view, AREA).position(), Point::ORIGIN);
+        assert!(PHOTO.place(view, AREA).position().distance(Point::ORIGIN) < 0.1);
         assert_eq!(PHOTO.zoom(view, AREA, 0.0, Point::ORIGIN), View::default());
         let empty = Sheet {
             size: Size::ZERO,

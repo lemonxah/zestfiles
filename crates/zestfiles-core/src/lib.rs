@@ -6,6 +6,7 @@ pub mod common;
 pub mod config;
 pub mod devices;
 pub mod entry;
+pub mod folder_icons;
 pub mod format;
 pub mod icons;
 pub mod instance;

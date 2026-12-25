@@ -3,6 +3,7 @@ pub mod dialog;
 mod dialogs;
 pub mod effect;
 pub mod files;
+pub mod folder_icon;
 pub mod ids;
 pub mod jobs;
 pub mod keys;
@@ -165,6 +166,7 @@ pub struct App {
     preview_of: Option<(PathBuf, Option<SystemTime>, u64)>,
     preview_control: Control,
     pub quick_look: Option<quick_look::QuickLook>,
+    pub folder_icons: folder_icon::FolderIcons,
     dialog_control: Control,
     saving: Option<Config>,
     pub window: Size,
@@ -226,6 +228,7 @@ impl App {
             preview_of: None,
             preview_control: Control::default(),
             quick_look: None,
+            folder_icons: folder_icon::FolderIcons::default(),
             dialog_control: Control::default(),
             saving: None,
             focused: true,
@@ -253,6 +256,7 @@ impl App {
             Effect::LoadIcons(self.config.appearance.icon_theme.clone()),
             Effect::LoadApps,
             Effect::LoadPlaces,
+            Effect::FolderIcon(Box::new(folder_icon::Task::Load)),
             Effect::LoadDevices,
             Effect::LoadShares,
         ]);
@@ -583,6 +587,7 @@ impl App {
             Message::Tab(message) => self.tab_message(message),
             Message::Window(message) => self.window_message(message),
             Message::QuickLook(message) => self.quick_look_message(message),
+            Message::FolderIcon(message) => self.folder_icon_message(message),
             Message::Sidebar(message) => self.sidebar_message(message),
             Message::Dialog(message) => self.dialog_message(message),
             Message::Menu(message) => self.menu_message(message),
@@ -831,6 +836,7 @@ impl App {
                 .themes
                 .join(format!("{}.toml", self.config.appearance.theme)),
             self.env.bookmarks_file.clone(),
+            self.env.folder_icons.file(),
         ];
         paths.extend(
             self.env

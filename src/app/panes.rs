@@ -1,4 +1,5 @@
 use super::effect::Effect;
+use super::folder_icon::Task;
 use super::menu::Menu;
 use super::message::{Message, OpenIn, PaneId, PaneMessage};
 use super::pane::{LocationEdit, SearchForm, SearchState, Status, default_zoom, zoom_step};
@@ -761,6 +762,22 @@ impl App {
                     control: control.clone(),
                 });
             }
+        }
+        let near = config.view.remote_thumbnails
+            || !pane
+                .folder()
+                .is_some_and(zestfiles_core::network::is_remote);
+        let folders: Vec<PathBuf> = pane
+            .entries
+            .iter()
+            .filter(|entry| near && entry.is_dir())
+            .map(|entry| entry.path.clone())
+            .collect();
+        if !folders.is_empty() {
+            effects.push(Effect::FolderIcon(Box::new(Task::Describe(
+                folders,
+                control.clone(),
+            ))));
         }
         if !pane.entries.is_empty() {
             effects.push(Effect::Tags {

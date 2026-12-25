@@ -1,4 +1,5 @@
 use crate::app::dialog::{DialogMessage, Facts, Folders, ModeChange};
+use crate::app::folder_icon;
 use crate::app::message::{
     DropAction, DropZone, Dropped, Failure, Generation, JobDone, JobId, JobMessage, Listing,
     Loaded, Message, OpenIn, PaneId, PaneMessage,
@@ -21,6 +22,7 @@ use zestfiles_core::archive::{self, Compression, Destination};
 use zestfiles_core::clipboard::{self, Contents, Files};
 use zestfiles_core::config::{self, Config};
 use zestfiles_core::devices::{self, Device};
+use zestfiles_core::folder_icons::Store;
 use zestfiles_core::icons::IconTheme;
 use zestfiles_core::moved::{self, MovedTab};
 use zestfiles_core::nav::{self, Location};
@@ -194,6 +196,7 @@ pub enum Effect {
     MoveTab(u64, Box<MovedTab>),
     Attention(Option<String>),
     QuickLook(Box<Task>),
+    FolderIcon(Box<folder_icon::Task>),
     Wallpaper {
         command: String,
         file: PathBuf,
@@ -260,6 +263,7 @@ pub struct Env {
     pub templates: PathBuf,
     pub trash: Trash,
     pub thumbnailer: Arc<Thumbnailer>,
+    pub folder_icons: Store,
     pub system: bool,
     pub clipboard: Arc<Mutex<Option<Contents>>>,
 }
@@ -282,6 +286,7 @@ impl Env {
             templates,
             trash: Trash::system(),
             thumbnailer: Arc::new(Thumbnailer::system()),
+            folder_icons: Store::new(places::data_dir().join("zestfiles")),
             system: true,
             clipboard: Arc::default(),
             home,
@@ -1192,6 +1197,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
             )));
         }
         Effect::QuickLook(task) => quick_look::work(*task, &env.thumbnailer, &**emit),
+        Effect::FolderIcon(task) => folder_icon::work(*task, env, &**emit),
         Effect::Wallpaper { command, file } => {
             if env.system || !command.is_empty() {
                 launched(wallpaper::set(&command, &file));

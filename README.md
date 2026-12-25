@@ -20,6 +20,8 @@ A file browser for Wayland, written in Rust with iced. The interface is small, s
 - Properties with permissions, owner and checksums (MD5, SHA-1, SHA-256, BLAKE3)
 - Own commands in the context menu, with import from Thunar
 - Colour tags, new files from templates, and git status in lists
+- Colours, icons and own pictures for folders
+- Setting a picture as wallpaper
 - Shortcuts for every command can be changed
 - Settings, themes and icon themes are read again when their files change
 
@@ -182,6 +184,7 @@ The names in the first column are used in `[keys]`.
 | `toggle-status-bar` | Show status bar | |
 | `toggle-thumbnails` | Show thumbnails | |
 | `set-wallpaper` | Set as wallpaper | |
+| `change-icon` | Change icon | |
 | `add-bookmark` | Add bookmark | `Ctrl+B` |
 | `connect-server` | Connect to server | `Ctrl+K` |
 | `preferences` | Preferences | `Ctrl+,` |
@@ -382,6 +385,12 @@ Values are quoted for the shell, with or without quotes around the placeholder. 
 
 The preferences window can import the custom actions of Thunar from `~/.config/Thunar/uca.xml`.
 
+### Folder icons
+
+"Change icon" in the menu of a folder offers the folder colours of the icon theme, its other folder icons, a filter for all icons of the theme, and an own picture. "Reset" shows the standard icon again.
+
+The choice belongs to the path. It is kept when zestfiles renames or moves the folder or a folder above it, but not when another program does. Own pictures are copied at up to 512 pixels, so the original can be deleted. An `Icon` entry in the `.directory` file of a folder is shown too when nothing else was chosen. zestfiles does not write these files, and does not read them on network folders unless `remote-thumbnails` is set.
+
 ### Wallpaper
 
 "Set as wallpaper" in the menu of a picture runs `wallpaper-command`. `{file}` in it is replaced by the path of the picture. Without `{file}` the path is added at the end. The command is not run by a shell, so quotes group words but `|` and `$` have no meaning.
@@ -458,6 +467,7 @@ Open windows follow changes of these without a restart:
 - the icon theme and the GTK settings that name it
 - bookmarks, drives and mounted network folders
 - the folders that are open
+- the chosen folder icons
 
 ## Network
 
@@ -506,6 +516,8 @@ dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP
 | `~/.config/zestfiles/config.toml` | Settings |
 | `~/.config/zestfiles/themes/` | Themes |
 | `~/.local/state/zestfiles/session.toml` | Last session and the views of up to 500 folders |
+| `~/.local/share/zestfiles/folder-icons.json` | Chosen folder icons |
+| `~/.local/share/zestfiles/folder-icons/` | Copies of own pictures for folders |
 | `~/.config/gtk-3.0/bookmarks` | Bookmarks, shared with GTK programs |
 | `~/.local/share/recently-used.xbel` | Recent files, shared with GTK programs |
 | `~/.local/share/Trash` | Trash, shared with other programs |

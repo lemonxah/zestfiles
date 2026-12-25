@@ -125,6 +125,7 @@ pub fn command_icon(command: Command) -> &'static str {
         Command::Properties => "document-properties",
         Command::AddBookmark => "bookmark-new",
         Command::QuickLook => "view-fullscreen",
+        Command::ChangeIcon => "preferences-appearance",
         Command::SetWallpaper => "preferences-desktop-wallpaper",
         Command::Preferences => "preferences-system",
         Command::ConnectServer => "network-server",
@@ -321,6 +322,7 @@ impl App {
         }
         entries.push(self.tag_menu(selected));
         if folders {
+            entries.push(self.entry_as(Command::ChangeIcon, "Change icon…"));
             entries.push(self.entry_for(Command::AddBookmark));
         }
         entries.extend([

@@ -56,6 +56,7 @@ impl App {
                 ));
             }
             Command::QuickLook => self.toggle_quick_look(),
+            Command::ChangeIcon => self.change_icon(),
             Command::SetWallpaper => self.set_wallpaper(),
             Command::MoveTabToWindow => self.move_to_window(self.active),
             Command::Back => self.step_history(id, false),

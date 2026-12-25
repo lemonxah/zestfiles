@@ -107,6 +107,7 @@ commands! {
     ToggleStatusBar "toggle-status-bar" "Show status bar" [],
     ToggleThumbnails "toggle-thumbnails" "Show thumbnails" [],
     SetWallpaper "set-wallpaper" "Set as wallpaper" [],
+    ChangeIcon "change-icon" "Change icon" [],
     AddBookmark "add-bookmark" "Add bookmark" ["Ctrl+B"],
     ConnectServer "connect-server" "Connect to server" ["Ctrl+K"],
     Preferences "preferences" "Preferences" ["Ctrl+,"],
