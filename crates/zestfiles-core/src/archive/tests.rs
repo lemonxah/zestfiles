@@ -324,7 +324,7 @@ fn fake_tool(folder: &Path, body: &str) -> PathBuf {
         Command::new("sh")
             .args([
                 "-c",
-                "printf '#!/bin/sh\\n%s\\n' \"$2\" > \"$1\"; chmod 755 \"$1\"",
+                "printf '#!/bin/sh\\n[ \"$1\" = -tvvqf ] && exit\\n%s\\n' \"$2\" > \"$1\"; chmod 755 \"$1\"",
                 "sh",
             ])
             .arg(&path)

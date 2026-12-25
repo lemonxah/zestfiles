@@ -130,6 +130,7 @@ impl Work<'_> {
         let mut input = None;
         let mut command = match means {
             Means::Bsdtar => {
+                listing::refuse_text(self.tools, self.archive, self.control)?;
                 let mut command = tool::command(self.tools.bsdtar()?);
                 command
                     .args(["-x", "--no-same-owner", "--no-same-permissions"])

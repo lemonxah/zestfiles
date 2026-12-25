@@ -231,7 +231,29 @@ fn print_items(
     Err(failure(command, path, password, &output))
 }
 
+pub(super) fn refuse_text(tools: &Tools, path: &Path, control: &Control) -> Result<()> {
+    let mut command = tool::command(tools.bsdtar()?);
+    command.arg("-tvvqf").arg(path).arg("*");
+    let limits = Limits {
+        memory: Some(LISTING_MEMORY),
+        ..Limits::default()
+    };
+    let output = process::capture_within(&mut command, None, control, limits)?;
+    let text = output
+        .stdout_text()
+        .lines()
+        .any(|line| line.starts_with("Archive Format: mtree"));
+    if text {
+        return Err(Error::Invalid(format!(
+            "{} is not an archive that can be opened",
+            display_name(path)
+        )));
+    }
+    Ok(())
+}
+
 fn with_bsdtar(tools: &Tools, path: &Path, control: &Control) -> Result<Details> {
+    refuse_text(tools, path, control)?;
     let mut command = tool::command(tools.bsdtar()?);
     let mut source = std::ffi::OsString::from("@");
     source.push(path);

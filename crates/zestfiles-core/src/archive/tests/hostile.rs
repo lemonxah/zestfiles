@@ -99,3 +99,39 @@ echo \"./limit-$(ulimit -v) type=file size=1\"";
         "bomb.tar has too many items to be listed"
     );
 }
+
+#[test]
+fn a_text_that_names_files_of_this_computer_is_no_archive() {
+    if !has(&["bsdtar"]) {
+        return;
+    }
+    let base = folder();
+    let secret = write(base.path(), "secret/key", "precious");
+    let list = format!(
+        "#mtree\n./stolen type=file mode=644 size=8 contents={}\n",
+        secret.display()
+    );
+    let mut packed = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    std::io::Write::write_all(&mut packed, list.as_bytes()).unwrap();
+    let packed = packed.finish().unwrap();
+    let area = base.path().join("area");
+    for (name, bytes) in [
+        ("a.tar", list.as_bytes()),
+        ("b.tar.gz", &packed),
+        ("c.cpio", list.as_bytes()),
+        ("d.deb", list.as_bytes()),
+        ("e.rpm", list.as_bytes()),
+        ("f.iso", list.as_bytes()),
+        ("g.cab", list.as_bytes()),
+        ("h.7z", list.as_bytes()),
+        ("i.zip", list.as_bytes()),
+    ] {
+        let archive = write(&area, name, bytes);
+        let listed = super::super::list(&archive, None, &Control::default());
+        assert!(listed.is_err(), "{name}: {listed:?}");
+        let unpacked = unpack(&archive, Destination::OwnFolder);
+        assert!(unpacked.is_err(), "{name}: {unpacked:?}");
+        fs::remove_file(&archive).unwrap();
+        assert_eq!(fs::read_dir(&area).unwrap().count(), 0, "{name}");
+    }
+}
