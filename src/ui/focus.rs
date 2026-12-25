@@ -4,9 +4,17 @@ use iced::advanced::widget::operation::focusable::{Count, Focusable, count};
 use iced::advanced::widget::operation::scrollable::{AbsoluteOffset, Scrollable};
 use iced::advanced::widget::operation::{Outcome, scope, then};
 use iced::advanced::widget::{Id, Operation};
+use iced::widget::selector::Candidate;
 use iced::{Vector, widget};
 
 const MARGIN: f32 = 8.0;
+
+pub fn typing(candidate: Candidate<'_>) -> Option<()> {
+    match candidate {
+        Candidate::Focusable { state, .. } if state.is_focused() => Some(()),
+        _ => None,
+    }
+}
 
 struct Step {
     target: usize,

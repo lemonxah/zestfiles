@@ -668,6 +668,7 @@ fn a_middle_click_on_a_folder_opens_a_tab_or_a_window() {
     screen.go(screen.path("Documents"));
     click_in_bar(&mut screen, "Home", Button::Middle);
     assert_eq!(screen.app.tabs.len(), 2);
+    assert_eq!(here(&screen), screen.path("Documents"));
     let home = screen.home();
     assert!(
         screen
@@ -1410,6 +1411,42 @@ fn contents_and_subfolders_are_switched_beside_the_text() {
     assert_eq!(found(&screen), ["alpha.txt", "old alpha.txt"]);
     screen.click("Subfolders");
     assert_eq!(found(&screen).len(), 4);
+}
+
+#[test]
+fn escape_closes_an_open_list_before_the_search() {
+    let mut screen = wide();
+    screen.write("alpha");
+    screen.click("Filters");
+    let id = screen.app.pane().id;
+    screen.click_id(ids::kind(id));
+    screen.key("escape");
+    assert!(screen.shows("Match case"), "the search stays open");
+    screen.key("escape");
+    assert!(!screen.shows("Match case"));
+    assert!(screen.app.pane().search.is_none());
+}
+
+#[test]
+fn undo_leaves_files_alone_while_text_is_typed() {
+    let mut screen = Screen::new();
+    screen.select(&["alpha.txt"]);
+    screen.key("delete");
+    let file = screen.path("alpha.txt");
+    assert!(!file.exists());
+    screen.command(Command::Search);
+    screen.write("beta");
+    screen.key("ctrl+z");
+    assert!(!file.exists());
+    screen.key("escape");
+    screen.key("ctrl+z");
+    assert!(file.exists());
+    screen.command(Command::EditLocation);
+    screen.key("ctrl+y");
+    assert!(file.exists());
+    screen.key("escape");
+    screen.key("ctrl+y");
+    assert!(!file.exists());
 }
 
 #[test]

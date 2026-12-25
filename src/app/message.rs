@@ -80,6 +80,7 @@ pub enum Message {
     Resized(Size),
     Focused(bool),
     CloseRequested,
+    ListClosed,
     Opened(iced::window::Id),
     CloseNow,
     Tick,

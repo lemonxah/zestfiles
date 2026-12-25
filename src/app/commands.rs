@@ -435,6 +435,10 @@ impl App {
         modifiers: Modifiers,
         text: Option<&str>,
     ) {
+        let closed_list = std::mem::take(&mut self.list_closed);
+        if closed_list && *key == Key::Named(Named::Escape) {
+            return;
+        }
         if let Some(Dialog::Preferences(Preferences {
             recording: Some(command),
             ..
@@ -534,7 +538,11 @@ impl App {
             .iter()
             .find_map(|shortcut| self.keymap.command(shortcut))
         {
-            self.command(command);
+            if matches!(command, Command::Undo | Command::Redo) {
+                self.effects.push(Effect::UnlessTyping(command));
+            } else {
+                self.command(command);
+            }
             return;
         }
         if let Some(index) = self.config.actions.iter().position(|action| {

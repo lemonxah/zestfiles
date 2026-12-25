@@ -149,6 +149,7 @@ pub struct App {
     pub jobs: Vec<Job>,
     pub journal: Journal,
     pub dialogs: Vec<Dialog>,
+    list_closed: bool,
     pub menu: Option<Menu>,
     pub toasts: Vec<Toast>,
     pub clipboard: Option<Files>,
@@ -207,6 +208,7 @@ impl App {
             jobs: Vec::new(),
             journal: Journal::default(),
             dialogs: Vec::new(),
+            list_closed: false,
             menu: None,
             toasts: Vec::new(),
             clipboard: None,
@@ -478,6 +480,7 @@ impl App {
                 }
             }
             Message::Opened(_) => {}
+            Message::ListClosed => self.list_closed = true,
             Message::CloseRequested => {
                 if self.jobs.is_empty() {
                     self.close();

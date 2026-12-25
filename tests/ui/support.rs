@@ -183,6 +183,11 @@ impl Screen {
                     let mut first = ui::focus::step::<()>(forward);
                     self.operate_chain(first.as_mut());
                 }
+                Effect::UnlessTyping(command) => {
+                    if self.find_all(ui::focus::typing).is_empty() {
+                        self.dispatch(Message::Command(command));
+                    }
+                }
                 Effect::ScrollTo(id, offset) => {
                     self.operate(operation::scrollable::scroll_to::<()>(
                         id,

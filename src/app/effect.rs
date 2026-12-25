@@ -93,6 +93,7 @@ pub enum Effect {
     Focus(Id),
     SelectText(Id, usize),
     FocusNext(bool),
+    UnlessTyping(zestfiles_core::keymap::Command),
     Scroll(PaneId, f32),
     ScrollTo(Id, f32),
     Locate {
@@ -894,6 +895,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit, watcher: &Mutex<Option<Watcher>>
     match effect {
         Effect::Focus(_)
         | Effect::FocusNext(_)
+        | Effect::UnlessTyping(_)
         | Effect::SelectText(..)
         | Effect::Scroll(..)
         | Effect::ScrollTo(..)

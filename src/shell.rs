@@ -119,6 +119,15 @@ impl Shell {
         match effect {
             Effect::Focus(id) => operation::focus(id),
             Effect::FocusNext(forward) => widget::operate(ui::focus::step(forward)),
+            Effect::UnlessTyping(command) => {
+                selector::find_all(ui::focus::typing).map(move |fields| {
+                    if fields.is_empty() {
+                        Message::Command(command)
+                    } else {
+                        Message::Nothing
+                    }
+                })
+            }
             Effect::SelectText(id, usize::MAX) => {
                 operation::focus(id.clone()).chain(operation::select_all(id))
             }

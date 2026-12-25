@@ -1,6 +1,6 @@
 use crate::app::menu::{Menu, MenuMessage};
 use crate::app::menus::item;
-use crate::app::message::{DropZone, Message, OpenIn, PaneMessage};
+use crate::app::message::{DropZone, Message, OpenIn, PaneMessage, SidebarItem, SidebarMessage};
 use crate::app::pane::{LocationEdit, Pane};
 use crate::app::{App, ids, pane_message};
 use crate::ui::anchor::anchor;
@@ -385,14 +385,9 @@ fn crumb(app: &App, step: Step) -> Element<'_> {
             look
         });
     let button = anchor(button).on_press(move |pressed, point| match pressed {
-        Button::Middle => Some(Message::Go(
-            if app.config.behaviour.middle_click_opens_tab {
-                OpenIn::NewTab
-            } else {
-                OpenIn::NewWindow
-            },
-            Location::Path(path.clone()),
-        )),
+        Button::Middle => Some(Message::Sidebar(SidebarMessage::OpenBehind(
+            SidebarItem::Folder(path.clone()),
+        ))),
         Button::Right => Some(open_menu(point, app.folder_menu(&path))),
         _ => None,
     });

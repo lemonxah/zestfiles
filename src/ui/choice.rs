@@ -3,6 +3,8 @@ use crate::app::message::Message;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Shell, Widget, mouse, overlay, renderer};
+use iced::keyboard::key::Named;
+use iced::keyboard::{self, Key};
 use iced::{Event, Length, Rectangle, Size, Vector};
 
 pub struct Choice<'a> {
@@ -75,6 +77,27 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Choice<'_> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        if let Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Named(Named::Escape),
+            ..
+        }) = event
+            && !shell.is_event_captured()
+        {
+            self.list.as_widget_mut().update(
+                tree,
+                &Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                layout,
+                mouse::Cursor::Unavailable,
+                renderer,
+                clipboard,
+                shell,
+                viewport,
+            );
+            if shell.is_event_captured() {
+                shell.publish(Message::ListClosed);
+            }
+            return;
+        }
         self.list.as_widget_mut().update(
             tree, event, layout, cursor, renderer, clipboard, shell, viewport,
         );
