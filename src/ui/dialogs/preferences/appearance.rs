@@ -1,10 +1,11 @@
 use super::page::{Named, Page, named, text};
 use crate::app::ids;
 use crate::ui::dialogs::sheet::shorten;
+use crate::ui::keyed::press;
 use crate::ui::kit::{self, Element, GAP, Look, nothing};
 use crate::ui::style::colour;
 use iced::border::{Border, Radius};
-use iced::widget::{button, column, container, row, space};
+use iced::widget::{column, container, row, space};
 use iced::{Alignment, Background, Color, Length};
 use zestfiles_core::config::{FONT_SIZE, OPACITY, SCALE};
 use zestfiles_core::theme::Theme;
@@ -180,7 +181,8 @@ fn tile<'a>(page: Page<'a>, name: &'a str, theme: Option<&Theme>, on: bool) -> E
     };
     let choose = name.to_string();
     container(
-        button(
+        press(
+            style,
             column![
                 container(sample)
                     .width(Length::Fill)
@@ -190,10 +192,10 @@ fn tile<'a>(page: Page<'a>, name: &'a str, theme: Option<&Theme>, on: bool) -> E
                     .clip(true),
             ]
             .spacing(6),
+            Some(page.change(|config| config.appearance.theme = choose)),
         )
         .width(width)
         .padding(6)
-        .on_press(page.change(|config| config.appearance.theme = choose))
         .style(move |_, status| {
             let mut look = kit::button_style(style, Look::Flat, status);
             look.border = Border {

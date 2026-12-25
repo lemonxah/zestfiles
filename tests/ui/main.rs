@@ -3,6 +3,7 @@
 mod bottom;
 mod dialogs;
 mod files;
+mod keys;
 mod menus;
 mod mouse;
 mod navigation;

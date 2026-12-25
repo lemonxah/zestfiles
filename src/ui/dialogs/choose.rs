@@ -6,6 +6,8 @@ use crate::app::App;
 use crate::app::dialog::{ChooseFolder, ChooseFor, DialogMessage, list_row};
 use crate::app::ids;
 use crate::app::message::{DropAction, Message};
+use crate::ui::area::group;
+use crate::ui::keyed::Press;
 use crate::ui::kit::{self, Element, GAP};
 use iced::widget::{Column, container, row, tooltip};
 use iced::{Alignment, Length};
@@ -19,7 +21,7 @@ fn go(folder: &Path) -> Message {
     Message::Dialog(DialogMessage::ChooseFolder(folder.to_path_buf()))
 }
 
-fn folder<'a>(app: &App, path: &Path, title: &str, current: bool) -> Element<'a> {
+fn folder<'a>(app: &App, path: &Path, title: &str, current: bool) -> Press<'a> {
     let style = app.style;
     let colour = if current {
         style.selection_text
@@ -38,6 +40,10 @@ fn folder<'a>(app: &App, path: &Path, title: &str, current: bool) -> Element<'a>
         list_row(style.size),
         Some(go(path)),
     )
+}
+
+fn inside(path: &Path) -> Message {
+    Message::Dialog(DialogMessage::ChooseInside(path.to_path_buf()))
 }
 
 fn places(app: &App) -> Vec<(PathBuf, String)> {
@@ -122,12 +128,20 @@ pub fn view<'a>(app: &'a App, choose: &'a ChooseFolder) -> Element<'a> {
     let shortcuts = Column::with_children(
         places(app)
             .iter()
-            .map(|(path, title)| folder(app, path, title, *path == choose.folder)),
+            .map(|(path, title)| folder(app, path, title, *path == choose.folder).into()),
     );
     let mut rows: Vec<Element<'a>> = choose
         .folders
         .iter()
-        .map(|(path, title)| folder(app, path, title, false))
+        .enumerate()
+        .map(|(index, (path, title))| {
+            let row = folder(app, path, title, false).by_key(inside(path));
+            if index == 0 {
+                row.id(ids::dialog_part("first")).into()
+            } else {
+                row.into()
+            }
+        })
         .collect();
     if rows.is_empty() {
         rows.push(
@@ -146,15 +160,17 @@ pub fn view<'a>(app: &'a App, choose: &'a ChooseFolder) -> Element<'a> {
     }
     let share = if is_narrow(app, WIDTH) { 4 } else { 2 };
     let lists = row![
-        container(kit::scroll(style, shortcuts).id(ids::dialog_part("places")))
-            .width(Length::FillPortion(share))
-            .height(height)
-            .padding([4, 0]),
-        container(list(
+        container(group(
+            kit::scroll(style, shortcuts).id(ids::dialog_part("places")),
+        ))
+        .width(Length::FillPortion(share))
+        .height(height)
+        .padding([4, 0]),
+        container(group(list(
             style,
             Column::with_children(rows).width(Length::Fill),
             height
-        ))
+        )))
         .width(Length::FillPortion(5)),
     ]
     .spacing(GAP);

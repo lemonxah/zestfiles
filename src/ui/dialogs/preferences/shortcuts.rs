@@ -126,34 +126,38 @@ fn entry<'a>(
     let chip = |text: String, look: Look, message: DialogMessage| {
         kit::text_button(style, text, look, Some(say(message))).padding([3, 8])
     };
-    let keys: Element<'a> = if recording {
-        chip(
-            "Press the new shortcut".into(),
-            Look::Selected,
-            DialogMessage::Record(None),
-        )
-        .into()
-    } else if wanted.is_empty() {
-        chip(
-            "None".into(),
-            Look::Flat,
-            DialogMessage::Record(Some(command)),
-        )
-        .into()
-    } else {
-        row(wanted.iter().map(|shortcut| {
+    let chips: Vec<Element<'a>> = if recording {
+        vec![
             chip(
-                shortcut.to_string(),
-                Look::Outlined,
+                "Press the new shortcut".into(),
+                Look::Selected,
+                DialogMessage::Record(None),
+            )
+            .into(),
+        ]
+    } else if wanted.is_empty() {
+        vec![
+            chip(
+                "None".into(),
+                Look::Flat,
                 DialogMessage::Record(Some(command)),
             )
-            .into()
-        }))
-        .spacing(4)
-        .wrap()
-        .vertical_spacing(4)
-        .into()
+            .into(),
+        ]
+    } else {
+        wanted
+            .iter()
+            .map(|shortcut| {
+                chip(
+                    shortcut.to_string(),
+                    Look::Outlined,
+                    DialogMessage::Record(Some(command)),
+                )
+                .into()
+            })
+            .collect()
     };
+    let keys = row(chips).spacing(4).wrap().vertical_spacing(4).into();
     let tools = row![
         part(
             "more",

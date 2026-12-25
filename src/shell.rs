@@ -24,6 +24,11 @@ pub struct Shell {
 pub fn translate(event: &Event, status: event::Status, id: window::Id) -> Option<Message> {
     match event {
         Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Named(Named::Enter | Named::Space),
+            repeat: true,
+            ..
+        }) => None,
+        Event::Keyboard(keyboard::Event::KeyPressed {
             key,
             modified_key,
             modifiers,
@@ -120,7 +125,7 @@ impl Shell {
             Effect::Focus(id) => operation::focus(id),
             Effect::FocusNext(forward) => widget::operate(ui::focus::step(forward)),
             Effect::UnlessTyping(command) => {
-                selector::find_all(ui::focus::typing).map(move |fields| {
+                selector::find_all(ui::focus::typing()).map(move |fields| {
                     if fields.is_empty() {
                         Message::Command(command)
                     } else {

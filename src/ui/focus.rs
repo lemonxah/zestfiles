@@ -1,47 +1,229 @@
 use crate::app::ids;
 use iced::Rectangle;
-use iced::advanced::widget::operation::focusable::{Count, Focusable, count};
+use iced::Vector;
+use iced::advanced::widget::operation::focusable::Focusable;
 use iced::advanced::widget::operation::scrollable::{AbsoluteOffset, Scrollable};
-use iced::advanced::widget::operation::{Outcome, scope, then};
+use iced::advanced::widget::operation::text_input::TextInput;
+use iced::advanced::widget::operation::{Outcome, scope};
 use iced::advanced::widget::{Id, Operation};
 use iced::widget::selector::Candidate;
-use iced::{Vector, widget};
 
 const MARGIN: f32 = 8.0;
 
-pub fn typing(candidate: Candidate<'_>) -> Option<()> {
-    match candidate {
-        Candidate::Focusable { state, .. } if state.is_focused() => Some(()),
-        _ => None,
+pub fn typing() -> impl FnMut(Candidate<'_>) -> Option<()> {
+    let mut field = false;
+    move |candidate| {
+        let typing = match &candidate {
+            Candidate::Focusable { state, .. } => field && state.is_focused(),
+            _ => false,
+        };
+        field = matches!(candidate, Candidate::TextInput { .. });
+        typing.then_some(())
     }
 }
 
-struct Step {
-    target: usize,
-    current: usize,
-    found: Option<Rectangle>,
+pub fn risky() -> Id {
+    Id::new("risky")
 }
 
-impl Step {
-    fn new(count: Count, forward: bool) -> Self {
-        let last = count.total.saturating_sub(1);
+pub fn here() -> Id {
+    Id::new("here")
+}
+
+pub fn group() -> Id {
+    Id::new("group")
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arrow {
+    Up,
+    Down,
+    Left,
+    Right,
+    First,
+    Last,
+}
+
+#[derive(Clone, Copy)]
+struct Stop {
+    bounds: Rectangle,
+    focused: bool,
+    field: bool,
+    risky: bool,
+    here: bool,
+    group: Option<usize>,
+}
+
+#[derive(Default)]
+pub struct Survey {
+    stops: Vec<Stop>,
+    groups: usize,
+    group: Option<usize>,
+    entering: bool,
+    field: bool,
+    choose: Option<fn(&Survey) -> Option<usize>>,
+}
+
+impl Survey {
+    pub fn then(choose: fn(&Survey) -> Option<usize>) -> Self {
         Self {
-            target: match (count.focused, forward) {
-                (None, true) => 0,
-                (None, false) | (Some(0), false) => last,
-                (Some(focused), true) if focused >= last => 0,
-                (Some(focused), true) => focused + 1,
-                (Some(focused), false) => focused - 1,
-            },
+            choose: Some(choose),
+            ..Self::default()
+        }
+    }
+
+    fn focused(&self) -> Option<usize> {
+        self.stops.iter().position(|stop| stop.focused)
+    }
+
+    pub fn has_focus(&self) -> bool {
+        self.focused().is_some()
+    }
+
+    pub fn is_typing(&self) -> bool {
+        self.focused().is_some_and(|index| self.stops[index].field)
+    }
+
+    fn entrance(&self, index: usize) -> bool {
+        let stop = &self.stops[index];
+        let Some(group) = stop.group else {
+            return true;
+        };
+        let mut members = (0..self.stops.len()).filter(|at| self.stops[*at].group == Some(group));
+        let chosen = members
+            .clone()
+            .find(|at| self.stops[*at].focused)
+            .or_else(|| members.clone().find(|at| self.stops[*at].here))
+            .or_else(|| members.next());
+        chosen == Some(index)
+    }
+
+    fn next(&self, forward: bool) -> Option<usize> {
+        let stops: Vec<usize> = (0..self.stops.len())
+            .filter(|index| self.entrance(*index))
+            .collect();
+        let safe = |index: &usize| !self.stops[*index].risky;
+        let last = stops.len().checked_sub(1)?;
+        let Some(at) = stops.iter().position(|index| self.stops[*index].focused) else {
+            return if forward {
+                stops.iter().copied().find(safe)
+            } else {
+                stops.iter().copied().rfind(safe)
+            }
+            .or_else(|| stops.first().copied());
+        };
+        Some(
+            stops[match forward {
+                true if at == last => 0,
+                true => at + 1,
+                false if at == 0 => last,
+                false => at - 1,
+            }],
+        )
+    }
+
+    pub fn towards(&self, arrow: Arrow) -> Option<usize> {
+        let from = self.focused()?;
+        let stop = &self.stops[from];
+        let area = stop.bounds;
+        let beside = |other: &Rectangle| {
+            other.y < area.y + area.height - 1.0 && area.y < other.y + other.height - 1.0
+        };
+        let near = |other: &Rectangle| (other.center_x() - area.center_x()).abs();
+        let others = || {
+            self.stops
+                .iter()
+                .enumerate()
+                .filter(move |(index, other)| *index != from && other.group == stop.group)
+        };
+        let nearest = |distance: &dyn Fn(&Rectangle) -> Option<(f32, f32)>| {
+            others()
+                .filter_map(|(index, other)| Some((index, distance(&other.bounds)?)))
+                .min_by(|(_, one), (_, two)| one.0.total_cmp(&two.0).then(one.1.total_cmp(&two.1)))
+                .map(|(index, _)| index)
+        };
+        match arrow {
+            Arrow::First => others()
+                .map(|(index, _)| index)
+                .next()
+                .filter(|index| *index < from),
+            Arrow::Last => others()
+                .map(|(index, _)| index)
+                .next_back()
+                .filter(|index| *index > from),
+            Arrow::Down => nearest(&|other| {
+                (!beside(other) && other.y > area.y).then(|| (other.y, near(other)))
+            }),
+            Arrow::Up => nearest(&|other| {
+                (!beside(other) && other.y < area.y).then(|| (-other.y, near(other)))
+            }),
+            Arrow::Right => nearest(&|other| {
+                (beside(other) && other.x > area.x).then(|| (other.x, near(other)))
+            }),
+            Arrow::Left => nearest(&|other| {
+                (beside(other) && other.x < area.x).then(|| (-other.x, near(other)))
+            }),
+        }
+    }
+}
+
+impl<T: Send + 'static> Operation<T> for Survey {
+    fn container(&mut self, id: Option<&Id>, _bounds: Rectangle) {
+        self.entering = id == Some(&group());
+    }
+
+    fn text_input(&mut self, _id: Option<&Id>, _bounds: Rectangle, _state: &mut dyn TextInput) {
+        self.field = true;
+    }
+
+    fn focusable(&mut self, id: Option<&Id>, bounds: Rectangle, state: &mut dyn Focusable) {
+        self.stops.push(Stop {
+            bounds,
+            focused: state.is_focused(),
+            field: std::mem::take(&mut self.field),
+            risky: id == Some(&risky()),
+            here: id == Some(&here()),
+            group: self.group,
+        });
+    }
+
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<T>)) {
+        let around = self.group;
+        if std::mem::take(&mut self.entering) {
+            self.groups += 1;
+            self.group = Some(self.groups);
+        }
+        operate(self);
+        self.group = around;
+    }
+
+    fn finish(&self) -> Outcome<T> {
+        match self.choose {
+            Some(choose) => Outcome::Chain(Box::new(Pick::new(choose(self)))),
+            None => Outcome::None,
+        }
+    }
+}
+
+pub struct Pick {
+    target: Option<usize>,
+    current: usize,
+    pub found: Option<Rectangle>,
+}
+
+impl Pick {
+    pub fn new(target: Option<usize>) -> Self {
+        Self {
+            target,
             current: 0,
             found: None,
         }
     }
 }
 
-impl<T: Send + 'static> Operation<T> for Step {
+impl<T: Send + 'static> Operation<T> for Pick {
     fn focusable(&mut self, _id: Option<&Id>, bounds: Rectangle, state: &mut dyn Focusable) {
-        if self.current == self.target {
+        if Some(self.current) == self.target {
             state.focus();
             self.found = Some(bounds);
         } else {
@@ -62,7 +244,7 @@ impl<T: Send + 'static> Operation<T> for Step {
     }
 }
 
-struct Reveal(Rectangle);
+pub struct Reveal(pub Rectangle);
 
 impl<T> Operation<T> for Reveal {
     fn scrollable(
@@ -95,12 +277,12 @@ impl<T> Operation<T> for Reveal {
 }
 
 pub fn step<T: Send + 'static>(forward: bool) -> Box<dyn Operation<T>> {
-    let layer: widget::Id = ids::dialog_layer();
-    if forward {
-        Box::new(scope(layer, then(count(), |count| Step::new(count, true))))
+    let choose: fn(&Survey) -> Option<usize> = if forward {
+        |survey| survey.next(true)
     } else {
-        Box::new(scope(layer, then(count(), |count| Step::new(count, false))))
-    }
+        |survey| survey.next(false)
+    };
+    Box::new(scope(ids::dialog_layer(), Survey::then(choose)))
 }
 
 #[cfg(test)]

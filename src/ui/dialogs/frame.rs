@@ -10,8 +10,10 @@ use iced::advanced::{Clipboard, Shell, Widget, mouse, overlay, renderer};
 use iced::alignment::Horizontal;
 use iced::widget::{Row, column, container, row, text};
 use iced::{Alignment, Color, Event, Length, Padding, Point, Rectangle, Size, Vector};
+use zestfiles_core::ops::Resolution;
 
 pub const EDGE: f32 = 20.0;
+const RING: f32 = 4.0;
 const AROUND: f32 = 24.0;
 const AROUND_SMALL: f32 = 8.0;
 const SMALL_WINDOW: f32 = 400.0;
@@ -103,7 +105,9 @@ impl<'a> Frame<'a> {
         look: Look,
         message: Option<Message>,
     ) -> Self {
+        let replaces = replaces(message.as_ref());
         let button = kit::text_button(app.style, label, look, message);
+        let button = if replaces { button.risky() } else { button };
         self.buttons
             .push(container(button).padding(Padding::ZERO.left(GAP)).into());
         self
@@ -171,13 +175,13 @@ impl<'a> Frame<'a> {
                     .padding(Padding {
                         top: 16.0,
                         right: EDGE,
-                        bottom: 12.0,
+                        bottom: 12.0 - RING,
                         left: EDGE,
                     })
                     .into(),
                 kit::scroll(
                     style,
-                    container(column(self.parts).width(Length::Fill)).padding([0.0, EDGE]),
+                    container(column(self.parts).width(Length::Fill)).padding([RING, EDGE]),
                 )
                 .id(ids::dialog_body())
                 .width(Length::Fill)
@@ -185,7 +189,7 @@ impl<'a> Frame<'a> {
                 container(buttons)
                     .align_right(Length::Fill)
                     .padding(Padding {
-                        top: 16.0,
+                        top: 16.0 - RING,
                         right: EDGE,
                         bottom: 16.0,
                         left: EDGE - GAP,
@@ -198,6 +202,15 @@ impl<'a> Frame<'a> {
             .style(move |_| kit::panel(style))
             .into()
     }
+}
+
+fn replaces(message: Option<&Message>) -> bool {
+    matches!(
+        message,
+        Some(Message::Dialog(DialogMessage::Resolve(
+            Resolution::Overwrite | Resolution::OverwriteOlder
+        )))
+    )
 }
 
 pub fn labelled<'a>(

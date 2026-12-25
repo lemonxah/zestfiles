@@ -1,4 +1,5 @@
 pub mod anchor;
+pub mod area;
 mod choice;
 pub mod dialogs;
 pub mod drag;
@@ -9,6 +10,7 @@ pub mod focus;
 pub mod fresh;
 pub mod icons;
 pub mod jobs;
+pub mod keyed;
 pub mod kit;
 pub mod measure;
 pub mod menu;
@@ -108,7 +110,7 @@ pub fn view(app: &App) -> Element<'_> {
                             .height(Length::Fill)
                             .style(|_| filled(Color::from_rgba(0.0, 0.0, 0.0, 0.45)))
                     ),
-                    container(opaque(dialogs::view(app, dialog)))
+                    container(opaque(area::dialog(app, dialog)))
                         .id(ids::dialog_layer())
                         .center(Length::Fill)
                         .padding(dialogs::margin(app)),

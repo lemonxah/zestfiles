@@ -11,6 +11,8 @@ use super::sheet::{EDGE, room, sheet, slots};
 use crate::app::dialog::{DialogMessage, Preferences, PreferencesPage};
 use crate::app::message::Message;
 use crate::app::{App, ids};
+use crate::ui::area::group;
+use crate::ui::focus;
 use crate::ui::kit::{self, Element, GAP, Look, nothing};
 use iced::widget::{column, container, row, space, tooltip};
 use iced::{Alignment, Length};
@@ -109,7 +111,9 @@ fn pages<'a>(app: &'a App, state: &'a Preferences, wide: bool) -> Element<'a> {
             Some(Message::Dialog(message)),
         )
         .padding([7.0, 8.0])
-        .width(Length::Fill);
+        .width(Length::Fill)
+        .ring_inside();
+        let button = if on { button.id(focus::here()) } else { button };
         let entry: Element<'a> = if wide {
             button.into()
         } else {
@@ -140,9 +144,9 @@ fn pages<'a>(app: &'a App, state: &'a Preferences, wide: bool) -> Element<'a> {
         bottom: GAP,
         left: if wide { GAP } else { 10.0 },
     };
-    kit::scroll(style, container(list).padding(inset))
+    let list = kit::scroll(style, container(list).padding(inset))
         .id(ids::setting("pages"))
         .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+        .height(Length::Fill);
+    group(list).into()
 }

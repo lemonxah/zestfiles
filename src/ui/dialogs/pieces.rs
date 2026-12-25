@@ -1,8 +1,10 @@
 use crate::app::message::Message;
 use crate::app::{App, Thumb, ids};
+use crate::ui::area::area;
+use crate::ui::keyed::{Press, press};
 use crate::ui::kit::{self, Element, GAP};
 use crate::ui::style::Style;
-use iced::widget::{TextInput, button, container, image, opaque, stack};
+use iced::widget::{Id, TextInput, container, image, opaque, stack};
 use iced::{Border, ContentFit, Length};
 use std::path::Path;
 use zestfiles_core::Entry;
@@ -46,19 +48,18 @@ pub fn choice_button<'a>(
     selected: bool,
     height: f32,
     message: Option<Message>,
-) -> Element<'a> {
+) -> Press<'a> {
     let look = if selected {
         kit::Look::Selected
     } else {
         kit::Look::Flat
     };
-    button(container(content).center_y(Length::Fill))
+    press(style, container(content).center_y(Length::Fill), message)
         .width(Length::Fill)
         .height(height)
         .padding([0.0, GAP])
-        .on_press_maybe(message)
-        .style(move |_, status| kit::button_style(style, look, status))
-        .into()
+        .look(look)
+        .ring_inside()
 }
 
 pub fn list<'a>(style: Style, content: impl Into<Element<'a>>, height: f32) -> Element<'a> {
@@ -101,5 +102,5 @@ pub fn veil<'a>(style: Style, busy: bool, content: impl Into<Element<'a>>) -> El
     } else {
         kit::nothing()
     };
-    stack![content.into(), cover].into()
+    stack![area(Id::new("veil"), content).awake(!busy), cover].into()
 }

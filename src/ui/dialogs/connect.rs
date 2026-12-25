@@ -5,6 +5,7 @@ use crate::app::App;
 use crate::app::dialog::{Connect, DialogMessage, PROTOCOLS, list_row};
 use crate::app::ids;
 use crate::app::message::Message;
+use crate::ui::area::group;
 use crate::ui::kit::{self, Element, GAP, Look};
 use crate::ui::style::Style;
 use iced::widget::{Column, column, container, row};
@@ -172,10 +173,11 @@ fn shares<'a>(style: Style, connect: &'a Connect) -> Element<'a> {
             height,
             (!connect.busy).then(|| Message::Dialog(DialogMessage::ConnectShare(share.clone()))),
         )
+        .into()
     };
     column![
         kit::small(style, "Shared folders"),
-        Column::with_children(connect.shares.iter().map(button)),
+        group(Column::with_children(connect.shares.iter().map(button))),
     ]
     .spacing(4)
     .into()
