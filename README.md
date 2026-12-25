@@ -8,6 +8,7 @@ A file browser for Wayland, written in Rust with iced. The interface is small, s
 - Tabs, split view, folder tree and a preview panel for text, pictures, PDF files, archives and media details
 - Sidebar with places, bookmarks, devices, network and tags
 - Copy, move, link, duplicate and delete, with progress, pause, conflict questions, undo and redo
+- Checks for free space, file size and names before copying, and stopped copies that go on where they stopped
 - Trash shared with other programs, on every disk, with restore
 - Archives: look inside, extract, and create zip, 7z and tar files
 - Search by name or contents, with regular expressions and filters for type, size and date
@@ -102,6 +103,26 @@ The location bar takes the same locations. `Ctrl+L` starts editing it, and it co
 | Back and forward buttons | Back and forward |
 
 Dropping files moves them on the same disk and copies them to another disk or the network. Hold `Shift` to move, `Ctrl` to copy, and `Ctrl+Shift` or `Alt` to link. With `ask-on-drop = true`, a menu asks when no key is held.
+
+### Copying and moving
+
+Before anything is written, the target is checked:
+
+- When the free space is too small, a question shows how much is needed and how much is free. Moves on the same file system and copies on the same btrfs or XFS file system need no space
+- Files of 4 GiB and more are listed when the target is FAT32, and can be left out
+- Names that FAT, exFAT or NTFS do not allow can be changed one by one, or all at once with "Do this for all"
+
+Items on a drive without a trash can be deleted permanently instead. The question appears before the task starts and is never answered by `Enter`.
+
+Tasks that write to the same hard disk or removable drive run one after another, see `one-at-a-time`. "Start now" in the task list starts a waiting task at once. A task that is paused or waits for an answer does not hold up the others.
+
+At the end of a copy to a removable or network drive the task shows "Writing to the drive" until all data is on the drive. Cancelling this leaves the files in place, but the drive has to be ejected before it is removed.
+
+A folder copy that is cancelled after 100 items or 32 MiB can be kept. "Continue" then copies what is missing. Copying the folder again and choosing Merge does the same, because files with the same size and modification time are not copied again. "Retry" repeats items that failed.
+
+Unfinished copies have hidden names that end in `.zestfiles-part`, and folders that are being replaced have names that end in `.zestfiles-old`. If the program was killed, they are offered for removal when their folder is opened, and a replaced folder without a replacement is offered for restoring.
+
+When the window is closed while tasks run, they can be stopped or go on in a small window. The small window closes when all tasks are finished.
 
 ### Shortcuts
 
@@ -237,8 +258,8 @@ uri = "smb://media/films"
 | `middle-click-opens-tab` | `true` | Middle click opens a tab. When false, it opens a window |
 | `open-extracted` | `false` | Open the folder after extracting an archive |
 | `ask-on-drop` | `false` | Ask whether to move, copy or link on every drop without a key |
-| `one-at-a-time` | `"auto"` | Whether jobs that write to the same disk wait for each other: `auto` for hard disks and removable drives, `always` or `never` |
-| `keep-awake` | `"computer"` | What stays awake while a job runs: `computer` prevents suspend, `screen` also prevents what happens when the user is idle, such as locking, `no` prevents nothing |
+| `one-at-a-time` | `"auto"` | Whether tasks that write to the same disk wait for each other: `auto` for hard disks and removable drives, `always` or `never` |
+| `keep-awake` | `"computer"` | What stays awake while a task runs: `computer` prevents suspend, `screen` also prevents what happens when the user is idle, such as locking, `no` prevents nothing |
 | `notify-after-seconds` | `10` | Send a notification for jobs that took at least this long when the window has no focus. 0 turns it off |
 
 ### `[view]`
@@ -506,6 +527,12 @@ just test
 - AFP servers cannot be opened
 - Tags need a file system with extended attributes
 - Undo does not bring back files that were deleted permanently
+- Tasks of different windows do not wait for each other
+- The free space is not checked for extracting and creating archives
+- A cancelled move of one folder to another drive starts again from the beginning. The original stays until its copy is complete
+- Files are compared by size, modification time, and their first and last 64 KiB when a copy goes on
+- Leftovers on network drives are not offered for removal
+- `keep-awake` needs logind. It does not stop the computer from sleeping when the lid is closed
 - A window has at most 100 tabs
 - The activation token of other programs is passed on, but new windows do not use it. The compositor decides about the focus
 
