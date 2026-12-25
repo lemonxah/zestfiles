@@ -1959,6 +1959,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
             };
             if !control.is_cancelled() {
                 emit(Message::Dialog(DialogMessage::Checksums(
+                    path,
                     result.map_err(Failure::from),
                 )));
             }

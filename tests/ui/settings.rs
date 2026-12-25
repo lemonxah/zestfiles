@@ -1697,6 +1697,22 @@ fn checksums_report_progress_and_problems() {
 }
 
 #[test]
+fn checksums_of_another_file_are_not_shown() {
+    let mut screen = inspect(sample, &["alpha.txt"]);
+    screen.click("Checksums");
+    let sums = properties(&screen).checksums.clone().unwrap();
+    let file = screen.path("alpha.txt");
+    screen.key("escape");
+    screen.select(&["beta.txt"]);
+    screen.command(Command::Properties);
+    screen.send(Message::Dialog(DialogMessage::Checksums(file, Ok(sums))));
+    assert!(properties(&screen).checksums.is_none());
+    screen.click("Checksums");
+    assert!(properties(&screen).checksums.is_some());
+    assert!(!screen.shows(ALPHA[0].1));
+}
+
+#[test]
 fn background_results_reach_a_dialog_below_another() {
     let mut screen = inspect(sample, &["alpha.txt"]);
     screen

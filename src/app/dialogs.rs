@@ -442,7 +442,7 @@ impl App {
         let place = match &message {
             DialogMessage::Totals(..)
             | DialogMessage::ChecksumProgress(_)
-            | DialogMessage::Checksums(_)
+            | DialogMessage::Checksums(..)
             | DialogMessage::Details(..) => self
                 .dialogs
                 .iter()
@@ -569,7 +569,9 @@ impl App {
                 DialogMessage::ChecksumProgress(progress) => {
                     properties.checksum_progress = Some(progress);
                 }
-                DialogMessage::Checksums(result) => {
+                DialogMessage::Checksums(path, result)
+                    if properties.entries.iter().any(|entry| entry.path == path) =>
+                {
                     properties.checksum_progress = None;
                     match result {
                         Ok(checksums) => properties.checksums = Some(checksums),

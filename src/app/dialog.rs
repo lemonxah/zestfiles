@@ -692,7 +692,7 @@ pub enum DialogMessage {
     OpensWith(String),
     ComputeChecksums,
     ChecksumProgress(f32),
-    Checksums(Result<Checksums, Failure>),
+    Checksums(PathBuf, Result<Checksums, Failure>),
     Expected(String),
     Details(PathBuf, Vec<(String, String)>),
     PreferencesPage(PreferencesPage),
