@@ -1,17 +1,21 @@
+#[cfg(test)]
+mod loss_tests;
 mod old;
 
 pub use old::Erased;
 
 use crate::common::is_writable;
+use crate::drives::Drives;
 use crate::ops::{
-    Engine, Numbered, Transfer, exists, explain, fit, free, label, lstat, name_of, names_in,
-    protect, relocate, remove_tree, tidy, transfer_exact,
+    Engine, Numbered, Transfer, exists, explain, fit, free, is_being_written, is_crossing, label,
+    lstat, name_of, names_in, protect, relocated, remove_tree, reserve, tidy, transfer_exact,
+    unmovable,
 };
 use crate::{Control, Entry, Error, IoContext, Result, entry, mime};
 use chrono::{DateTime, Local, NaiveDateTime, TimeZone};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode, percent_encode};
 use rustix::fs::Access;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs::{self, DirBuilder, OpenOptions};
@@ -50,6 +54,7 @@ pub struct TrashedEntry {
 pub struct Trash {
     home: PathBuf,
     mounts: Arc<dyn Fn() -> Vec<PathBuf> + Send + Sync>,
+    drives: Drives,
 }
 
 struct Store {
@@ -63,8 +68,15 @@ enum Attempt {
     Crossing,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Way {
+    Rename,
+    Copy,
+    Nowhere,
+}
+
 type Device<'a> = &'a dyn Fn(&Path) -> io::Result<u64>;
-type Rename<'a> = &'a dyn Fn(&Path, &Path) -> io::Result<()>;
+type Carry<'a> = &'a mut dyn FnMut(&Path, &Path) -> Result<()>;
 
 impl Store {
     fn files(&self) -> PathBuf {
@@ -82,9 +94,21 @@ impl Store {
         }
     }
 
+    fn is_own(&self) -> bool {
+        self.is_sound(&self.root)
+            && (self.top.is_none()
+                || [self.files(), self.infos()]
+                    .iter()
+                    .all(|folder| !exists(folder) || self.is_sound(folder)))
+    }
+
     fn is_possible(&self) -> bool {
         if !exists(&self.root) {
-            return self.root.parent().is_some_and(is_writable);
+            let above = match self.top {
+                Some(_) => self.root.parent(),
+                None => self.root.ancestors().find(|folder| exists(folder)),
+            };
+            return above.is_some_and(is_writable);
         }
         self.is_sound(&self.root)
             && [self.files(), self.infos()].iter().all(|folder| {
@@ -107,6 +131,17 @@ impl Store {
             }
         }
         Ok(())
+    }
+
+    fn holds(&self, folder: &Path) -> bool {
+        let Some(top) = &self.top else {
+            return true;
+        };
+        let nearest = folder.ancestors().find(|folder| exists(folder));
+        match (top.canonicalize(), nearest.map(Path::canonicalize)) {
+            (Ok(top), Some(Ok(nearest))) => nearest.starts_with(top),
+            _ => false,
+        }
     }
 
     fn info_of(&self, name: &OsStr) -> PathBuf {
@@ -133,7 +168,7 @@ impl Store {
         path: &Path,
         recorded: &Path,
         now: DateTime<Local>,
-        rename: Rename<'_>,
+        carry: Carry<'_>,
     ) -> Result<Attempt> {
         if self.prepare().is_err() {
             return Ok(Attempt::Unusable);
@@ -149,8 +184,11 @@ impl Store {
             let file = self.files().join(&candidate);
             let info = self.info_of(&candidate);
             if !exists(&file) && claim(&info, text.as_bytes())? {
-                match rename(path, &file) {
+                match carry(path, &file) {
                     Ok(()) => {
+                        if fs::read(&info).ok().as_deref() != Some(text.as_bytes()) {
+                            fs::write(&info, &text).at(&info)?;
+                        }
                         let original = match &self.top {
                             Some(top) => top.join(recorded),
                             None => recorded.to_path_buf(),
@@ -163,14 +201,15 @@ impl Store {
                         }));
                     }
                     Err(error) => {
-                        let taken = error.kind() == io::ErrorKind::AlreadyExists;
+                        let taken = matches!(error, Error::Exists(_));
                         if taken || !exists(&file) {
                             let _ = fs::remove_file(&info);
                         }
-                        match error.kind() {
-                            io::ErrorKind::AlreadyExists => {}
-                            io::ErrorKind::CrossesDevices => return Ok(Attempt::Crossing),
-                            _ => return Err(explain(path, error)),
+                        if is_crossing(&error) {
+                            return Ok(Attempt::Crossing);
+                        }
+                        if !taken {
+                            return Err(error);
                         }
                     }
                 }
@@ -197,19 +236,6 @@ fn claim(info: &Path, text: &[u8]) -> Result<bool> {
         return Err(explain(info, error));
     }
     Ok(true)
-}
-
-fn carry(from: &Path, to: &Path) -> io::Result<()> {
-    transfer_exact(
-        &mut Engine::strict(Transfer::Move, &Control::new()),
-        from,
-        to,
-    )
-    .map_err(|error| match error {
-        Error::Io { source, .. } => source,
-        Error::Exists(_) => io::ErrorKind::AlreadyExists.into(),
-        error => io::Error::other(error.to_string()),
-    })
 }
 
 fn mount_stores(top: &Path, user: u32) -> Vec<Store> {
@@ -472,7 +498,7 @@ impl fmt::Debug for Trash {
 impl Trash {
     pub fn system() -> Self {
         let home = home_trash(std::env::var_os("XDG_DATA_HOME"), std::env::home_dir());
-        Self::following(home, system_mounts)
+        Self::following(home, system_mounts).on(Drives::system())
     }
 
     pub fn with(home: PathBuf, mounts: Vec<PathBuf>) -> Self {
@@ -486,7 +512,13 @@ impl Trash {
         Self {
             home,
             mounts: Arc::new(mounts),
+            drives: Drives::none(),
         }
+    }
+
+    pub fn on(mut self, drives: Drives) -> Self {
+        self.drives = drives;
+        self
     }
 
     pub fn folders(&self) -> Vec<PathBuf> {
@@ -520,17 +552,31 @@ impl Trash {
         for top in mounts {
             stores.extend(mount_stores(top, user()));
         }
-        stores.retain(|store| store.is_sound(&store.root));
-        let mut seen = std::collections::HashSet::new();
+        stores.retain(Store::is_own);
+        let mut seen = HashSet::new();
         stores.retain(|store| seen.insert(store.root.clone()));
         stores
     }
 
     pub fn put(&self, path: &Path) -> Result<TrashItem> {
-        self.put_by(path, &device_of, &relocate)
+        self.put_under(path, &Control::new())
     }
 
-    fn put_by(&self, path: &Path, device: Device<'_>, rename: Rename<'_>) -> Result<TrashItem> {
+    pub(crate) fn put_under(&self, path: &Path, control: &Control) -> Result<TrashItem> {
+        self.put_with(path, &mut Engine::strict(Transfer::Move, control))
+    }
+
+    pub(crate) fn put_with(&self, path: &Path, engine: &mut Engine<'_>) -> Result<TrashItem> {
+        self.put_through(path, &device_of, &mut relocated, engine)
+    }
+
+    fn put_through(
+        &self,
+        path: &Path,
+        device: Device<'_>,
+        rename: Carry<'_>,
+        engine: &mut Engine<'_>,
+    ) -> Result<TrashItem> {
         let path = tidy(path)?;
         lstat(&path).at(&path)?;
         protect(&path, std::env::home_dir().as_deref(), "moved to the trash")?;
@@ -549,9 +595,7 @@ impl Trash {
         let home = self.home_store();
         let mut home_usable = false;
         if device(&self.home).is_ok_and(|found| found == here) {
-            if let Some(parent) = self.home.parent() {
-                let _ = DirBuilder::new().recursive(true).mode(0o700).create(parent);
-            }
+            self.make_room_for_home();
             match home.accept(&path, original, now, rename)? {
                 Attempt::Done(item) => return Ok(item),
                 Attempt::Crossing => home_usable = true,
@@ -563,46 +607,83 @@ impl Trash {
                 return Ok(item);
             }
         }
-        if home_usable && let Attempt::Done(item) = home.accept(&path, original, now, &carry)? {
-            return Ok(item);
+        if home_usable || self.clones(&folder) {
+            if let Some(kept) = unmovable(&path) {
+                return Err(Error::Invalid(format!(
+                    "{} cannot be removed from its folder, so {} stays where it is",
+                    kept.display(),
+                    label(&path)
+                )));
+            }
+            self.make_room_for_home();
+            let mut carry = |from: &Path, to: &Path| transfer_exact(engine, from, to);
+            if let Attempt::Done(item) = home.accept(&path, original, now, &mut carry)? {
+                return Ok(item);
+            }
         }
         rustix::fs::access(&folder, Access::WRITE_OK).at(&path)?;
         Err(Error::NoTrash(path))
     }
 
-    pub(crate) fn refused(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
-        self.refused_by(paths, &device_of)
+    fn make_room_for_home(&self) {
+        if let Some(parent) = self.home.parent() {
+            let _ = DirBuilder::new().recursive(true).mode(0o700).create(parent);
+        }
     }
 
-    fn refused_by(&self, paths: &[PathBuf], device: Device<'_>) -> Vec<PathBuf> {
+    fn clones(&self, folder: &Path) -> bool {
+        let source = self.drives.place(folder);
+        source.is_some_and(|source| {
+            let target = self.drives.place(&self.home);
+            target.is_some_and(|target| target.clones_from(&source))
+        })
+    }
+
+    pub(crate) fn ways(&self, paths: &[PathBuf]) -> (Vec<PathBuf>, HashSet<PathBuf>) {
+        self.ways_by(paths, &device_of)
+    }
+
+    fn ways_by(&self, paths: &[PathBuf], device: Device<'_>) -> (Vec<PathBuf>, HashSet<PathBuf>) {
         let mounts = (self.mounts)();
-        let mut known: HashMap<&Path, bool> = HashMap::new();
-        paths
-            .iter()
-            .filter(|path| {
-                let Some(parent) = path.parent() else {
-                    return false;
-                };
-                *known
-                    .entry(parent)
-                    .or_insert_with(|| self.refuses(&mounts, parent, device))
-            })
-            .cloned()
-            .collect()
+        let mut known: HashMap<&Path, Way> = HashMap::new();
+        let (mut refused, mut copied) = (Vec::new(), HashSet::new());
+        for path in paths {
+            let Some(parent) = path.parent() else {
+                continue;
+            };
+            let way = *known
+                .entry(parent)
+                .or_insert_with(|| self.way(&mounts, parent, device));
+            match way {
+                Way::Rename => {}
+                Way::Copy => {
+                    copied.insert(path.clone());
+                }
+                Way::Nowhere => refused.push(path.clone()),
+            }
+        }
+        (refused, copied)
     }
 
-    fn refuses(&self, mounts: &[PathBuf], folder: &Path, device: Device<'_>) -> bool {
+    fn way(&self, mounts: &[PathBuf], folder: &Path, device: Device<'_>) -> Way {
         let Ok(folder) = folder.canonicalize() else {
-            return false;
+            return Way::Rename;
         };
         let Ok(here) = device(&folder) else {
-            return false;
+            return Way::Rename;
         };
-        is_writable(&folder)
-            && !device(&self.home).is_ok_and(|home| home == here)
-            && !stores_for(mounts, &folder, here, device)
+        if !is_writable(&folder)
+            || device(&self.home).is_ok_and(|home| home == here)
+            || stores_for(mounts, &folder, here, device)
                 .iter()
                 .any(|(store, _)| store.is_possible())
+        {
+            return Way::Rename;
+        }
+        if self.clones(&folder) && self.home_store().is_possible() {
+            return Way::Copy;
+        }
+        Way::Nowhere
     }
 
     fn check_place(&self, path: &Path, real: &Path, mounts: &[PathBuf]) -> Result<()> {
@@ -638,6 +719,9 @@ impl Trash {
             };
             for name in names {
                 let item = store.read_item(&name);
+                if is_being_written(&item.file) {
+                    continue;
+                }
                 let Ok(mut entry) = entry::read(&item.file) else {
                     continue;
                 };
@@ -661,23 +745,40 @@ impl Trash {
         })
     }
 
-    fn check_item(&self, item: &TrashItem) -> Result<()> {
-        let known = item.file.file_name().is_some_and(|name| {
-            self.stores().iter().any(|store| {
-                store.files().join(name) == item.file && store.info_of(name) == item.info
-            })
-        });
-        if known {
-            return Ok(());
-        }
-        Err(Error::Invalid(format!(
-            "{} is not in the trash",
-            label(&item.file)
-        )))
+    fn store_at(&self, item: &TrashItem) -> Option<Store> {
+        let name = item.file.file_name()?;
+        self.stores()
+            .into_iter()
+            .find(|store| store.files().join(name) == item.file && store.info_of(name) == item.info)
+    }
+
+    fn store_of(&self, item: &TrashItem) -> Result<Store> {
+        let name = item.file.file_name().unwrap_or_default();
+        self.store_at(item)
+            .filter(|store| store.read_item(name) == *item)
+            .ok_or_else(|| Error::Invalid(format!("{} is not in the trash", label(&item.file))))
     }
 
     pub fn restore(&self, item: &TrashItem) -> Result<PathBuf> {
-        self.check_item(item)?;
+        self.restore_under(item, &Control::new())
+    }
+
+    pub(crate) fn restore_under(&self, item: &TrashItem, control: &Control) -> Result<PathBuf> {
+        self.restore_with(item, &mut Engine::strict(Transfer::Move, control))
+    }
+
+    pub(crate) fn leaves_drive(&self, item: &TrashItem) -> bool {
+        let from = item.file.parent().map(device_of);
+        let to = item.original.parent().map(device_of);
+        matches!((from, to), (Some(Ok(from)), Some(Ok(to))) if from != to)
+    }
+
+    pub(crate) fn restore_with(
+        &self,
+        item: &TrashItem,
+        engine: &mut Engine<'_>,
+    ) -> Result<PathBuf> {
+        let store = self.store_of(item)?;
         let found = lstat(&item.file).at(&item.file)?;
         let (Some(folder), Some(name)) = (item.original.parent(), item.original.file_name()) else {
             return Err(Error::Invalid(format!(
@@ -685,12 +786,18 @@ impl Trash {
                 label(&item.file)
             )));
         };
+        if !store.holds(folder) {
+            return Err(Error::Invalid(format!(
+                "{} cannot be restored because {} is a link to another place now",
+                label(&item.original),
+                folder.display()
+            )));
+        }
+        let _claim = reserve(&item.file)?;
         fs::create_dir_all(folder).at(folder)?;
-        let control = Control::new();
         loop {
             let target = folder.join(free(folder, name, found.is_dir()));
-            let mut engine = Engine::strict(Transfer::Move, &control);
-            match transfer_exact(&mut engine, &item.file, &target) {
+            match transfer_exact(engine, &item.file, &target) {
                 Err(Error::Exists(_)) => {}
                 Err(error) => return Err(error),
                 Ok(()) => {
@@ -702,24 +809,48 @@ impl Trash {
     }
 
     pub fn erase(&self, item: &TrashItem, control: &Control) -> Result<()> {
-        self.check_item(item)?;
+        if self.store_at(item).is_some() && !exists(&item.file) && !exists(&item.info) {
+            return Ok(());
+        }
+        self.store_of(item)?;
+        let _claim = reserve(&item.file)?;
         ignore_missing(remove_tree(&item.file, control))?;
         ignore_missing(fs::remove_file(&item.info).at(&item.info))
     }
 
+    fn empty_one(&self, store: &Store, item: &TrashItem, control: &Control) -> Result<bool> {
+        let name = item.file.file_name().unwrap_or_default();
+        if store.read_item(name) != *item || is_being_written(&item.file) {
+            return Ok(false);
+        }
+        let _claim = reserve(&item.file)?;
+        ignore_missing(remove_tree(&item.file, control))?;
+        let _ = fs::remove_file(&item.info);
+        Ok(true)
+    }
+
     pub fn empty(&self, control: &Control) -> Result<usize> {
+        self.empty_into(control, &mut Vec::new())
+    }
+
+    pub fn empty_into(&self, control: &Control, gone: &mut Vec<PathBuf>) -> Result<usize> {
         let mut count = 0;
         let mut failure = None;
         for store in self.stores() {
             let infos = names_in(&store.infos()).unwrap_or_default();
-            for name in names_in(&store.files()).unwrap_or_default() {
+            let items: Vec<TrashItem> = names_in(&store.files())
+                .unwrap_or_default()
+                .iter()
+                .map(|name| store.read_item(name))
+                .collect();
+            for item in items {
                 control.check()?;
-                let file = store.files().join(&name);
-                match ignore_missing(remove_tree(&file, control)) {
-                    Ok(()) => {
-                        let _ = fs::remove_file(store.info_of(&name));
+                match self.empty_one(&store, &item, control) {
+                    Ok(true) => {
                         count += 1;
+                        gone.push(item.original);
                     }
+                    Ok(false) => {}
                     Err(Error::Cancelled) => return Err(Error::Cancelled),
                     Err(error) => failure = failure.or(Some(error)),
                 }
@@ -749,9 +880,30 @@ fn ignore_missing(result: Result<()>) -> Result<()> {
 }
 
 #[cfg(test)]
+impl Trash {
+    fn put_by(
+        &self,
+        path: &Path,
+        device: Device<'_>,
+        rename: &dyn Fn(&Path, &Path) -> io::Result<()>,
+    ) -> Result<TrashItem> {
+        let mut rename = |from: &Path, to: &Path| {
+            rename(from, to).map_err(|error| match error.kind() {
+                io::ErrorKind::AlreadyExists => Error::Exists(to.to_path_buf()),
+                _ => explain(from, error),
+            })
+        };
+        let control = Control::new();
+        let mut engine = Engine::strict(Transfer::Move, &control);
+        self.put_through(path, device, &mut rename, &mut engine)
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::Kind;
+    use crate::ops::relocate;
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::sync::Mutex;
     use std::time::Duration;
@@ -896,7 +1048,7 @@ mod tests {
 
     fn asks_first(place: &Place, path: &Path) -> bool {
         let paths = [path.to_path_buf()];
-        !place.trash.refused_by(&paths, &place.device()).is_empty()
+        !place.trash.ways_by(&paths, &place.device()).0.is_empty()
     }
 
     fn agrees(state: &str, change: impl FnOnce(&Path, &Path)) -> bool {

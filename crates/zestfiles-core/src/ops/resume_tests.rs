@@ -314,7 +314,16 @@ fn merging_a_folder_again_asks_nothing_about_equal_files() {
     fs::File::open(&one).unwrap().set_modified(time).unwrap();
     let merge = answers(OnFailure::Cancel, false);
     world.copy(&merge);
-    assert_eq!(merge.conflicts.borrow()[1..], [one], "the contents differ");
+    let asked = merge.conflicts.borrow()[1..].to_vec();
+    assert_eq!(asked, std::slice::from_ref(&one), "the contents differ");
+    fs::write(&one, "file 1").unwrap();
+    fs::File::open(&one).unwrap().set_modified(time).unwrap();
+    let copy = world.to.join("album/0001");
+    fs::write(&copy, "file 1 and more").unwrap();
+    fs::File::open(&copy).unwrap().set_modified(time).unwrap();
+    let merge = answers(OnFailure::Cancel, false);
+    world.copy(&merge);
+    assert_eq!(merge.conflicts.borrow()[1..], [one], "the lengths differ");
 }
 
 #[test]
@@ -432,7 +441,6 @@ fn only_names_of_the_program_are_leftovers() {
         ".zestfiles-notes",
         ".zestfiles-1-2-x",
         ".album.zestfiles-partial",
-        ".album.2.zestfiles-old",
     ] {
         fs::write(folder.join(name), "mine").unwrap();
         assert_eq!(leftover(&folder.join(name)), None, "{name}");
@@ -445,13 +453,37 @@ fn only_names_of_the_program_are_leftovers() {
         assert!(!found.must_return && found.original.is_some());
     }
     let staging = folder.join(".zestfiles-1a2b-18f3a-0");
+    fs::write(&staging, "a file of an older version").unwrap();
+    assert_eq!(leftover(&staging), None);
+    fs::remove_file(&staging).unwrap();
     fs::create_dir(&staging).unwrap();
+    fs::write(staging.join("mine"), "a folder of an older version").unwrap();
+    assert_eq!(leftover(&staging), None);
+    fs::create_dir(staging.join("files")).unwrap();
     assert!(leftover(&staging).unwrap().original.is_none());
     let old = folder.join(".album.zestfiles-old");
     fs::create_dir(&old).unwrap();
     assert!(leftover(&old).unwrap().must_return);
     fs::create_dir(folder.join("album")).unwrap();
     assert!(!leftover(&old).unwrap().must_return);
+}
+
+#[test]
+fn a_replaced_folder_whose_name_ends_in_a_number_comes_back() {
+    let root = tempdir().unwrap();
+    let folder = root.path().canonicalize().unwrap();
+    let old = folder.join(".photos.2024.zestfiles-old");
+    fs::create_dir(&old).unwrap();
+    fs::write(old.join("file"), "only").unwrap();
+    assert!(leftover(&old).unwrap().must_return);
+    fs::create_dir(folder.join("photos")).unwrap();
+    assert!(leftover(&old).unwrap().must_return);
+    assert_eq!(put_back(&old).unwrap(), folder.join("photos.2024"));
+    assert!(exists(&folder.join("photos.2024/file")));
+    fs::create_dir(&old).unwrap();
+    assert!(!leftover(&old).unwrap().must_return);
+    fs::remove_dir(folder.join("photos")).unwrap();
+    assert_eq!(leftover(&old), None);
 }
 
 #[test]

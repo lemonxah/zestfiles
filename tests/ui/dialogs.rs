@@ -15,12 +15,14 @@ use zestfiles::app::dialog::{
     RenameForm, RenameMode, list_row,
 };
 use zestfiles::app::effect::{Effect, JobSpec};
+use zestfiles::app::folders::FolderMessage;
 use zestfiles::app::ids;
 use zestfiles::app::message::{
     DropAction, Failure, FailureKind, Loaded, Message, OpenIn, SidebarItem, SidebarMessage,
 };
 use zestfiles_core::apps::Apps;
 use zestfiles_core::archive::{Destination, Format};
+use zestfiles_core::clipboard::{Contents, Files};
 use zestfiles_core::config::Config;
 use zestfiles_core::devices::{Device, DeviceKind};
 use zestfiles_core::keymap::Command;
@@ -275,6 +277,42 @@ fn replace_older_replaces_only_older_files() {
 }
 
 #[test]
+fn replacing_says_that_undo_does_not_bring_the_old_item_back() {
+    let mut screen = clash();
+    assert!(screen.shows("Undo does not bring back what is replaced."));
+    let mut screen = folder_clash();
+    assert!(screen.shows(
+        "Merge adds to the existing folder. Replace removes it first, and Undo does not bring it back."
+    ));
+}
+
+#[test]
+fn two_items_of_one_name_do_not_replace_each_other_unasked() {
+    let mut screen = Screen::with(plain(), |home| {
+        sample(home);
+        write(home.join("Music/beta.txt"), "old");
+        write(home.join("Pictures/alpha.txt"), "second");
+    });
+    let paths = ["beta.txt", "alpha.txt", "Pictures/alpha.txt"].map(|name| screen.path(name));
+    *screen.app.env.clipboard.lock().unwrap() = Some(Contents::Files(Files {
+        paths: paths.to_vec(),
+        cut: true,
+    }));
+    screen.go(screen.path("Music"));
+    screen.key("ctrl+v");
+    assert!(screen.shows("“beta.txt” already exists"));
+    screen.click("Do this for all");
+    screen.click("Replace");
+    assert!(screen.shows("“alpha.txt” already exists"));
+    assert!(screen.shows_part("The existing item was put there by this task."));
+    assert_eq!(read(&screen, "Music/beta.txt"), "beta beta\n");
+    screen.click("Keep both");
+    assert!(closed(&screen));
+    assert_eq!(read(&screen, "Music/alpha.txt"), "alpha\n");
+    assert_eq!(read(&screen, "Music/alpha (2).txt"), "second");
+}
+
+#[test]
 fn one_file_offers_nothing_for_all() {
     let mut screen = single_clash();
     assert!(!screen.shows("Do this for all"));
@@ -330,7 +368,9 @@ fn a_file_in_the_way_of_a_folder_cannot_be_merged() {
     assert!(!screen.shows("Merge") && !screen.shows("Replace older"));
     screen.key("enter");
     assert!(exists(&screen, "Music/Documents (2)/notes.md"));
-    assert!(screen.shows("Replace removes the existing folder and everything in it."));
+    assert!(screen.shows(
+        "Replace removes the existing folder and everything in it. Undo does not bring it back."
+    ));
     assert!(!screen.shows("Merge"));
     screen.click("Replace");
     assert_eq!(read(&screen, "Music/alpha.txt"), "alpha\n");
@@ -463,6 +503,12 @@ fn moving_to_the_trash_can_be_confirmed() {
     screen.click("Move to trash");
     assert!(!exists(&screen, "alpha.txt"));
     assert_eq!(screen.app.env.trash.list().unwrap().len(), 1);
+    let folder = screen.path("Music");
+    screen.send(Message::Folder(FolderMessage::Trash(folder.clone())));
+    assert!(screen.shows("Move “Music” to the trash?"));
+    assert!(folder.exists());
+    screen.click("Move to trash");
+    assert!(!folder.exists());
 }
 
 #[test]

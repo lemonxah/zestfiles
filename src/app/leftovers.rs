@@ -114,11 +114,11 @@ impl App {
                         ..
                     },
                 ] => format!(
-                    "“{}” is missing, a task that replaced it was stopped",
+                    "“{}” is missing, a task that replaced or renamed it was stopped",
                     display_name(original)
                 ),
                 many => format!(
-                    "{} in “{place}” are missing, a task that replaced them was stopped",
+                    "{} in “{place}” are missing, a task that replaced or renamed them was stopped",
                     count(many.len(), "item", "items")
                 ),
             };

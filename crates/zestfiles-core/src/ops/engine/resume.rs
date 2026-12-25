@@ -153,7 +153,7 @@ impl Engine<'_> {
             Some(part) if self.resume.kept == Some(true) => Part::own(part),
             _ => return,
         };
-        if self.install(&part.path, target, false).is_err() {
+        if self.install(&part.path, target, None).is_err() {
             return;
         }
         part.keep();

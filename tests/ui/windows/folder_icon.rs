@@ -238,6 +238,45 @@ fn renames_of_other_folders_change_nothing() {
 }
 
 #[test]
+fn the_icon_of_a_trashed_folder_goes_with_the_trash() {
+    let mut screen = themed();
+    change(&mut screen, "Music");
+    screen.click_id(ids::folder_icon("folder-red"));
+    change(&mut screen, "Pictures");
+    screen.click_id(ids::folder_icon("folder-green"));
+    screen.select(&["Music"]);
+    screen.key("delete");
+    assert_eq!(chosen(&screen).len(), 2);
+    screen.command(Command::EmptyTrash);
+    screen.key("enter");
+    assert!(screen.app.env.trash.is_empty());
+    assert_eq!(chosen(&screen), [choice("Pictures", "folder-green")]);
+}
+
+#[test]
+fn the_icon_of_a_folder_goes_when_old_items_are_removed_from_the_trash() {
+    let mut screen = themed();
+    change(&mut screen, "Music");
+    screen.click_id(ids::folder_icon("folder-red"));
+    screen.select(&["Music"]);
+    screen.key("delete");
+    let item = screen.app.env.trash.list().unwrap().remove(0).item;
+    let info = std::fs::read_to_string(&item.info).unwrap();
+    let at = info.find("DeletionDate=").unwrap();
+    write(
+        &item.info,
+        format!("{}DeletionDate=2001-01-01T10:00:00\n", &info[..at]),
+    );
+    screen
+        .app
+        .change_config(|config| config.behaviour.trash_days = 90);
+    screen.send(Message::Nothing);
+    screen.click("Remove");
+    assert!(screen.app.env.trash.is_empty());
+    assert_eq!(chosen(&screen), []);
+}
+
+#[test]
 #[ignore = "writes pictures to target/pictures"]
 fn pictures() {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/pictures");

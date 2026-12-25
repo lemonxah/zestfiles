@@ -1,8 +1,8 @@
 use super::names::{exists, hidden, label, name_of};
 use crate::{Control, Error, IoContext, Result};
 use rustix::fs::{
-    AtFlags, CWD, OFlags, RenameFlags, SeekFrom, Statx, StatxAttributes, StatxFlags, Timespec,
-    Timestamps,
+    Access, AtFlags, CWD, OFlags, RenameFlags, SeekFrom, Statx, StatxAttributes, StatxFlags,
+    Timespec, Timestamps,
 };
 use rustix::io::Errno;
 use std::ffi::OsString;
@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 
 pub(crate) const PART: &str = ".zestfiles-part";
 pub(crate) const OLD: &str = ".zestfiles-old";
+const ACCESS_LIST: &str = "system.posix_acl_access";
+pub(crate) const RENAMED: &str = ".zestfiles-renamed";
 const SPAN: u64 = 4 * 1024 * 1024;
 const BUFFER: u64 = 1024 * 1024;
 
@@ -61,7 +63,7 @@ pub(crate) fn explain_new(folder: &Path, name: &str, error: io::Error) -> Error 
 }
 
 pub(crate) fn is_crossing(error: &Error) -> bool {
-    matches!(error, Error::Io { source, .. } if source.raw_os_error() == Some(Errno::XDEV.raw_os_error()))
+    matches!(error, Error::Io { source, .. } if source.kind() == io::ErrorKind::CrossesDevices)
 }
 
 pub(crate) fn same_file(one: &Metadata, other: &Metadata) -> bool {
@@ -372,8 +374,8 @@ pub(crate) fn copy_data(
             Ok(end) if end > start => end.min(size),
             _ => size,
         };
-        if start < size {
-            pump.span(start, Some(end), size, advance)?;
+        if start < size && pump.span(start, Some(end), size, advance)? < end {
+            return Ok(());
         }
         at = end;
     }
@@ -394,6 +396,19 @@ pub(crate) fn open_source(source: &Path) -> Result<(File, Metadata)> {
     Ok((input, metadata))
 }
 
+fn without_access_list(mode: u32, list: &[u8]) -> u32 {
+    const GROUP: [u8; 2] = 4u16.to_le_bytes();
+    let rights = list
+        .get(4..)
+        .unwrap_or_default()
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .find(|entry| entry[..2] == GROUP)
+        .map(|entry| u32::from(entry[2]) << 3);
+    rights.map_or(mode, |rights| mode & (rights | !0o070))
+}
+
 pub(crate) fn copy_attributes(source: &Path, metadata: &Metadata, target: &Path, owner: bool) {
     if owner {
         let (uid, gid) = (metadata.uid(), metadata.gid());
@@ -402,13 +417,16 @@ pub(crate) fn copy_attributes(source: &Path, metadata: &Metadata, target: &Path,
         }
     }
     if !metadata.is_symlink() {
+        let mut mode = metadata.mode() & 0o7777;
         for name in xattr::list(source).into_iter().flatten() {
-            if let Ok(Some(value)) = xattr::get(source, &name) {
-                let _ = xattr::set(target, &name, &value);
+            if let Ok(Some(value)) = xattr::get(source, &name)
+                && xattr::set(target, &name, &value).is_err()
+                && name == ACCESS_LIST
+            {
+                mode = without_access_list(mode, &value);
             }
         }
         if let Ok(current) = lstat(target) {
-            let mut mode = metadata.mode() & 0o7777;
             if metadata.is_dir() {
                 mode |= current.mode() & 0o2000;
             } else if current.uid() != metadata.uid() || current.gid() != metadata.gid() {
@@ -428,6 +446,30 @@ pub(crate) fn copy_attributes(source: &Path, metadata: &Metadata, target: &Path,
         },
     };
     let _ = rustix::fs::utimensat(CWD, target, &times, AtFlags::SYMLINK_NOFOLLOW);
+}
+
+pub(crate) fn unmovable(path: &Path) -> Option<PathBuf> {
+    let mut waiting = vec![path.to_path_buf()];
+    while let Some(folder) = waiting.pop() {
+        if !lstat(&folder).is_ok_and(|found| found.is_dir()) {
+            continue;
+        }
+        let items: Vec<fs::DirEntry> = fs::read_dir(&folder)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .collect();
+        if !items.is_empty() && !is_open(&folder) {
+            return Some(folder);
+        }
+        waiting.extend(items.iter().map(fs::DirEntry::path));
+    }
+    None
+}
+
+fn is_open(folder: &Path) -> bool {
+    lstat(folder).is_ok_and(|found| owned(found.uid()))
+        || rustix::fs::access(folder, Access::WRITE_OK | Access::EXEC_OK).is_ok()
 }
 
 pub(crate) fn is_remote(folder: &Path, moving: bool) -> bool {

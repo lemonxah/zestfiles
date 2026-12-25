@@ -390,6 +390,78 @@ fn jobs_on_the_same_stick_run_one_after_another() {
 }
 
 #[test]
+fn a_move_inside_a_busy_stick_does_not_wait() {
+    let gate = Gate::new();
+    let mut screen = on(
+        plain(),
+        |home| {
+            sample(home);
+            write(home.join("Music/old/song"), "song");
+        },
+        |env| {
+            env.drives = gate.drives(mounted(vec![(env.home.join("Music"), usb("ext4"))]));
+        },
+    );
+    screen.impatient = true;
+    let first = start_copy(&mut screen, "alpha.txt", "Music");
+    pump(&mut screen, "the first job to write", |_| {
+        gate.calls.load(Ordering::SeqCst) == 1
+    });
+    let spec = JobSpec::Transfer {
+        action: DropAction::Move,
+        sources: vec![screen.path("Music/old/song")],
+        folder: screen.path("Music"),
+    };
+    let second = screen.app.start_job(spec);
+    pump(&mut screen, "the move", |screen| {
+        assert!(!screen.app.jobs.iter().any(|job| job.queued));
+        screen.path("Music/song").exists()
+    });
+    assert_ne!(first, second);
+    assert!(running(&screen, first));
+    gate.release();
+    pump(&mut screen, "both jobs", |screen| {
+        screen.app.jobs.is_empty()
+    });
+}
+
+#[test]
+fn a_question_goes_only_with_its_own_job() {
+    let mut screen = on(
+        plain(),
+        |home| {
+            sample(home);
+            write(home.join("gamma.md"), "longer than one byte");
+        },
+        |env| {
+            env.drives = mounted(vec![
+                (env.home.join("Music"), small("ext4", 1)),
+                (env.home.join("Documents"), small("ext4", 1)),
+            ]);
+        },
+    );
+    let first = start_copy(&mut screen, "gamma.md", "Music");
+    pump(&mut screen, "the first question", |screen| {
+        screen.app.dialogs.len() == 1
+    });
+    let second = start_copy(&mut screen, "gamma.md", "Documents");
+    pump(&mut screen, "the second question", |screen| {
+        screen.app.dialogs.len() == 2
+    });
+    screen.send(Message::Job(first, JobMessage::Cancel));
+    pump(&mut screen, "the first job to stop", |screen| {
+        !running(screen, first)
+    });
+    assert_eq!(screen.app.dialogs.len(), 1);
+    assert!(running(&screen, second));
+    screen.key("escape");
+    pump(&mut screen, "the second job to stop", |screen| {
+        screen.app.jobs.is_empty()
+    });
+    assert!(screen.app.dialogs.is_empty());
+}
+
+#[test]
 fn a_waiting_job_starts_at_once_when_told_to() {
     let gate = Gate::new();
     let (mut screen, first, second) = queued_pair(plain(), &gate, usb("ext4"));
@@ -449,6 +521,7 @@ fn the_setting_decides_whether_jobs_wait() {
         let gate = Gate::new();
         let (mut screen, first, _) = queued_pair(with(mode), &gate, place);
         pump(&mut screen, "the second job to copy", |screen| {
+            assert!(!screen.app.jobs.iter().any(|job| job.queued), "{mode:?}");
             screen.path("Music/beta.txt").exists()
         });
         assert!(running(&screen, first), "{mode:?}");
@@ -956,7 +1029,7 @@ fn a_replaced_folder_without_its_replacement_comes_back() {
     screen.go(screen.path("Music"));
     assert_eq!(
         screen.toasts(),
-        ["“Album” is missing, a task that replaced it was stopped"]
+        ["“Album” is missing, a task that replaced or renamed it was stopped"]
     );
     screen.click("Restore");
     assert_eq!(text(screen.path("Music/Album/song")), "only copy");

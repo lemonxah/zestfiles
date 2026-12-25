@@ -49,6 +49,10 @@ impl Checks {
         self.place.as_ref().is_some_and(Place::is_slow)
     }
 
+    pub(super) fn is_remote(&self) -> bool {
+        self.place.as_ref().is_some_and(|place| place.remote)
+    }
+
     pub(super) fn leaves_out(&self, metadata: &Metadata) -> bool {
         self.left_out
             .is_some_and(|limit| metadata.is_file() && metadata.len() > limit)

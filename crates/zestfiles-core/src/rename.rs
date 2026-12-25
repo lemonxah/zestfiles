@@ -1,3 +1,4 @@
+use crate::ops::{RENAMED, hidden, hold, name_of};
 use crate::search::pattern_error;
 use crate::undo::Change;
 use crate::{Entry, Error, IoContext, Result, entry};
@@ -14,7 +15,6 @@ use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use unicode_normalization::char::is_combining_mark;
 
@@ -834,14 +834,9 @@ impl Moves {
     }
 
     fn aside(&mut self, from: &Path) -> Result<PathBuf> {
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let moment = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |time| time.as_nanos());
+        let folder = from.parent().unwrap_or(Path::new("/"));
         loop {
-            let number = COUNTER.fetch_add(1, Ordering::Relaxed);
-            let name = format!(".zestfiles-{}-{moment:x}-{number}", std::process::id());
-            let to = from.with_file_name(name);
+            let to = hidden(folder, name_of(from)?, RENAMED);
             match self.direct(from, &to) {
                 Ok(()) => return Ok(to),
                 Err(Error::Exists(_)) => {}
@@ -882,11 +877,9 @@ impl Moves {
                 blocker = sources.get(wanted[index].1.as_path()).copied();
             }
             let (from, to) = &wanted[first];
-            let aside = if blocker == Some(first) {
-                Some(self.aside(from)?)
-            } else {
-                None
-            };
+            let swaps = blocker == Some(first);
+            let _lock = swaps.then(|| hold(from));
+            let aside = if swaps { Some(self.aside(from)?) } else { None };
             for index in chain[1..].iter().rev() {
                 let (from, to) = &wanted[*index];
                 self.rename(from, to)?;
@@ -1810,6 +1803,20 @@ mod tests {
         assert_eq!(first.parent(), Some(root.path()));
         assert_eq!(moves.0.len(), 2);
         assert_eq!(fs::read_to_string(first).unwrap(), "a");
+    }
+
+    #[test]
+    fn an_item_of_a_stopped_renaming_is_brought_back_and_never_removed() {
+        use crate::ops::{leftover, put_back};
+        let root = folder(&["a", "b"]);
+        let mut moves = Moves::default();
+        let aside = moves.aside(&root.path().join("a")).unwrap();
+        moves
+            .direct(&root.path().join("b"), &root.path().join("a"))
+            .unwrap();
+        assert!(leftover(&aside).unwrap().must_return);
+        assert_eq!(put_back(&aside).unwrap(), root.path().join("a (2)"));
+        assert_eq!(contents(&root), pairs(&[("a", "b"), ("a (2)", "a")]));
     }
 
     #[test]

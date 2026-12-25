@@ -350,11 +350,12 @@ impl App {
                 let paths: Vec<PathBuf> = items.iter().map(|item| item.original.clone()).collect();
                 self.forget_icons(&paths);
             }
+            JobSpec::EmptyTrash => self.forget_icons(&done.touched),
             _ => {}
         }
     }
 
-    fn forget_icons(&mut self, deleted: &[PathBuf]) {
+    pub(super) fn forget_icons(&mut self, deleted: &[PathBuf]) {
         let gone: Vec<PathBuf> = deleted
             .iter()
             .filter(|path| {

@@ -166,12 +166,17 @@ pub fn view<'a>(
         Look::Primary
     };
     let leaves = !source.is_dir() && !target.is_dir();
-    let note = if merge {
-        Some("Merge adds to the existing folder. Replace removes the existing folder first.")
+    let loss = if merge {
+        "Merge adds to the existing folder. Replace removes it first, and Undo does not bring it back."
     } else if target.is_dir() {
-        Some("Replace removes the existing folder and everything in it.")
+        "Replace removes the existing folder and everything in it. Undo does not bring it back."
     } else {
-        None
+        "Undo does not bring back what is replaced."
+    };
+    let note = if conflict.own {
+        format!("The existing item was put there by this task. {loss}")
+    } else {
+        loss.into()
     };
 
     let dialog = frame(
@@ -195,11 +200,7 @@ pub fn view<'a>(
         style,
         naming.as_ref().err().map(String::as_str),
     ))
-    .part_maybe(note.map(|note| {
-        kit::small(style, note)
-            .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
-            .into()
-    }))
+    .part(kit::small(style, note).wrapping(iced::widget::text::Wrapping::WordOrGlyph))
     .part_maybe(again.then_some(all))
     .cancel(app)
     .button(app, "Skip", Look::Outlined, resolve(Resolution::Skip));

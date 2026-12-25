@@ -89,6 +89,7 @@ type Flush = Arc<dyn Fn(&File) -> io::Result<()> + Send + Sync>;
 pub struct Drives {
     find: Find,
     sync: Flush,
+    settle: Flush,
 }
 
 impl std::fmt::Debug for Drives {
@@ -113,6 +114,7 @@ impl Drives {
         Self {
             find: Arc::new(find),
             sync: Arc::new(|file| Ok(rustix::fs::syncfs(file)?)),
+            settle: Arc::new(File::sync_all),
         }
     }
 
@@ -124,6 +126,14 @@ impl Drives {
         self
     }
 
+    pub fn settling(
+        mut self,
+        settle: impl Fn(&File) -> io::Result<()> + Send + Sync + 'static,
+    ) -> Self {
+        self.settle = Arc::new(settle);
+        self
+    }
+
     pub fn place(&self, path: &Path) -> Option<Place> {
         (self.find)(path)
     }
@@ -131,6 +141,20 @@ impl Drives {
     pub(crate) fn sync(&self, file: &File) -> io::Result<()> {
         (self.sync)(file)
     }
+
+    pub(crate) fn settle(&self, file: &File) -> io::Result<()> {
+        match (self.settle)(file) {
+            Err(error) if is_not_offered(&error) => Ok(()),
+            result => result,
+        }
+    }
+}
+
+fn is_not_offered(error: &io::Error) -> bool {
+    matches!(
+        error.raw_os_error(),
+        Some(libc::EINVAL | libc::ENOTSUP | libc::ENOSYS)
+    )
 }
 
 struct Mount {
@@ -296,6 +320,20 @@ mod tests {
         assert_eq!(one.disks, ["sda"]);
         assert!(one.rotational && !one.removable && !one.is_slow());
         assert!(!one.is_same(&two) && one.shares_disk(&two));
+    }
+
+    #[test]
+    fn subvolumes_belong_to_one_file_system() {
+        let sys = Sys::new();
+        let find = |device: &str, source: &str| {
+            let table = format!("1 0 {device} / / rw - btrfs {source} rw\n");
+            place(table.as_bytes(), sys.path(), Path::new("/")).unwrap()
+        };
+        let (one, two) = (find("0:41", "/dev/null"), find("0:42", "/dev/null"));
+        assert_eq!(one.id, "1:3");
+        assert!(one.is_same(&two) && one.clones_from(&two));
+        assert!(!one.is_same(&find("0:41", "/dev/zero")));
+        assert_eq!(find("0:41", "nothing").id, "0:41");
     }
 
     #[test]

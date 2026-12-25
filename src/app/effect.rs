@@ -1089,10 +1089,17 @@ fn job(
         }
         JobSpec::Trash(paths) => finish(ops::trash_with(&env.trash, &paths, control, &observer)),
         JobSpec::Delete(paths) => finish(ops::delete(&paths, control, &observer)),
-        JobSpec::EmptyTrash => match env.trash.empty(control) {
-            Ok(_) => empty_done(),
-            Err(error) => failed(error),
-        },
+        JobSpec::EmptyTrash => {
+            let mut gone = Vec::new();
+            let done = match env.trash.empty_into(control, &mut gone) {
+                Ok(_) => empty_done(),
+                Err(error) => failed(error),
+            };
+            JobDone {
+                touched: gone,
+                ..done
+            }
+        }
         JobSpec::Restore(items) => {
             finish(ops::restore_with(&env.trash, &items, control, &observer))
         }
