@@ -35,6 +35,7 @@ pub enum Location {
     Tag(String),
     Archive { file: PathBuf, inside: PathBuf },
     Largest(PathBuf),
+    Duplicates(PathBuf),
 }
 
 impl Location {
@@ -61,7 +62,7 @@ impl Location {
                 .filter(|parent| !parent.as_os_str().is_empty())
                 .map(|parent| Self::Path(parent.to_path_buf())),
             Self::Search { root, .. } => Some(Self::Path(root.clone())),
-            Self::Largest(folder) => Some(Self::Path(folder.clone())),
+            Self::Largest(folder) | Self::Duplicates(folder) => Some(Self::Path(folder.clone())),
             Self::Archive { file, inside } => Some(match inside.parent() {
                 Some(above) => Self::Archive {
                     file: file.clone(),
@@ -87,6 +88,10 @@ impl Location {
                 let folder = Self::Path(folder.clone()).title(home);
                 format!("Largest files in {folder}")
             }
+            Self::Duplicates(folder) => {
+                let folder = Self::Path(folder.clone()).title(home);
+                format!("Duplicate files in {folder}")
+            }
             Self::Archive { file, inside } => {
                 let shown = inside.file_name().map_or(file.as_path(), Path::new);
                 crate::entry::display_name(shown)
@@ -102,14 +107,8 @@ impl Location {
             Self::Network => "network:///".into(),
             Self::Search { root, query } => format!("search:{query} in {}", path_text(root)),
             Self::Tag(name) => format!("tag:{name}"),
-            Self::Largest(folder) => {
-                let text = path_text(folder);
-                if text.trim_end() == text {
-                    format!("largest:{text}")
-                } else {
-                    format!("largest:{}", path_uri(folder))
-                }
-            }
+            Self::Largest(folder) => format!("largest:{}", folder_text(folder)),
+            Self::Duplicates(folder) => format!("duplicates:{}", folder_text(folder)),
             Self::Archive { file, inside } => {
                 path_text(&file.join(inside))
                     .trim_end_matches('/')
@@ -117,6 +116,15 @@ impl Location {
                     + "/"
             }
         }
+    }
+}
+
+fn folder_text(folder: &Path) -> String {
+    let text = path_text(folder);
+    if text.trim_end() == text {
+        text
+    } else {
+        path_uri(folder)
     }
 }
 
@@ -196,6 +204,7 @@ fn special(text: &str, examine: &dyn Fn(PathBuf) -> Input) -> Option<Input> {
     let location = match scheme.as_str() {
         "tag" if !rest.trim().is_empty() => Location::Tag(rest.trim().to_string()),
         "largest" => Location::Largest(written_folder(rest)?),
+        "duplicates" => Location::Duplicates(written_folder(rest)?),
         "trash" if is_root(rest) => Location::Trash,
         "recent" if is_root(rest) => Location::Recent,
         "network" if is_root(rest) => Location::Network,
@@ -617,6 +626,7 @@ mod tests {
             (Location::Network, "network:///"),
             (Location::Tag("to do".into()), "tag:to do"),
             (Location::Largest("/a b".into()), "largest:/a b"),
+            (Location::Duplicates("/a b".into()), "duplicates:/a b"),
             (
                 Location::Search {
                     root: "/usr".into(),
@@ -662,6 +672,7 @@ mod tests {
             let path = fixture.root.join(OsStr::from_bytes(name));
             fs::create_dir(&path).unwrap();
             locations.push(Location::Largest(path.clone()));
+            locations.push(Location::Duplicates(path.clone()));
             locations.push(Location::Path(path));
         }
         for location in locations {

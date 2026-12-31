@@ -168,6 +168,11 @@ fn header<'a>(app: &App, pane: &Pane, map: &Map) -> Element<'a> {
             space::horizontal(),
             busy,
             button(
+                "duplicates",
+                hinted("Find duplicate files", Command::FindDuplicates),
+                SpaceMessage::Duplicates
+            ),
+            button(
                 "view-refresh",
                 hinted("Count again", Command::Reload),
                 SpaceMessage::Again

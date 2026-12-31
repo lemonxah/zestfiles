@@ -229,6 +229,24 @@ pub struct Arrangement {
     pub groups: Vec<Group>,
 }
 
+impl Arrangement {
+    pub fn keeping(mut self, mut wanted: impl FnMut(usize) -> bool) -> Self {
+        let kept: Vec<bool> = self.order.iter().map(|index| wanted(*index)).collect();
+        if kept.iter().all(|kept| *kept) {
+            return self;
+        }
+        let before = |end: usize| kept[..end].iter().filter(|kept| **kept).count();
+        for group in &mut self.groups {
+            group.range = before(group.range.start)..before(group.range.end);
+        }
+        self.groups.retain(|group| !group.range.is_empty());
+        let mut place = kept.iter();
+        self.order
+            .retain(|_| place.next().copied().unwrap_or_default());
+        self
+    }
+}
+
 pub fn fold(text: &str, case_sensitive: bool) -> String {
     if text.is_ascii() {
         return if case_sensitive {

@@ -47,6 +47,9 @@ fn leaves_the_files_alone(command: Command) -> bool {
             | Command::NewWindow
             | Command::CloseWindow
             | Command::SplitView
+            | Command::CompareSides
+            | Command::CopyMissingLeft
+            | Command::CopyMissingRight
             | Command::OtherPane
             | Command::MoveSplitLeft
             | Command::MoveSplitRight
@@ -63,6 +66,8 @@ fn leaves_the_files_alone(command: Command) -> bool {
             | Command::DetailsView
             | Command::DiskUsage
             | Command::LargestFiles
+            | Command::FindDuplicates
+            | Command::OlderVersions
             | Command::ZoomIn
             | Command::ZoomOut
             | Command::ZoomReset

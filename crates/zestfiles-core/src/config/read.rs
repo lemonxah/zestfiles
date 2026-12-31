@@ -493,6 +493,7 @@ fn behaviour(behaviour: &mut Behaviour) -> impl FnOnce(&mut Fields) {
         fields.read("single-click", &mut behaviour.single_click, flag);
         fields.read("confirm-trash", &mut behaviour.confirm_trash, flag);
         fields.read("confirm-delete", &mut behaviour.confirm_delete, flag);
+        fields.read("trash-replaced", &mut behaviour.trash_replaced, flag);
         fields.read("executables", &mut behaviour.executables, choice);
         fields.read("archives", &mut behaviour.archives, choice);
         fields.read("terminal", &mut behaviour.terminal, text);
@@ -551,6 +552,7 @@ fn view(view: &mut View) -> impl FnOnce(&mut Fields) {
             whole(0..=i64::MAX as u64),
         );
         fields.read("folder-previews", &mut view.folder_previews, flag);
+        fields.read("format-markdown", &mut view.format_markdown, flag);
         fields.read("git-status", &mut view.git_status, flag);
         let mut counts = true;
         fields.read("folder-counts", &mut counts, flag);

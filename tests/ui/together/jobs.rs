@@ -412,6 +412,7 @@ fn a_failed_task_keeps_the_file_chooser_open() {
         archive,
         destination: Destination::Here,
         password: None,
+        trash: false,
     });
     pump(&mut screen, "the failure", |screen| {
         screen.app.jobs.len() == 1
@@ -439,6 +440,7 @@ fn extract_locked(screen: &mut Screen) {
         archive,
         destination: Destination::Folder(screen.path("Documents")),
         password: None,
+        trash: false,
     });
     pump(screen, "the password", |screen| asks_password(screen));
 }

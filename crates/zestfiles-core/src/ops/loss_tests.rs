@@ -677,3 +677,85 @@ fn a_random_task_loses_only_what_was_replaced() {
         random_task(seed);
     }
 }
+
+#[test]
+fn missing_files_go_into_the_folders_they_belong_to() {
+    let place = tempdir().unwrap();
+    let at = |path: &str| place.path().join(path);
+    let write = |path: &str, text: &str, age: u64| {
+        fs::create_dir_all(at(path).parent().unwrap()).unwrap();
+        fs::write(at(path), text).unwrap();
+        let time = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
+        let file = fs::File::options().write(true).open(at(path)).unwrap();
+        file.set_modified(time).unwrap();
+    };
+    write("left/name.txt", "top", 10);
+    write("left/deep/name.txt", "deep", 10);
+    write("left/deep/new/inner.txt", "inner", 10);
+    write("left/newer.txt", "newer", 10);
+    write("right/newer.txt", "old", 900);
+    write("left/older.txt", "old", 900);
+    write("right/older.txt", "newer", 10);
+    fs::create_dir_all(at("right/deep")).unwrap();
+    let items: Vec<Missing> = [
+        ("left/name.txt", "right"),
+        ("left/deep/name.txt", "right/deep"),
+        ("left/deep/new", "right/deep"),
+        ("left/newer.txt", "right"),
+        ("left/older.txt", "right"),
+    ]
+    .iter()
+    .map(|(source, folder)| Missing {
+        source: at(source),
+        folder: at(folder),
+    })
+    .collect();
+    let script = Script::default();
+    let outcome = fill_in(
+        &Drives::none(),
+        None,
+        &items,
+        &at("right"),
+        true,
+        &Control::new(),
+        &script,
+    )
+    .unwrap();
+    let text = |path: &str| fs::read_to_string(at(path)).unwrap();
+    assert_eq!(text("right/name.txt"), "top");
+    assert_eq!(text("right/deep/name.txt"), "deep");
+    assert_eq!(text("right/deep/new/inner.txt"), "inner");
+    assert_eq!(text("right/newer.txt"), "newer");
+    assert_eq!(text("right/older.txt"), "newer");
+    assert!(script.failures.borrow().is_empty());
+    assert!(outcome.failed.is_empty() && !outcome.cancelled);
+}
+
+#[test]
+fn a_file_that_appeared_meanwhile_is_replaced_only_after_a_question() {
+    let place = tempdir().unwrap();
+    let at = |path: &str| place.path().join(path);
+    fs::create_dir_all(at("left")).unwrap();
+    fs::create_dir_all(at("right")).unwrap();
+    fs::write(at("left/a"), "left").unwrap();
+    fs::write(at("right/a"), "right").unwrap();
+    let items = [Missing {
+        source: at("left/a"),
+        folder: at("right"),
+    }];
+    let script = Script::deciding(|_, _| (Resolution::Skip, false));
+    let control = Control::new();
+    let right = at("right");
+    fill_in(
+        &Drives::none(),
+        None,
+        &items,
+        &right,
+        false,
+        &control,
+        &script,
+    )
+    .unwrap();
+    assert_eq!(script.conflicts.borrow().len(), 1);
+    assert_eq!(fs::read_to_string(at("right/a")).unwrap(), "right");
+}

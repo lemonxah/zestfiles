@@ -166,12 +166,23 @@ pub fn view<'a>(
         Look::Primary
     };
     let leaves = !source.is_dir() && !target.is_dir();
-    let loss = if merge {
-        "Merge adds to the existing folder. Replace removes it first, and Undo does not bring it back."
-    } else if target.is_dir() {
-        "Replace removes the existing folder and everything in it. Undo does not bring it back."
-    } else {
-        "Undo does not bring back what is replaced."
+    let loss = match (merge, target.is_dir(), conflict.kept) {
+        (true, _, true) => {
+            "Merge adds to the existing folder. Replace moves it to the trash, and Undo brings it back."
+        }
+        (true, _, false) => {
+            "Merge adds to the existing folder. Replace removes it first, and Undo does not bring it back."
+        }
+        (false, true, true) => {
+            "Replace moves the existing folder and everything in it to the trash. Undo brings it back."
+        }
+        (false, true, false) => {
+            "Replace removes the existing folder and everything in it. Undo does not bring it back."
+        }
+        (false, false, true) => {
+            "Replace moves the existing item to the trash. Undo brings it back."
+        }
+        (false, false, false) => "Undo does not bring back what is replaced.",
     };
     let note = if conflict.own {
         format!("The existing item was put there by this task. {loss}")

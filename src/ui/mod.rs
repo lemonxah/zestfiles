@@ -3,9 +3,12 @@ pub mod area;
 mod choice;
 pub mod chooser;
 pub mod clean;
+pub mod compare;
 pub mod dialogs;
+pub mod document;
 pub mod drag;
 pub mod dropdown;
+pub mod duplicates;
 pub mod files;
 pub mod fit;
 pub mod focus;
@@ -184,10 +187,15 @@ fn panes(app: &App) -> Element<'_> {
         ),
         None => (nothing(), nothing()),
     };
-    row![first, edge, second]
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+    column![
+        compare::bar(app, tab, width),
+        row![first, edge, second]
+            .width(Length::Fill)
+            .height(Length::Fill)
+    ]
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .into()
 }
 
 fn pane<'a>(app: &'a App, pane: &'a Pane, marked: bool, width: Length, room: Size) -> Element<'a> {
@@ -203,11 +211,16 @@ fn pane<'a>(app: &'a App, pane: &'a Pane, marked: bool, width: Length, room: Siz
             .height(if app.tab().panes.len() > 1 { 2.0 } else { 0.0 })
             .style(move |_| filled(accent)),
         area::search(app, pane, searchbar::view(app, pane)),
-        container(space::view(app, pane, files::view(app, pane), room))
-            .id(ids::zone(&DropZone::Pane(pane.id)))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .clip(true),
+        container(duplicates::view(
+            app,
+            pane,
+            space::view(app, pane, files::view(app, pane), room),
+            room
+        ))
+        .id(ids::zone(&DropZone::Pane(pane.id)))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .clip(true),
     ]
     .width(width)
     .height(Length::Fill)

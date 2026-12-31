@@ -1,7 +1,7 @@
 use crate::network::Reach;
 use crate::properties::is_virtual;
 use crate::theme::Rgba;
-use crate::{Control, Entry, Error, IoContext, Progress, Result, entry};
+use crate::{Control, Entry, Error, IoContext, Progress, Result, entry, undo};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::fs;
@@ -220,7 +220,7 @@ fn name_of(part: &[u8]) -> String {
     String::from_utf8_lossy(part).trim().to_string()
 }
 
-fn split(value: &[u8]) -> Vec<String> {
+pub fn split(value: &[u8]) -> Vec<String> {
     let mut tags: Vec<String> = Vec::new();
     for part in value.split(|byte| *byte == b',') {
         let tag = name_of(part);
@@ -337,12 +337,36 @@ impl Change {
     }
 }
 
-pub fn change(path: &Path, change: &Change) -> Result<bool> {
+fn alter(path: &Path, change: &Change) -> Result<Option<undo::Change>> {
+    let old = load(path)?;
+    let Some(new) = change.apply(&old) else {
+        return Ok(None);
+    };
+    store(path, &new)?;
+    Ok(Some(undo::Change::Tagged {
+        path: path.to_path_buf(),
+        old,
+        new,
+    }))
+}
+
+pub fn change(path: &Path, change: &Change) -> Result<Option<undo::Change>> {
     change.check()?;
-    match change.apply(&load(path)?) {
-        Some(value) => store(path, &value).map(|()| true),
-        None => Ok(false),
+    alter(path, change)
+}
+
+pub(crate) fn exchange(path: &Path, expected: &[u8], wanted: &[u8]) -> Result<()> {
+    let current = load(path)?;
+    if current == wanted {
+        return Ok(());
     }
+    if current != expected {
+        return Err(Error::Invalid(format!(
+            "The tags of {} have been changed since",
+            path.display()
+        )));
+    }
+    store(path, wanted)
 }
 
 fn walk(
@@ -406,7 +430,7 @@ pub fn find(root: &Path, skip: &[PathBuf], tag: &str, control: &Control) -> Resu
 
 #[derive(Debug, Default)]
 pub struct Changed {
-    pub paths: Vec<PathBuf>,
+    pub changes: Vec<undo::Change>,
     pub failed: Vec<(PathBuf, Error)>,
     pub cancelled: bool,
 }
@@ -427,22 +451,16 @@ pub fn change_everywhere(
         {
             folder = parent.to_path_buf();
             report(&Progress {
-                done_items: changed.paths.len() as u64,
+                done_items: changed.changes.len() as u64,
                 current: folder.to_string_lossy().into_owned(),
                 ..Progress::default()
             });
         }
-        let Ok(value) = load(path) else {
-            return;
-        };
-        let Some(value) = change.apply(&value) else {
-            return;
-        };
-        if changed.failed.iter().any(|(known, _)| known == path) {
+        if load(path).is_err() || changed.failed.iter().any(|(known, _)| known == path) {
             return;
         }
-        match store(path, &value) {
-            Ok(()) => changed.paths.push(path.to_path_buf()),
+        match alter(path, change) {
+            Ok(done) => changed.changes.extend(done),
             Err(error) => changed.failed.push((path.to_path_buf(), error)),
         }
     };
@@ -488,6 +506,17 @@ mod tests {
         xattr::set_deref(path, ATTRIBUTE, value.as_ref()).unwrap();
     }
 
+    fn paths(changed: &Changed) -> Vec<PathBuf> {
+        changed
+            .changes
+            .iter()
+            .filter_map(|change| match change {
+                undo::Change::Tagged { path, .. } => Some(path.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     fn stored(path: &Path) -> Option<Vec<u8>> {
         xattr::get_deref(path, ATTRIBUTE).unwrap()
     }
@@ -522,8 +551,8 @@ mod tests {
         let path = file(&folder, "a");
         assert!(read(&path).is_empty());
         for name in ["red", " to do ", "größe", "日本", "a/b", "-x"] {
-            assert!(change(&path, &add(name)).unwrap());
-            assert!(!change(&path, &add(name)).unwrap());
+            assert!(change(&path, &add(name)).unwrap().is_some());
+            assert!(change(&path, &add(name)).unwrap().is_none());
         }
         assert_eq!(
             stored(&path).unwrap(),
@@ -532,10 +561,10 @@ mod tests {
         assert_eq!(read(&path), ["red", "to do", "größe", "日本", "a/b", "-x"]);
         assert_eq!(fs::read(&path).unwrap(), b"content");
         for name in read(&path) {
-            assert!(change(&path, &remove(&name)).unwrap());
+            assert!(change(&path, &remove(&name)).unwrap().is_some());
         }
         assert_eq!(stored(&path), None);
-        assert!(!change(&path, &remove("red")).unwrap());
+        assert!(change(&path, &remove("red")).unwrap().is_none());
     }
 
     #[test]
@@ -669,7 +698,7 @@ mod tests {
             change(path, &add("red")).unwrap_err().to_string(),
             "/proc/self/comm: this file system does not support tags"
         );
-        assert!(!change(path, &remove("red")).unwrap());
+        assert!(change(path, &remove("red")).unwrap().is_none());
     }
 
     #[test]
@@ -688,7 +717,7 @@ mod tests {
         put(&unknown, "old");
         let reports = std::cell::Cell::new(0);
         let run = |change: &Change| {
-            let mut changed = change_everywhere(
+            let changed = change_everywhere(
                 folder.path(),
                 std::slice::from_ref(&known),
                 change,
@@ -697,8 +726,9 @@ mod tests {
             )
             .unwrap();
             assert!(changed.failed.is_empty() && !changed.cancelled);
-            changed.paths.sort();
-            changed.paths
+            let mut paths = paths(&changed);
+            paths.sort();
+            paths
         };
         let mut all = vec![deep.clone(), near.clone(), known.clone()];
         all.sort();
@@ -716,8 +746,39 @@ mod tests {
         control.cancel();
         let changed =
             change_everywhere(folder.path(), &[], &remove("Old"), &control, &|_| {}).unwrap();
-        assert!(changed.cancelled && changed.paths.is_empty());
+        assert!(changed.cancelled && changed.changes.is_empty());
         assert_eq!(read(&other), ["older", "Old"]);
+    }
+
+    #[test]
+    fn changes_can_be_undone_and_done_again() {
+        let Some(folder) = supported() else { return };
+        let (one, two) = (file(&folder, "one"), file(&folder, "two"));
+        put(&one, b"\xff, a ,red");
+        put(&two, "red");
+        let control = Control::default();
+        let changed = change_everywhere(folder.path(), &[], &remove("red"), &control, &|_| {});
+        let record = undo::Record {
+            label: "remove".into(),
+            changes: changed.unwrap().changes,
+        };
+        assert_eq!(record.changes.len(), 2);
+        let undone = undo::undo(record, &control).unwrap();
+        assert!(undone.failed.is_empty());
+        assert_eq!(stored(&one).unwrap(), b"\xff, a ,red");
+        assert_eq!(stored(&two).unwrap(), b"red");
+        put(&one, "other");
+        let redone = undo::redo(undone.record, &control).unwrap();
+        assert_eq!(
+            redone.failed,
+            [format!(
+                "The tags of {} have been changed since",
+                one.display()
+            )]
+        );
+        assert_eq!(stored(&one).unwrap(), b"other");
+        assert_eq!(stored(&two), None);
+        assert_eq!(redone.touched, [two]);
     }
 
     #[test]
@@ -739,7 +800,7 @@ mod tests {
             &|_| {},
         )
         .unwrap();
-        assert_eq!(changed.paths, [open]);
+        assert_eq!(paths(&changed), [open]);
         assert_eq!(changed.failed.len(), 1);
         assert_eq!(changed.failed[0].0, locked);
         assert_eq!(read(&locked), ["red"]);

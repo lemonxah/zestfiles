@@ -189,6 +189,15 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a> {
                     view.folder_previews,
                     |config, on| config.view.folder_previews = on,
                 ),
+                page.toggle(
+                    text(
+                        "view.format-markdown",
+                        "Format Markdown files in the preview",
+                        "Otherwise the preview shows their source"
+                    ),
+                    view.format_markdown,
+                    |config, on| config.view.format_markdown = on,
+                ),
                 limit(page),
             ],
         ),

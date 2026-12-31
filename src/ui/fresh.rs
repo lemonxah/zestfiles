@@ -8,12 +8,22 @@ use iced::{Event, Length, Rectangle, Size, Vector};
 pub fn fresh<'a>(key: u64, content: impl Into<Element<'a>>) -> Element<'a> {
     Element::new(Fresh {
         key,
+        text: None,
+        content: content.into(),
+    })
+}
+
+pub fn told<'a>(text: String, content: impl Into<Element<'a>>) -> Element<'a> {
+    Element::new(Fresh {
+        key: 0,
+        text: Some(text),
         content: content.into(),
     })
 }
 
 struct Fresh<'a> {
     key: u64,
+    text: Option<String>,
     content: Element<'a>,
 }
 
@@ -125,6 +135,9 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Fresh<'_> {
         renderer: &iced::Renderer,
         operation: &mut dyn Operation,
     ) {
+        if let Some(text) = &self.text {
+            operation.text(None, layout.bounds(), text);
+        }
         self.content
             .as_widget_mut()
             .operate(&mut tree.children[0], layout, renderer, operation);

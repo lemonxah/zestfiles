@@ -2,7 +2,7 @@ pub(crate) mod disks;
 mod documents;
 mod form;
 mod index;
-mod office;
+pub(crate) mod office;
 #[cfg(test)]
 #[path = "search/tests.rs"]
 mod parts;

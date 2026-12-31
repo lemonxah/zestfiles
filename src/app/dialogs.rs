@@ -22,7 +22,7 @@ use zestfiles_core::nav::Location;
 use zestfiles_core::network::{Credentials, Server};
 use zestfiles_core::ops::{Conflict, Decision, OnFailure, Resolution};
 
-const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+pub(super) const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
 impl App {
     fn dismiss(&mut self) {
@@ -38,7 +38,12 @@ impl App {
                 self.answer(job, Answer::Recovery(OnFailure::Cancel));
             }
             Some(Dialog::Question(asking)) => self.reply_to(asking.job, asking.escape(), true),
-            Some(Dialog::Properties(_) | Dialog::Connect(_) | Dialog::BulkRename(_)) => {
+            Some(
+                Dialog::Properties(_)
+                | Dialog::Versions(_)
+                | Dialog::Connect(_)
+                | Dialog::BulkRename(_),
+            ) => {
                 self.dialog_control.cancel();
             }
             Some(Dialog::Confirm(Confirm::Overwrite(_))) => self.select_name(),
@@ -434,8 +439,13 @@ impl App {
                 }
                 return;
             }
+            DialogMessage::Versions(message) => {
+                self.versions_message(message);
+                return;
+            }
             DialogMessage::Step(by) => {
                 self.step_app(by);
+                self.step_version(by);
                 return;
             }
             DialogMessage::ComputeChecksums => {
@@ -875,11 +885,13 @@ impl App {
                     PasswordFor::Extract {
                         archive,
                         destination,
+                        trash,
                     } => {
                         self.dialogs.pop();
                         self.start_job(JobSpec::Extract {
                             archive,
                             destination,
+                            trash,
                             password: Some(password.password),
                         });
                     }
@@ -928,6 +940,7 @@ impl App {
                     });
                 }
             }
+            Dialog::Versions(versions) => self.restore_version(&versions),
             Dialog::ChangeIcon(_) => {}
             Dialog::WebDrop(state) => self.save_dropped(state.curl.is_some()),
             Dialog::Executable(_) => {
@@ -1171,11 +1184,13 @@ impl App {
                 job.paused = true;
                 job.control.pause();
                 job.reset_speed();
+                self.effects.push(Effect::RefreshTurns);
             }
             JobMessage::Resume => {
                 job.paused = false;
                 job.control.resume();
                 job.reset_speed();
+                self.effects.push(Effect::RefreshTurns);
             }
             JobMessage::Cancel => {
                 job.control.cancel();

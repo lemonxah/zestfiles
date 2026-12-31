@@ -6,8 +6,9 @@ mod trashing;
 use super::files::{self, Method, OLD, PART, Part, explain, explain_new, found, lstat};
 use super::names::{self, exists, hidden, label, name_of};
 use super::windows;
-use super::{Conflict, Decision, Observer, OnFailure, Outcome, Resolution, Transfer};
+use super::{Conflict, Decision, Missing, Observer, OnFailure, Outcome, Resolution, Transfer};
 use crate::drives::Drives;
+use crate::trash::Trash;
 use crate::undo::Change;
 use crate::{Control, Error, IoContext, Progress, Result, entry};
 use checks::{Checks, Naming, forbidden};
@@ -154,6 +155,7 @@ pub(crate) struct Engine<'a> {
     links: HashMap<(u64, u64), PathBuf>,
     building: Option<(u64, u64)>,
     drives: Drives,
+    trash: Option<Trash>,
     checks: Checks,
     resume: Resume,
     pub(crate) outcome: Outcome,
@@ -188,6 +190,7 @@ impl<'a> Engine<'a> {
             links: HashMap::new(),
             building: None,
             drives: Drives::none(),
+            trash: None,
             checks: Checks::default(),
             resume: Resume::default(),
             outcome: Outcome::default(),
@@ -196,6 +199,11 @@ impl<'a> Engine<'a> {
 
     pub(crate) fn on(mut self, drives: &Drives) -> Self {
         self.drives = drives.clone();
+        self
+    }
+
+    pub(crate) fn keeping(mut self, trash: Option<&Trash>) -> Self {
+        self.trash = trash.cloned();
         self
     }
 
@@ -416,6 +424,28 @@ impl<'a> Engine<'a> {
             |engine, source| engine.place(source, folder, false, true).map(drop),
         )?;
         self.finish_writing(folder);
+        Ok(())
+    }
+
+    pub(super) fn fill_in(&mut self, items: &[Missing], root: &Path, newer: bool) -> Result<()> {
+        let folders: HashMap<&Path, &Path> = items
+            .iter()
+            .map(|item| (item.source.as_path(), item.folder.as_path()))
+            .collect();
+        let sources: Vec<PathBuf> = items.iter().map(|item| item.source.clone()).collect();
+        let folder = |source: &Path| folders.get(source).copied().unwrap_or(root);
+        self.remote = files::is_remote(root, false);
+        self.sources.clone_from(&sources);
+        if newer {
+            self.rules.files = Some(Resolution::OverwriteOlder);
+        }
+        self.aim(root);
+        self.run(
+            &sources,
+            |engine, source| engine.weigh_transfer(source, folder(source)),
+            |engine, source| engine.place(source, folder(source), false, true).map(drop),
+        )?;
+        self.finish_writing(root);
         Ok(())
     }
 
@@ -667,6 +697,7 @@ impl<'a> Engine<'a> {
             target: entry::read(target)?,
             suggested_name: name.to_string_lossy().into_owned(),
             own,
+            kept: self.keeps(target),
         };
         let decision = self.observer.conflict(&conflict);
         self.control.check()?;
@@ -765,7 +796,7 @@ impl<'a> Engine<'a> {
                 Ok(false)
             }
             Transfer::Move => {
-                if self.renames {
+                if self.renames && self.may_rename(source, target, replace) {
                     match self.install(source, target, replace) {
                         Ok(()) => {
                             self.outcome.changes.push(Change::Moved {
@@ -882,13 +913,15 @@ impl<'a> Engine<'a> {
             )));
         }
         let new = lstat(fresh).at(fresh)?;
-        if !new.is_dir() && !old.is_dir() {
-            let result = if files::same_file(&new, &old) {
-                fs::remove_file(fresh)
-            } else {
-                fs::rename(fresh, target)
-            };
-            return result.map_err(|error| explain(fresh, error));
+        let leaves = !new.is_dir() && !old.is_dir();
+        if leaves && files::same_file(&new, &old) {
+            return fs::remove_file(fresh).map_err(|error| explain(fresh, error));
+        }
+        if self.install_over_trashed(fresh, target)? {
+            return Ok(());
+        }
+        if leaves {
+            return fs::rename(fresh, target).map_err(|error| explain(fresh, error));
         }
         let folder = target.parent().unwrap_or(Path::new("/"));
         let aside = hidden(folder, name_of(target)?, OLD);

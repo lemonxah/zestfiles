@@ -198,6 +198,18 @@ fn a_tag_goes_on_all_selected_files_and_off_again() {
     assert_eq!(stored(&alpha).unwrap(), b"\xff, a b ");
     assert_eq!(text(&beta), "x");
     assert_eq!(screen.toasts(), [""; 0]);
+    screen.key("ctrl+z");
+    screen.wait("the tag to come back", |app| app.jobs.is_empty());
+    assert_eq!(stored(&alpha).unwrap(), b"\xff, a b ,red");
+    assert_eq!(text(&beta), "x,red");
+    assert_eq!(screen.app.pane().tags[&beta], ["x", "red"]);
+    screen.key("ctrl+z");
+    screen.wait("the first tags", |app| app.jobs.is_empty());
+    assert_eq!(text(&beta), "x");
+    assert_eq!(screen.app.pane().tags[&beta], ["x"]);
+    screen.command(Command::Redo);
+    screen.wait("the tag again", |app| app.jobs.is_empty());
+    assert_eq!(text(&beta), "x,red");
 }
 
 #[test]
@@ -389,6 +401,10 @@ fn a_removed_tag_stays_on_the_files_unless_chosen() {
     assert_eq!(stored(&screen.path("Documents/letter.txt")), None);
     assert_eq!(text(&screen.path("alpha.txt")), "to do,x");
     assert_eq!(screen.toasts(), ["“Red” was removed from 1 item"]);
+    screen.key("ctrl+z");
+    screen.wait("the tag to come back", |app| app.jobs.is_empty());
+    assert_eq!(text(&screen.path("Documents/letter.txt")), "red");
+    assert_eq!(names(&screen.app), [""; 0]);
     assert_eq!(in_file(&screen), Tags(Vec::new()));
     screen.click("New tag");
     screen.write("first");
@@ -465,6 +481,9 @@ fn a_list_of_tagged_files_follows_the_menu() {
     screen.choose("Red");
     assert_eq!(screen.names(), ["beta.txt"]);
     assert_eq!(text(&screen.path("alpha.txt")), "to do");
+    screen.key("ctrl+z");
+    screen.wait("the file to come back", |app| app.jobs.is_empty());
+    assert_eq!(screen.names(), ["alpha.txt", "beta.txt"]);
 }
 
 #[test]

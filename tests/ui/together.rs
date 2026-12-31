@@ -1458,6 +1458,7 @@ fn a_new_name_that_is_listed_before_the_answer_keeps_the_field_and_the_levels() 
         trashed: Vec::new(),
         usage: None,
         writable: true,
+        snapshots: false,
     };
     let gone = PaneMessage::Branched {
         generation,

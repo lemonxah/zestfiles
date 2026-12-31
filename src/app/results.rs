@@ -51,6 +51,7 @@ pub(super) fn mentioned(changes: &[Change]) -> (HashSet<PathBuf>, Vec<(PathBuf, 
             Change::Created(path)
             | Change::Mode { path, .. }
             | Change::Group { path, .. }
+            | Change::Tagged { path, .. }
             | Change::Made { path, .. }
             | Change::Removed { path, .. } => {
                 paths.insert(path.clone());
@@ -83,7 +84,10 @@ impl Pane {
         if self.is_asking()
             || matches!(
                 self.location(),
-                Location::Recent | Location::Tag(_) | Location::Largest(_)
+                Location::Recent
+                    | Location::Tag(_)
+                    | Location::Largest(_)
+                    | Location::Duplicates(_)
             )
         {
             for entry in &self.entries {
@@ -115,6 +119,7 @@ impl App {
             return;
         }
         let moves = Moves::new(&moves);
+        self.duplicates_moved(&moves);
         for id in self.searching_panes() {
             let Some(pane) = self.find_pane_mut(id) else {
                 continue;

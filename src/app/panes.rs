@@ -37,6 +37,11 @@ impl App {
             self.load_largest(id);
             return;
         }
+        if pane.is_duplicates() {
+            pane.tree.listing(false);
+            self.load_duplicates(id);
+            return;
+        }
         let effect = match &mut pane.search {
             Some(search) if search.is_asking() => {
                 let Some(area) = area else {
@@ -122,6 +127,7 @@ impl App {
             pane.trashed.clear();
             pane.usage = None;
             pane.writable = false;
+            pane.snapshots = false;
             pane.administrator &= pane.folder().is_some();
             pane.read_only.clear();
             pane.granted.clear();
@@ -133,6 +139,7 @@ impl App {
             if let Some(map) = &mut pane.map {
                 map.hovered = None;
             }
+            pane.leave_duplicates();
             pane.apply_view(&session, &config);
             pane.select_later(select.into_iter().collect());
         }
@@ -140,6 +147,7 @@ impl App {
         self.scroll_stale = true;
         self.sidebar.followed = None;
         self.load(id);
+        self.follow_comparison(id);
         self.session_stale =
             self.config.behaviour.start_in == zestfiles_core::config::StartIn::LastSession;
     }
@@ -212,6 +220,7 @@ impl App {
     pub fn reload_showing(&mut self, folders: &[PathBuf], select: &[PathBuf]) {
         self.touch_sizes(folders);
         self.touch_maps(folders);
+        self.touch_comparisons(folders);
         self.inside.touch(folders);
         let current = self.pane().id;
         let affected: Vec<PaneId> = self
@@ -419,6 +428,7 @@ impl App {
                             .collect();
                         pane.usage = listing.usage;
                         pane.writable = listing.writable;
+                        pane.snapshots = listing.snapshots;
                         pane.lines.clear();
                         if first {
                             self.check_administrator(id);
@@ -851,6 +861,8 @@ impl App {
     pub fn reload_all(&mut self) {
         self.renew_sizes();
         self.survey_again();
+        self.search_duplicates_again();
+        self.renew_comparisons(false);
         self.inside.renew();
         let panes: Vec<PaneId> = self.tab().panes.iter().map(|pane| pane.id).collect();
         for id in panes {

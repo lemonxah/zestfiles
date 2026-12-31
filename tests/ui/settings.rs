@@ -206,6 +206,7 @@ fn fields(config: &Config) -> Vec<(String, String)> {
             single_click,
             confirm_trash,
             confirm_delete,
+            trash_replaced,
             executables,
             archives,
             terminal,
@@ -227,7 +228,7 @@ fn fields(config: &Config) -> Vec<(String, String)> {
     fields!(list, "view.", &config.view, View {
         mode, show_hidden, group, icon_size, compact_icon_size, details_icon_size, columns,
         trash_columns, thumbnails, remote_thumbnails, thumbnail_limit_mb, folder_previews,
-        git_status, folder_sizes, date_style, units, show_extensions; sort
+        format_markdown, git_status, folder_sizes, date_style, units, show_extensions; sort
     });
     fields!(
         list,
@@ -329,6 +330,7 @@ const CONTROLS: &[(PreferencesPage, &str, Use)] = &[
     (PreferencesPage::View, "view.thumbnails", toggle),
     (PreferencesPage::View, "view.remote-thumbnails", toggle),
     (PreferencesPage::View, "view.folder-previews", toggle),
+    (PreferencesPage::View, "view.format-markdown", toggle),
     (PreferencesPage::View, "view.thumbnail-limit-mb", second),
     (PreferencesPage::View, "view.columns", |screen, name| {
         click(screen, &format!("{name}:Owner:on"));
@@ -403,6 +405,11 @@ const CONTROLS: &[(PreferencesPage, &str, Use)] = &[
     (
         PreferencesPage::Behaviour,
         "behaviour.confirm-delete",
+        toggle,
+    ),
+    (
+        PreferencesPage::Behaviour,
+        "behaviour.trash-replaced",
         toggle,
     ),
     (PreferencesPage::Behaviour, "behaviour.trash-days", second),

@@ -1,6 +1,6 @@
 use super::closing::WAITING;
 use super::dialog::{ChooseFor, Dialog, Password, PasswordFor};
-use super::effect::{Effect, Env, JobSpec, empty_done, failed};
+use super::effect::{Effect, Env, JobSpec, empty_done, failed, panel_picture};
 use super::jobs::Job;
 use super::lookups::{Lookup, Next, Opened, Origin};
 use super::menu::MenuEntry;
@@ -21,6 +21,7 @@ use zestfiles_core::ops::{
 use zestfiles_core::preview::{self, Content, Preview};
 use zestfiles_core::properties::Totals;
 use zestfiles_core::thumbs::{self, Thumbnailer};
+use zestfiles_core::trash::Trash;
 use zestfiles_core::view::natural_cmp;
 use zestfiles_core::{Control, Entry, Error, Progress};
 
@@ -92,6 +93,7 @@ pub(super) fn unpack(
     purpose: &Purpose,
     control: &Control,
     observer: &dyn Observer,
+    replaced: Option<&Trash>,
     env: &Env,
 ) -> JobDone {
     let reasons = |skipped: Vec<archive::Skipped>| {
@@ -102,6 +104,7 @@ pub(super) fn unpack(
     if let Purpose::Folder(folder) = purpose {
         let task = archive::Task {
             drives: &env.drives,
+            replaced,
             control,
             observer,
         };
@@ -135,6 +138,7 @@ pub(super) fn unpack(
     );
     let task = archive::Task {
         drives: &env.drives,
+        replaced: None,
         control,
         observer: &Cached {
             inner: observer,
@@ -288,16 +292,12 @@ pub(super) fn show_preview(
         }
     };
     show(preview::load(&item.entry, control).unwrap_or_else(|error| note(error.to_string())));
-    let bytes = picture
-        .and_then(|size| item.thumbnailer.create(&item.entry, size, control).ok())
-        .and_then(|file| std::fs::read(file).ok());
-    if let Some(bytes) = bytes
+    let picture =
+        picture.and_then(|size| panel_picture(&item.entry, size, control, &item.thumbnailer));
+    if let Some(picture) = picture
         && !control.is_cancelled()
     {
-        loaded(Loaded::PreviewPicture(
-            entry.path.clone(),
-            iced::widget::image::Handle::from_bytes(bytes),
-        ));
+        loaded(Loaded::PreviewPicture(entry.path.clone(), picture));
     }
     true
 }
@@ -841,6 +841,15 @@ impl App {
             Command::ExtractHere => self.extract(vec![file], &Destination::Here),
             Command::ExtractToFolder => self.extract(vec![file], &Destination::OwnFolder),
             Command::ExtractTo => self.choose_folder(ChooseFor::Extract(vec![file])),
+            Command::ExtractAndTrash if !selected.is_empty() => self.toast(
+                ToastKind::Error,
+                "Clear the selection to extract everything and move the archive to the trash",
+            ),
+            Command::ExtractAndTrash if beside.is_none() || self.is_nested(&file) => self.toast(
+                ToastKind::Error,
+                "This archive cannot be moved to the trash from here",
+            ),
+            Command::ExtractAndTrash => self.extract_and_trash(vec![file]),
             _ => return false,
         }
         true
@@ -880,6 +889,11 @@ impl App {
                 .when(beside),
             self.entry_as(Command::ExtractToFolder, &own).when(beside),
             self.entry_as(Command::ExtractTo, "Extract all to…"),
+            self.entry_as(
+                Command::ExtractAndTrash,
+                "Extract all here and trash the archive",
+            )
+            .when(beside),
         ]
     }
 

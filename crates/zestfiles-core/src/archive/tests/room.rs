@@ -101,6 +101,7 @@ impl World {
     ) -> Result<Report> {
         let task = Task {
             drives,
+            replaced: None,
             control: &Control::default(),
             observer,
         };
@@ -188,6 +189,7 @@ fn chosen_items_are_counted_alone() {
     let take = |free: u64, asked: &Asked| {
         let task = Task {
             drives: &drives(place("ext4", free)),
+            replaced: None,
             control: &Control::default(),
             observer: asked,
         };
@@ -215,6 +217,7 @@ fn files_that_fat_cannot_hold_are_named_before_extracting() {
         let asked = Asked::new(Reply::Proceed);
         let task = Task {
             drives: &drives(place(kind, u64::MAX)),
+            replaced: None,
             control: &Control::default(),
             observer: &asked,
         };
@@ -255,6 +258,7 @@ fn chosen_items_are_written_to_the_drive_before_the_end() {
     let take = |drives: &Drives| {
         let task = Task {
             drives,
+            replaced: None,
             control: &control,
             observer: &asked,
         };
@@ -272,4 +276,36 @@ fn chosen_items_are_written_to_the_drive_before_the_end() {
     });
     assert!(take(&hangs).outcome.unwritten);
     assert_eq!(names_in(&world.out), ["two", "two (2)"]);
+}
+
+#[test]
+fn creating_asks_when_the_files_do_not_fit() {
+    if !has(&["bsdtar", "7z"]) {
+        return;
+    }
+    let world = world();
+    let sources = children(&world.base.path().join("tree"));
+    for format in [Format::Zip, Format::TarGz] {
+        let target = world.out.join(format!("new.{}", format.extension()));
+        let create = |free: u64, asked: &Asked| {
+            let task = Task {
+                drives: &drives(place("ext4", free)),
+                replaced: None,
+                control: &Control::default(),
+                observer: asked,
+            };
+            create_on(&task, &sources, &target, &plain(format))
+        };
+        let asked = Asked::new(Reply::Cancel);
+        assert!(matches!(create(1999, &asked), Err(Error::Cancelled)));
+        assert_eq!(asked.take(), [room(&world.out, 2000, 1999)]);
+        assert!(names_in(&world.out).is_empty());
+        create(2000, &asked).unwrap();
+        assert!(asked.take().is_empty());
+        fs::remove_file(&target).unwrap();
+        let asked = Asked::new(Reply::Proceed);
+        create(1, &asked).unwrap();
+        assert_eq!(asked.take().len(), 1);
+        fs::remove_file(&target).unwrap();
+    }
 }

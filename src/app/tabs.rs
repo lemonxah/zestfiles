@@ -57,6 +57,7 @@ impl App {
             panes: vec![pane],
             focused: 0,
             ratio: 0.5,
+            comparison: None,
         };
         let at = if self.tabs.is_empty() {
             0
@@ -103,6 +104,7 @@ impl App {
 
     pub fn toggle_split(&mut self) {
         if self.tab().panes.len() > 1 {
+            self.close_comparison(self.active);
             let other = 1 - self.tab().focused.min(1);
             let tab = self.tab_mut();
             let closed = tab.panes.remove(other);

@@ -1,5 +1,10 @@
+pub mod highlight;
+pub mod markdown;
 pub mod media;
+mod office;
 
+use self::highlight::{Highlighter, Piece};
+use self::markdown::Document;
 use crate::view::natural_key;
 use crate::{Control, Entry, Error, IoContext, Kind, Result, archive, process, thumbs};
 use chrono::{Datelike, NaiveDateTime};
@@ -20,12 +25,18 @@ const HEADER_LIMIT: u64 = 256 * 1024;
 pub(crate) const EXIF_LIMIT: u64 = 64 * 1024 * 1024;
 const TOOL_TIME: Duration = Duration::from_secs(10);
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Text {
+    pub text: String,
+    pub truncated: bool,
+    pub pieces: Vec<Piece>,
+    pub document: Option<Document>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Content {
-    Text {
-        text: String,
-        truncated: bool,
-    },
+    Text(Text),
+    Document(Document),
     Folder {
         names: Vec<String>,
         total: usize,
@@ -86,6 +97,18 @@ fn read_file(entry: &Entry, control: &Control) -> Result<Preview> {
                 &ask("pdfinfo", &["-enc", "UTF-8"], &path, control)?.unwrap_or_default(),
             ),
         });
+    } else if thumbs::font::is_font(mime) {
+        return Ok(Preview {
+            content: Content::None,
+            details: thumbs::font::details(file)
+                .into_iter()
+                .map(|(label, value)| detail(label, value))
+                .collect(),
+        });
+    } else if let Some(format) = office::format(&entry.name) {
+        let content = office::read(file, format, control).map_or(Content::None, Content::Document);
+        control.check()?;
+        return Ok(content.into());
     } else if is_archive(mime) {
         return archive_preview(archive::inspect(&path, None, control));
     }
@@ -96,7 +119,14 @@ fn read_file(entry: &Entry, control: &Control) -> Result<Preview> {
     if !(head.is_empty() && !is_text(mime))
         && let Some((text, truncated)) = read_text(&head, TEXT_LIMIT, is_text(mime))
     {
-        return Ok(Content::Text { text, truncated }.into());
+        let highlighter = Highlighter::new(control);
+        return Ok(Content::Text(Text {
+            pieces: highlighter.file(&entry.name, &text),
+            document: is_markdown(mime).then(|| markdown::read(&text, &highlighter)),
+            text,
+            truncated,
+        })
+        .into());
     }
     let details = if is_media(mime) {
         probe(&path, control)?
@@ -109,6 +139,10 @@ fn read_file(entry: &Entry, control: &Control) -> Result<Preview> {
         content: Content::None,
         details,
     })
+}
+
+fn is_markdown(mime: &str) -> bool {
+    matches!(mime, "text/markdown" | "text/x-markdown")
 }
 
 fn is_text(mime: &str) -> bool {
@@ -734,10 +768,10 @@ mod tests {
     }
 
     fn text(text: &str) -> Content {
-        Content::Text {
+        Content::Text(Text {
             text: text.into(),
-            truncated: false,
-        }
+            ..Text::default()
+        })
     }
 
     fn pairs(details: &[(String, String)]) -> Vec<(&str, &str)> {
@@ -885,15 +919,19 @@ mod tests {
 
     #[test]
     fn long_text_is_cut_between_letters() {
-        let Content::Text { text, truncated } =
-            content("text/plain", "x".repeat(TEXT_LIMIT).as_bytes())
+        let Content::Text(Text {
+            text, truncated, ..
+        }) = content("text/plain", "x".repeat(TEXT_LIMIT).as_bytes())
         else {
             panic!("no text");
         };
         assert_eq!((text.len(), truncated), (TEXT_LIMIT, false));
         for mime in ["text/plain", "application/octet-stream"] {
             let long = format!("x{}", "é".repeat(TEXT_LIMIT));
-            let Content::Text { text, truncated } = content(mime, long.as_bytes()) else {
+            let Content::Text(Text {
+                text, truncated, ..
+            }) = content(mime, long.as_bytes())
+            else {
                 panic!("no text");
             };
             assert!(truncated);
@@ -1157,7 +1195,7 @@ mod tests {
             let text = format!("<?xml version=\"1.0\"?>\n<svg:svg {attributes}><a/></svg:svg>");
             match content("image/svg+xml", text.as_bytes()) {
                 Content::Image { width, height } => Some((width, height)),
-                Content::Text { text, .. } => {
+                Content::Text(Text { text, .. }) => {
                     assert!(text.contains("svg"));
                     None
                 }
@@ -1195,7 +1233,10 @@ mod tests {
                 height: 6
             }
         );
-        assert_eq!(content("image/svg+xml", b"<html/>"), text("<html/>"));
+        let Content::Text(html) = content("image/svg+xml", b"<html/>") else {
+            panic!("no text");
+        };
+        assert_eq!(html.text, "<html/>");
         assert_eq!(content("image/svg+xml", b"just words"), text("just words"));
     }
 
@@ -1463,7 +1504,10 @@ mod tests {
         fs::write(&path, "0123456789abcde\n".repeat(10_000)).unwrap();
         let entry = crate::entry::read(&path).unwrap();
         let preview = load(&entry, &Control::default()).unwrap();
-        let Content::Text { text, truncated } = preview.content else {
+        let Content::Text(Text {
+            text, truncated, ..
+        }) = preview.content
+        else {
             panic!("{preview:?}");
         };
         assert!(truncated);

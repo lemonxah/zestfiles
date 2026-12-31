@@ -130,6 +130,7 @@ pub fn test_env(root: &Path) -> Env {
         clipboard: Arc::new(Mutex::new(None)),
         administrator: Some(Caller::with(["/nowhere/pkexec".into()])),
         staging: root.join("cache/administrator"),
+        disk_queue: None,
         home,
     }
 }

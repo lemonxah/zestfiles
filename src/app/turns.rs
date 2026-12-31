@@ -8,6 +8,7 @@ use zestfiles_core::Control;
 use zestfiles_core::archive::Destination;
 use zestfiles_core::config::OneAtATime;
 use zestfiles_core::drives::Place;
+use zestfiles_core::queue::{Queue, Ticket};
 
 const GLANCE: Duration = Duration::from_millis(50);
 
@@ -16,12 +17,27 @@ struct Slot {
     disks: Vec<String>,
     control: Control,
     asking: bool,
+    ticket: Option<Ticket>,
+}
+
+impl Slot {
+    fn is_active(&self) -> bool {
+        !self.asking && !self.control.is_paused() && !self.control.is_cancelled()
+    }
+
+    fn show(&mut self) {
+        let active = self.is_active();
+        if let Some(ticket) = &mut self.ticket {
+            ticket.set_active(active);
+        }
+    }
 }
 
 #[derive(Default)]
 pub struct Turns {
     slots: Mutex<Vec<Slot>>,
     changed: Condvar,
+    queue: Option<Queue>,
 }
 
 pub struct Turn<'a> {
@@ -40,6 +56,7 @@ impl Turn<'_> {
     pub fn asking(&self, asking: bool) {
         if let Some(slot) = self.turns.lock().iter_mut().find(|slot| slot.id == self.id) {
             slot.asking = asking;
+            slot.show();
         }
         self.turns.changed.notify_all();
     }
@@ -50,15 +67,25 @@ fn is_blocked(slots: &[Slot], id: u64) -> bool {
         return false;
     };
     let (before, own) = (&slots[..place], &slots[place]);
-    before.iter().any(|slot| {
-        !slot.asking
-            && !slot.control.is_paused()
-            && !slot.control.is_cancelled()
-            && slot.disks.iter().any(|disk| own.disks.contains(disk))
-    })
+    before
+        .iter()
+        .any(|slot| slot.is_active() && slot.disks.iter().any(|disk| own.disks.contains(disk)))
+        || own.ticket.as_ref().is_some_and(Ticket::is_blocked)
 }
 
 impl Turns {
+    pub fn shared(folder: Option<PathBuf>) -> Self {
+        Self {
+            queue: folder.map(Queue::within),
+            ..Self::default()
+        }
+    }
+
+    pub fn refresh(&self) {
+        self.lock().iter_mut().for_each(Slot::show);
+        self.changed.notify_all();
+    }
+
     fn lock(&self) -> MutexGuard<'_, Vec<Slot>> {
         self.slots.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -74,6 +101,7 @@ impl Turns {
         let mut slots = self.lock();
         slots.push(Slot {
             id,
+            ticket: self.queue.as_ref().and_then(|queue| queue.draw(&disks)),
             disks,
             control: control.clone(),
             asking: false,
@@ -114,6 +142,7 @@ fn written(spec: &JobSpec) -> Option<(Vec<&Path>, &Path, bool)> {
             {
                 Some((sources, folder, *action == DropAction::Move))
             }
+            JobSpec::FillIn { .. } => Some((sources, folder, false)),
             _ => None,
         };
     }

@@ -182,6 +182,14 @@ pub fn map(pane: PaneId) -> Id {
     Id::from(format!("map:{pane}"))
 }
 
+pub fn duplicates(pane: PaneId) -> Id {
+    Id::from(format!("duplicates:{pane}"))
+}
+
+pub fn comparison() -> Id {
+    Id::new("comparison")
+}
+
 pub fn close_search(pane: PaneId) -> Id {
     Id::from(format!("close-search:{pane}"))
 }

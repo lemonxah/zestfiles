@@ -1,5 +1,6 @@
 use super::Format;
 use crate::{IoContext, Result};
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
@@ -369,6 +370,62 @@ pub(super) fn first_volume(path: &Path) -> PathBuf {
         .unwrap_or_else(|| path.to_path_buf())
 }
 
+fn old_volume(format: Format, rest: &[u8]) -> Option<u32> {
+    let [b'.', letter, digits @ ..] = rest else {
+        return None;
+    };
+    if digits.len() < 2 || !digits.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let number = number(digits)?;
+    match (format, letter.to_ascii_lowercase()) {
+        (Format::Zip, b'z') => Some(number),
+        (Format::Rar, letter @ b'r'..=b'z') if digits.len() == 2 => {
+            Some(u32::from(letter - b'r') * 100 + number + 1)
+        }
+        _ => None,
+    }
+}
+
+fn place_after(first: &Path, path: &Path) -> Option<u32> {
+    let named = by_name(first)?;
+    if path == first {
+        return None;
+    }
+    if let Some(volume) = named.volume {
+        let later = by_name(path)?.volume?.number;
+        return (first_volume(path) == first)
+            .then(|| later.checked_sub(volume.number))
+            .flatten();
+    }
+    let rest = file_name(path).strip_prefix(&file_name(first)[..named.stem])?;
+    old_volume(named.format, rest)
+}
+
+pub(super) fn volumes(first: &Path) -> Result<Vec<PathBuf>> {
+    let mut volumes = vec![first.to_path_buf()];
+    let may_be_split = by_name(first).is_some_and(|named| {
+        named.volume.is_some() || matches!(named.format, Format::Zip | Format::Rar)
+    });
+    let Some(folder) = first.parent().filter(|_| may_be_split) else {
+        return Ok(volumes);
+    };
+    let mut later = BTreeMap::new();
+    for entry in fs::read_dir(folder).at(folder)? {
+        let path = entry.at(folder)?.path();
+        if let Some(place) = place_after(first, &path) {
+            later.insert(place, path);
+        }
+    }
+    while let Some(next) = u32::try_from(volumes.len())
+        .ok()
+        .and_then(|place| later.remove(&place))
+    {
+        volumes.push(next);
+    }
+    Ok(volumes)
+}
+
 fn split_extension(name: &[u8], is_dir: bool) -> (&[u8], &[u8]) {
     if is_dir {
         return (name, b"");
@@ -622,6 +679,52 @@ mod tests {
     fn stems_keep_bytes_that_are_not_utf8() {
         let path = PathBuf::from(OsString::from_vec(b"/a/raw\xff.zip".to_vec()));
         assert_eq!(stem(&path).as_bytes(), b"raw\xff");
+    }
+
+    #[test]
+    fn an_archive_is_followed_by_its_volumes_in_order() {
+        let cases: &[(&[&str], &[&str])] = &[
+            (
+                &["x.part01.rar", "x.part02.rar", "x.part03.rar"],
+                &["x.part05.rar", "y.part02.rar", "x.rar", "x.r00"],
+            ),
+            (
+                &["x.7z.001", "x.7z.002", "x.7z.003"],
+                &["x.7z", "x.7z.005", "x.zip.002", "x.7z.2", "x.7z.0x4"],
+            ),
+            (
+                &["x.zip", "x.z01", "x.z02", "x.Z03"],
+                &["x.z05", "x.zip.001", "x.r00", "xy.z04", "x.z4", "x.zoo"],
+            ),
+            (
+                &["x.rar", "x.r00", "x.r01"],
+                &["x.r03", "x.s00", "x.part2.rar", "x.z01", "x.r002", "x.txt"],
+            ),
+            (&["x.tar.gz"], &["x.z01", "x.r00", "x.tar.gz.002"]),
+            (&["x.zip"], &["x.txt"]),
+        ];
+        for (parts, others) in cases {
+            let folder = tempfile::tempdir().unwrap();
+            let made: Vec<PathBuf> = parts
+                .iter()
+                .map(|name| write(folder.path(), name, b""))
+                .collect();
+            for name in *others {
+                write(folder.path(), name, b"");
+            }
+            assert_eq!(volumes(&made[0]).unwrap(), made, "{parts:?}");
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let first = write(folder.path(), "x.rar", b"");
+        for number in 0..=101 {
+            let letter = if number < 100 { 'r' } else { 's' };
+            write(
+                folder.path(),
+                &format!("x.{letter}{:02}", number % 100),
+                b"",
+            );
+        }
+        assert_eq!(volumes(&first).unwrap().len(), 103);
     }
 
     #[test]

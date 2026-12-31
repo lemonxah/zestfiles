@@ -12,6 +12,7 @@ use zestfiles_core::Entry;
 use zestfiles_core::format::count;
 use zestfiles_core::nav::Location;
 use zestfiles_core::tags::{self, Change, Colour, Tag, Tags};
+use zestfiles_core::undo;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TagForm {
@@ -96,11 +97,14 @@ fn say(message: TagMessage) -> Message {
 }
 
 pub fn change(paths: Vec<PathBuf>, change: &Change) -> Loaded {
-    let problems = paths
-        .iter()
-        .filter_map(|path| tags::change(path, change).err())
-        .map(|error| error.to_string())
-        .collect();
+    let mut changes = Vec::new();
+    let mut problems = Vec::new();
+    for path in &paths {
+        match tags::change(path, change) {
+            Ok(done) => changes.extend(done),
+            Err(error) => problems.push(error.to_string()),
+        }
+    }
     let files = paths
         .into_iter()
         .map(|path| {
@@ -108,7 +112,12 @@ pub fn change(paths: Vec<PathBuf>, change: &Change) -> Loaded {
             (path, tags)
         })
         .collect();
-    Loaded::Tagged { files, problems }
+    Loaded::Tagged {
+        title: title(change),
+        changes,
+        files,
+        problems,
+    }
 }
 
 impl App {
@@ -234,6 +243,21 @@ impl App {
             control: pane.control.clone(),
         };
         self.effects.push(effect);
+    }
+
+    pub(super) fn show_tags(&mut self, changes: &[undo::Change], undone: bool) {
+        let files: Vec<(PathBuf, Vec<String>)> = changes
+            .iter()
+            .filter_map(|change| match change {
+                undo::Change::Tagged { path, old, new } => {
+                    Some((path.clone(), tags::split(if undone { old } else { new })))
+                }
+                _ => None,
+            })
+            .collect();
+        if !files.is_empty() {
+            self.tagged(files, &[]);
+        }
     }
 
     pub(super) fn tagged(&mut self, files: Vec<(PathBuf, Vec<String>)>, problems: &[String]) {

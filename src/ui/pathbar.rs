@@ -45,6 +45,7 @@ pub fn symbol_for(location: &Location, home: &Path) -> &'static str {
         Location::Search { .. } => "edit-find",
         Location::Tag(_) => "tag",
         Location::Largest(_) => "chart-pie",
+        Location::Duplicates(_) => "duplicates",
         Location::Archive { inside, .. } if inside.as_os_str().is_empty() => "package-x-generic",
         Location::Archive { .. } => "folder",
     }

@@ -2,7 +2,7 @@ use super::extract::Meter;
 use super::listing::{self, Details};
 use super::stage::Staging;
 use super::tool::{self, Failure, Tools};
-use super::{Compression, Format, names, near};
+use super::{Compression, Format, Reports, Task, names, near};
 use crate::drives::Drives;
 use crate::{Control, Error, IoContext, Progress, Result, network, ops, places};
 use std::collections::{HashMap, HashSet};
@@ -437,18 +437,26 @@ pub(super) fn create(
     control: &Control,
     progress: &dyn Fn(&Progress),
 ) -> Result<PathBuf> {
+    let task = Task {
+        drives: &Drives::none(),
+        replaced: None,
+        control,
+        observer: &Reports(progress),
+    };
+    create_on(&task, sources, target, compression, tools)
+}
+
+pub(super) fn create_on(
+    task: &Task<'_>,
+    sources: &[PathBuf],
+    target: &Path,
+    compression: &Compression,
+    tools: &Tools,
+) -> Result<PathBuf> {
     let folder = target.parent().unwrap_or(Path::new("/"));
     let cache = places::cache_dir().join("zestfiles");
     let through = network::is_gvfs(folder).then_some(cache.as_path());
-    create_through(
-        through,
-        sources,
-        target,
-        compression,
-        tools,
-        control,
-        progress,
-    )
+    create_through(task, through, sources, target, compression, tools)
 }
 
 fn carry(
@@ -505,15 +513,23 @@ fn bring_near(sources: &mut [Source], cache: &Path, control: &Control) -> Result
     Ok(staging)
 }
 
+fn check_room(task: &Task<'_>, folder: &Path, through: Option<&Path>, size: Size) -> Result<()> {
+    for place in [Some(folder), through].into_iter().flatten() {
+        ops::check_room(task.drives, place, size.bytes, task.control, task.observer)?;
+    }
+    Ok(())
+}
+
 fn create_through(
+    task: &Task<'_>,
     through: Option<&Path>,
     sources: &[PathBuf],
     target: &Path,
     compression: &Compression,
     tools: &Tools,
-    control: &Control,
-    progress: &dyn Fn(&Progress),
 ) -> Result<PathBuf> {
+    let control = task.control;
+    let progress = |progress: &Progress| task.observer.progress(progress);
     control.check()?;
     let format = compression.format;
     let password = check_password(compression)?;
@@ -534,6 +550,10 @@ fn create_through(
     if with_seven_zip {
         sources = without_special(sources, &special, control)?;
     }
+    if let Some(through) = through {
+        fs::create_dir_all(through).at(through)?;
+    }
+    check_room(task, folder, through, size)?;
     let _near = sources
         .iter()
         .any(is_read_in_order)
@@ -545,9 +565,6 @@ fn create_through(
             )
         })
         .transpose()?;
-    if let Some(through) = through {
-        fs::create_dir_all(through).at(through)?;
-    }
     let staging = Staging::new(through.unwrap_or(folder))?;
     let output = staging.path("archive.part");
     let (mut command, input) = if with_seven_zip {
@@ -572,7 +589,7 @@ fn create_through(
     parents.dedup();
     parents.truncate(64);
     let mut meter = Meter::new(
-        progress,
+        &progress,
         size.bytes,
         sources[0].name.to_string_lossy().into_owned(),
     );
@@ -604,7 +621,7 @@ fn create_through(
         confirm_password(&output, format, tools, password, control)?;
     }
     let carried = through
-        .map(|_| carry(&output, folder, name, control, progress))
+        .map(|_| carry(&output, folder, name, control, &progress))
         .transpose()?;
     let output = carried.as_ref().map_or(&output, |(_, carried)| carried);
     if carried.is_none() {
@@ -637,14 +654,19 @@ mod tests {
                 password: None,
             };
             let create = |control: &Control, progress: &dyn Fn(&Progress)| {
+                let task = Task {
+                    drives: &Drives::none(),
+                    replaced: None,
+                    control,
+                    observer: &Reports(progress),
+                };
                 create_through(
+                    &task,
                     Some(&near),
                     &[base.join("song")],
                     &server.join(name),
                     &compression,
                     &tools,
-                    control,
-                    progress,
                 )
             };
             let seen = std::cell::RefCell::new(Vec::new());

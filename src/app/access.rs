@@ -27,6 +27,7 @@ fn changes_entries(command: Command) -> bool {
             | Command::MoveToOtherPane
             | Command::ExtractHere
             | Command::ExtractToFolder
+            | Command::ExtractAndTrash
             | Command::NewFolderWithSelection
     )
 }
@@ -218,10 +219,12 @@ impl App {
                 path.parent()
             }
             Message::Command(Command::PasteInto) => self.selected_folder(),
-            Message::Command(Command::ExtractHere | Command::ExtractToFolder)
-            | Message::Here(Command::ExtractHere | Command::ExtractToFolder)
-                if matches!(self.pane().location(), Location::Archive { .. }) =>
-            {
+            Message::Command(
+                Command::ExtractHere | Command::ExtractToFolder | Command::ExtractAndTrash,
+            )
+            | Message::Here(
+                Command::ExtractHere | Command::ExtractToFolder | Command::ExtractAndTrash,
+            ) if matches!(self.pane().location(), Location::Archive { .. }) => {
                 return self.beside(self.pane());
             }
             _ => None,

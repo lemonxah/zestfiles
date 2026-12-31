@@ -156,6 +156,11 @@ impl JobSpec {
         }
         match self {
             Self::GoOn { folder, .. } => name(folder),
+            Self::FillIn { items, folder, .. } => {
+                let sources: Vec<PathBuf> = items.iter().map(|item| item.source.clone()).collect();
+                let folder = Location::Path(folder.clone()).title(home);
+                format!("Copy {} to {folder}", count(&sources))
+            }
             Self::Leftovers(paths) => format!(
                 "Remove {} of stopped tasks",
                 zestfiles_core::format::count(paths.len(), "leftover", "leftovers")
@@ -186,6 +191,11 @@ impl JobSpec {
                 "Delete {}",
                 zestfiles_core::format::count(items.len(), "item", "items")
             ),
+            Self::Extract {
+                archive,
+                trash: true,
+                ..
+            } => format!("Extract and trash “{}”", name(archive)),
             Self::Extract { archive, .. } => format!("Extract “{}”", name(archive)),
             Self::Unpack {
                 choice, purpose, ..

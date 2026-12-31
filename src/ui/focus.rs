@@ -40,6 +40,7 @@ pub enum Part {
     Toolbar,
     Path,
     Tabs,
+    Comparison,
     Search,
     Space,
     Columns,
@@ -50,11 +51,12 @@ pub enum Part {
 }
 
 impl Part {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Sidebar,
         Self::Toolbar,
         Self::Path,
         Self::Tabs,
+        Self::Comparison,
         Self::Search,
         Self::Space,
         Self::Columns,
@@ -70,6 +72,7 @@ impl Part {
             Self::Toolbar => "part:toolbar",
             Self::Path => "part:path",
             Self::Tabs => "part:tabs",
+            Self::Comparison => "part:comparison",
             Self::Search => "part:search",
             Self::Space => "part:space",
             Self::Columns => "part:columns",

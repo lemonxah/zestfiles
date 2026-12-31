@@ -1,4 +1,4 @@
-mod borders;
+pub(crate) mod borders;
 mod patch;
 mod rings;
 mod walk;

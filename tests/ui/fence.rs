@@ -55,6 +55,7 @@ fn recorded(record: &Record) -> Writes {
         Change::Created(path)
         | Change::Mode { path, .. }
         | Change::Group { path, .. }
+        | Change::Tagged { path, .. }
         | Change::Made { path, .. }
         | Change::Removed { path, .. } => vec![path],
         Change::Copied { from, to } | Change::Moved { from, to } => vec![from, to],
@@ -102,6 +103,7 @@ fn job(spec: &JobSpec) -> Rule {
                 .flat_map(|item| [&item.source].into_iter().chain(&item.target)),
             [folder],
         ),
+        JobSpec::FillIn { folder, .. } => Writes::both([], [folder]),
         JobSpec::Retag { known: paths, .. }
         | JobSpec::Leftovers(paths)
         | JobSpec::Duplicate(paths)
@@ -216,6 +218,7 @@ fn rule(effect: &Effect) -> Rule {
         | Effect::AcceptDrop(_)
         | Effect::Window { .. }
         | Effect::Exit
+        | Effect::RefreshTurns
         | Effect::List { .. }
         | Effect::Branch { .. }
         | Effect::Watch(_)
@@ -226,6 +229,9 @@ fn rule(effect: &Effect) -> Rule {
         | Effect::Recheck(_)
         | Effect::Relook(_)
         | Effect::Space(_)
+        | Effect::Duplicates(_)
+        | Effect::Compare(_)
+        | Effect::Versions(..)
         | Effect::LoadSearches
         | Effect::ChangeSearches(_)
         | Effect::Complete { .. }

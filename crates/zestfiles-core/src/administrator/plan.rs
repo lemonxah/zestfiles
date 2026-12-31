@@ -262,6 +262,7 @@ impl<'a> Planner<'a> {
             target: entry::read(target)?,
             suggested_name: display_name(&suggested),
             own: false,
+            kept: false,
         });
         self.control.check()?;
         let lasts = !matches!(

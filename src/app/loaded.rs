@@ -16,6 +16,14 @@ use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
 use zestfiles_core::undo::{self, Change, Record};
 
+fn lowered(title: &str) -> String {
+    let mut letters = title.chars();
+    letters
+        .next()
+        .map(|first| first.to_lowercase().chain(letters).collect())
+        .unwrap_or_default()
+}
+
 fn touched(changes: &[Change]) -> HashSet<PathBuf> {
     let mut folders = HashSet::new();
     let mut add = |path: &Path| {
@@ -28,6 +36,7 @@ fn touched(changes: &[Change]) -> HashSet<PathBuf> {
             Change::Created(path)
             | Change::Mode { path, .. }
             | Change::Group { path, .. }
+            | Change::Tagged { path, .. }
             | Change::Made { path, .. }
             | Change::Removed { path, .. } => add(path),
             Change::Copied { to, .. } => add(to),
@@ -96,6 +105,7 @@ impl App {
                 .filter_map(|path| path.parent().map(Path::to_path_buf)),
         );
 
+        let retagged = done.changes.len();
         self.icons_after_job(&job.spec, &done);
         let moved = undo::moves(&done.changes, false);
         let trashed = done
@@ -113,6 +123,7 @@ impl App {
                 };
                 if let Some(record) = if undo { &reverted } else { &remaining } {
                     self.follow_changes(&record.changes, undo);
+                    self.show_tags(&record.changes, undo);
                 }
                 if let Some(record) = reverted {
                     self.journal.finish_undo(*record);
@@ -122,12 +133,7 @@ impl App {
                 }
             }
             _ => {
-                let title = job.spec.title(&self.env.home);
-                let mut letters = title.chars();
-                let label: String = letters
-                    .next()
-                    .map(|first| first.to_lowercase().chain(letters).collect())
-                    .unwrap_or_default();
+                let label = lowered(&job.spec.title(&self.env.home));
                 self.leave_trashed(&done.changes);
                 self.record(label, done.changes);
             }
@@ -160,6 +166,7 @@ impl App {
                 JobSpec::Extract {
                     archive,
                     destination,
+                    trash,
                     ..
                 },
                 Some(Failure {
@@ -171,6 +178,7 @@ impl App {
                     purpose: PasswordFor::Extract {
                         archive: archive.clone(),
                         destination: destination.clone(),
+                        trash: *trash,
                     },
                     password: String::new(),
                     shown: false,
@@ -218,12 +226,23 @@ impl App {
             (JobSpec::Redo(record), _) => {
                 self.toast(ToastKind::Success, format!("Redid {}", record.label));
             }
-            (JobSpec::Retag { change, .. }, _) => self.toast(
-                ToastKind::Success,
-                super::tags::result(change, done.touched.len()),
-            ),
-            (JobSpec::Extract { .. }, _) if self.config.behaviour.open_extracted => {
-                self.go_to_archive_result(&done.targets);
+            (JobSpec::Retag { change, .. }, _) => {
+                self.toast(ToastKind::Success, super::tags::result(change, retagged))
+            }
+            (JobSpec::Extract { archive, .. }, _) => {
+                if trashed > 0 {
+                    self.toast_with(
+                        ToastKind::Success,
+                        format!(
+                            "“{}” was extracted and moved to the trash",
+                            display_name(archive)
+                        ),
+                        Some(("Undo".into(), Message::Command(Command::Undo))),
+                    );
+                }
+                if self.config.behaviour.open_extracted {
+                    self.go_to_archive_result(&done.targets);
+                }
             }
             _ => {}
         }
@@ -276,6 +295,7 @@ impl App {
             return;
         }
         self.touch_maps(&folders);
+        self.touch_comparisons(&folders);
         self.results_touched(paths);
         self.lists_touched(paths);
         if self
@@ -621,7 +641,15 @@ impl App {
                 self.effects.push(Effect::LoadDevices);
             }
             Loaded::NoDevices(problem) => self.no_devices(&problem),
-            Loaded::Tagged { files, problems } => self.tagged(files, &problems),
+            Loaded::Tagged {
+                title,
+                changes,
+                files,
+                problems,
+            } => {
+                self.record(lowered(&title), changes);
+                self.tagged(files, &problems);
+            }
         }
     }
 

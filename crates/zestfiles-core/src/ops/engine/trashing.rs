@@ -1,9 +1,11 @@
-use super::{Engine, Weight, files, label};
+use super::{Engine, Metadata, Weight, exists, files, label};
 use crate::ops::{Question, Reply};
 use crate::trash::{Trash, TrashItem};
 use crate::undo::Change;
-use crate::{Error, Result};
+use crate::{Control, Error, Result};
 use std::collections::HashSet;
+use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 struct Verdicts {
@@ -14,6 +16,46 @@ struct Verdicts {
 }
 
 impl Engine<'_> {
+    pub(super) fn keeps(&self, target: &Path) -> bool {
+        self.trash
+            .as_ref()
+            .is_some_and(|trash| trash.ways(&[target.to_path_buf()]).0.is_empty())
+    }
+
+    pub(super) fn may_rename(
+        &self,
+        source: &Path,
+        target: &Path,
+        replace: Option<&Metadata>,
+    ) -> bool {
+        if replace.is_none() || self.trash.is_none() {
+            return true;
+        }
+        let device = |path: &Path| Some(fs::metadata(path.parent()?).ok()?.dev());
+        device(source) == device(target)
+    }
+
+    pub(super) fn install_over_trashed(&mut self, fresh: &Path, target: &Path) -> Result<bool> {
+        let Some(trash) = &self.trash else {
+            return Ok(false);
+        };
+        let item = match trash.put_under(target, self.control) {
+            Err(Error::NoTrash(_)) => return Ok(false),
+            result => result?,
+        };
+        let Err(error) = files::relocated(fresh, target) else {
+            self.outcome.changes.push(Change::Trashed(item));
+            return Ok(true);
+        };
+        if !exists(target) && trash.restore_under(&item, &Control::new()).is_ok() {
+            return Err(error);
+        }
+        self.outcome.changes.push(Change::Trashed(item));
+        Err(Error::Invalid(format!(
+            "{error}. The old item is in the trash"
+        )))
+    }
+
     fn ask_before(&mut self, trash: &Trash, paths: &[PathBuf]) -> Result<Verdicts> {
         let (without, copied) = trash.ways(paths);
         let mut verdicts = Verdicts {

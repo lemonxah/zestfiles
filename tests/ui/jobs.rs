@@ -16,6 +16,7 @@ use zestfiles::app::message::{DropAction, JobMessage, Message};
 use zestfiles::app::questions::Asking;
 use zestfiles::app::{Start, ids};
 use zestfiles::ui::{jobs, toasts};
+use zestfiles_core::archive::{Compression, Format};
 use zestfiles_core::clipboard::Files;
 use zestfiles_core::config::{Config, KeepAwake, OneAtATime};
 use zestfiles_core::devices::Usage;
@@ -483,6 +484,72 @@ fn a_waiting_job_starts_at_once_when_told_to() {
 }
 
 #[test]
+fn compressing_asks_when_the_files_do_not_fit() {
+    for (format, title) in [
+        (Format::TarGz, "“Music” may not have enough space"),
+        (Format::Tar, "Not enough space in “Music”"),
+    ] {
+        let mut screen = with_drive(small("ext4", 1), |_| {});
+        let target = screen
+            .path("Music")
+            .join(format!("pack.{}", format.extension()));
+        screen.app.start_job(JobSpec::Compress {
+            sources: vec![screen.path("alpha.txt")],
+            target: target.clone(),
+            compression: Compression {
+                format,
+                level: None,
+                password: None,
+            },
+        });
+        pump(&mut screen, "the question", |screen| {
+            screen.app.dialogs.len() == 1
+        });
+        assert!(screen.shows(title));
+        assert!(!target.exists());
+        screen.click("Compress anyway");
+        screen.wait("the archive", |app| app.jobs.is_empty());
+        assert!(target.exists());
+    }
+}
+
+#[test]
+fn jobs_of_two_windows_wait_for_the_same_stick() {
+    let run = tempfile::tempdir().unwrap();
+    let gate = Gate::new();
+    let window = || {
+        let mut screen = on(plain(), sample, |env| {
+            env.disk_queue = Some(run.path().to_path_buf());
+            env.drives = gate.drives(mounted(vec![(env.home.join("Music"), usb("ext4"))]));
+        });
+        screen.impatient = true;
+        screen
+    };
+    let (mut one, mut two) = (window(), window());
+    let first = start_copy(&mut one, "alpha.txt", "Music");
+    pump(&mut one, "the first job to write", |_| {
+        gate.calls.load(Ordering::SeqCst) == 1
+    });
+    let second = start_copy(&mut two, "beta.txt", "Music");
+    waits(&mut two, second);
+    one.send(Message::Job(first, JobMessage::Pause));
+    pump(&mut two, "the second job to copy", |screen| {
+        screen.path("Music/beta.txt").exists()
+    });
+    let third = start_copy(&mut one, "beta.txt", "Music");
+    waits(&mut one, third);
+    one.click("Start now");
+    pump(&mut one, "the third job to copy", |screen| {
+        screen.path("Music/beta.txt").exists()
+    });
+    one.send(Message::Job(first, JobMessage::Resume));
+    gate.release();
+    for screen in [&mut one, &mut two] {
+        pump(screen, "all jobs", |screen| screen.app.jobs.is_empty());
+    }
+}
+
+#[test]
 fn a_waiting_job_can_be_cancelled() {
     let gate = Gate::new();
     let (mut screen, first, second) = queued_pair(plain(), &gate, usb("ext4"));
@@ -824,6 +891,7 @@ fn a_failure_keeps_the_small_window_until_it_is_read() {
         archive,
         destination: zestfiles_core::archive::Destination::Here,
         password: None,
+        trash: false,
     });
     gate.release();
     pump(&mut screen, "both jobs", |screen| {

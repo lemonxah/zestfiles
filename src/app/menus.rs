@@ -156,9 +156,12 @@ pub fn command_icon(command: Command) -> &'static str {
         Command::Restore | Command::Undo => "edit-undo",
         Command::Redo => "edit-redo",
         Command::SelectAll => "edit-select-all",
+        Command::FindDuplicates => "duplicates",
+        Command::OlderVersions => "clock",
         Command::ExtractHere
         | Command::ExtractToFolder
         | Command::ExtractTo
+        | Command::ExtractAndTrash
         | Command::Compress => "package-x-generic",
         Command::Properties => "document-properties",
         Command::AddBookmark | Command::SaveSearch => "bookmark-new",
@@ -168,6 +171,7 @@ pub fn command_icon(command: Command) -> &'static str {
         Command::Preferences => "preferences-system",
         Command::ConnectServer => "network-server",
         Command::SplitView => "view-split-left-right",
+        Command::CompareSides => "compare",
         Command::MoveTo | Command::MoveToOtherPane => "go-jump",
         _ => "",
     }
@@ -280,10 +284,11 @@ impl App {
         if pane.is_asking() {
             entries.push(self.entry_for(Command::SaveSearch));
         }
-        entries.extend([
-            self.entry_for(Command::AddBookmark).when(in_folder),
-            self.entry_for(Command::Properties).when(in_folder),
-        ]);
+        entries.extend([self.entry_for(Command::AddBookmark).when(in_folder)]);
+        if pane.snapshots && self.chooser.is_none() {
+            entries.push(self.entry_for(Command::OlderVersions));
+        }
+        entries.extend([self.entry_for(Command::Properties).when(in_folder)]);
         entries
     }
 
@@ -304,11 +309,15 @@ impl App {
         if one {
             entries.push(self.entry_for(Command::QuickLook));
         }
+        if self.can_compare_selected() {
+            entries.push(self.entry_as(Command::CompareSides, "Compare the two folders"));
+        }
         if one
             && folders
             && let Some(entry) = selected.first()
         {
             entries.extend(self.map_entry_of(&entry.path));
+            entries.extend(self.duplicates_entry_of(&entry.path));
         }
         if one && (folders || pane.folder().is_some()) {
             entries.push(self.entry_as(Command::OpenTerminal, "Open terminal here"));
@@ -357,6 +366,14 @@ impl App {
             };
             entries.push(self.entry_as(Command::ExtractToFolder, &label));
             entries.push(self.entry_as(Command::ExtractTo, "Extract to…"));
+            if !pane.administrator {
+                let label = if one {
+                    "Extract here and trash the archive"
+                } else {
+                    "Extract here and trash the archives"
+                };
+                entries.push(self.entry_as(Command::ExtractAndTrash, label));
+            }
         }
         if one && zestfiles_core::devices::is_image(selected[0]) {
             entries.push(item(
@@ -408,6 +425,9 @@ impl App {
         }
         entries.extend([self.entry_for(Command::Delete), MenuEntry::Separator]);
         entries.extend(self.administrator_offer());
+        if one && pane.snapshots {
+            entries.push(self.entry_for(Command::OlderVersions));
+        }
         entries.push(self.entry_for(Command::Properties));
         entries
     }
@@ -589,8 +609,11 @@ impl App {
                 mode(ViewMode::Compact, "Compact"),
                 mode(ViewMode::Details, "Details"),
                 self.map_entry(),
+                self.duplicates_entry(),
                 MenuEntry::Separator,
                 self.entry_for(Command::SplitView),
+                toggle(Command::CompareSides, self.tab().comparison.is_some())
+                    .when(self.chooser.is_none() && self.tab().panes.len() > 1),
                 MenuEntry::Separator,
                 self.entry_for(Command::ZoomIn),
                 self.entry_for(Command::ZoomOut),
@@ -652,6 +675,10 @@ impl App {
                     self.entry_for(Command::SelectNone),
                     self.entry_for(Command::InvertSelection),
                     self.entry_as(Command::SelectPattern, "By pattern…"),
+                    self.entry_for(Command::SelectOlderCopies)
+                        .when(self.pane().is_duplicates()),
+                    self.entry_for(Command::SelectNewerCopies)
+                        .when(self.pane().is_duplicates()),
                 ],
             },
             self.sort_menu(),
@@ -779,7 +806,10 @@ impl App {
             open(OpenIn::NewTab, "Open in new tab", "tab-new"),
             open(OpenIn::NewWindow, "Open in new window", "window-new"),
         ];
-        entries.extend(super::folders::place_of(target).and_then(|path| self.map_entry_of(&path)));
+        if let Some(path) = super::folders::place_of(target) {
+            entries.extend(self.map_entry_of(&path));
+            entries.extend(self.duplicates_entry_of(&path));
+        }
         entries.push(MenuEntry::Separator);
         let sidebar = |label: &str, icon, message| item(label, icon, Message::Sidebar(message));
         entries.extend(self.sidebar_file_entries(target));

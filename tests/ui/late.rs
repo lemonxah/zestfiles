@@ -461,6 +461,7 @@ fn a_changed_picture_of_the_same_size_gets_a_new_thumbnail() {
         trashed: Vec::new(),
         usage: None,
         writable: true,
+        snapshots: false,
     });
     screen.app.handle(Message::Pane(
         id,
@@ -900,6 +901,7 @@ fn many_files_do_not_block_the_window() {
         trashed: Vec::new(),
         usage: None,
         writable: true,
+        snapshots: false,
     });
     let generation = screen.app.pane().generation;
     screen.app.pane_mut().select_after = paths;

@@ -67,9 +67,13 @@ fn notice(app: &App, pane: &Pane) -> Option<Notice> {
     }
     let searching = pane.search.as_ref().is_some_and(|search| search.running);
     if pane.is_waiting() {
-        return pane
-            .slow
-            .then(|| Notice::busy(if searching { "Searching" } else { "Loading" }));
+        return pane.slow.then(|| {
+            Notice::busy(if searching || pane.is_duplicates() {
+                "Searching"
+            } else {
+                "Loading"
+            })
+        });
     }
     if let Some(filter) = pane.filter.as_deref().filter(|filter| !filter.is_empty())
         && !pane.entries.is_empty()
@@ -105,6 +109,7 @@ fn notice(app: &App, pane: &Pane) -> Option<Notice> {
         Location::Recent => Notice::new("clock", "No recent files"),
         Location::Tag(tag) => Notice::new("tag", format!("No files are tagged “{}”", plain(tag))),
         Location::Largest(_) => Notice::new("chart-pie", "No files take up space here"),
+        Location::Duplicates(_) => Notice::new("duplicates", "No duplicate files"),
         Location::Network => Notice::new("network", "Servers are listed in the sidebar"),
         Location::Archive { file, inside } if inside.as_os_str().is_empty() => Notice::new(
             "package-x-generic",

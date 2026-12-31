@@ -1,5 +1,6 @@
 use crate::{Control, Entry, Error, IoContext, Kind, Result, places, process};
 use flate2::read::ZlibDecoder;
+use font::Sample;
 use image::imageops::FilterType;
 use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, RgbaImage};
@@ -17,6 +18,7 @@ use std::sync::{Mutex, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+pub mod font;
 pub mod large;
 
 const PROGRAM_TIME: Duration = Duration::from_secs(20);
@@ -136,7 +138,9 @@ impl Thumbnailer {
     }
 
     pub fn supports(&self, mime: &str) -> bool {
-        is_built_in(mime) || self.programs.iter().any(|program| program.handles(mime))
+        is_built_in(mime)
+            || font::is_font(mime)
+            || self.programs.iter().any(|program| program.handles(mime))
     }
 
     pub fn cached(&self, entry: &Entry, size: Size) -> Option<PathBuf> {
@@ -244,6 +248,18 @@ impl Thumbnailer {
                 Err(Error::Cancelled) => return Err(Error::Cancelled),
                 Err(error) => failure = Some(error),
             }
+        }
+        if font::is_font(mime) {
+            match font::draw(open_regular(path)?, Sample::Letters, pixels) {
+                Some(image) => {
+                    return Ok(Picture {
+                        image,
+                        original: None,
+                    });
+                }
+                None => failure = Some(Error::Invalid("This font cannot be read.".into())),
+            }
+            control.check()?;
         }
         let started = Instant::now();
         for program in self.programs.iter().filter(|program| program.handles(mime)) {

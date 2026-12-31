@@ -7,13 +7,13 @@ use std::path::{Path, PathBuf};
 const BTRFS_TOP: u64 = 256;
 
 #[derive(Debug, Default)]
-pub(super) struct Borders {
+pub(crate) struct Borders {
     closed: HashMap<PathBuf, HashSet<OsString>>,
     open: HashSet<PathBuf>,
 }
 
 impl Borders {
-    pub(super) fn around(root: &Path) -> Self {
+    pub(crate) fn around(root: &Path) -> Self {
         let table = fs::read("/proc/self/mountinfo").unwrap_or_default();
         let real = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
         Self::read(&table, root, &real, &|path| {
@@ -61,11 +61,11 @@ impl Borders {
         borders
     }
 
-    pub(super) fn closed_in(&self, folder: &Path) -> Option<&HashSet<OsString>> {
+    pub(crate) fn closed_in(&self, folder: &Path) -> Option<&HashSet<OsString>> {
         self.closed.get(folder)
     }
 
-    pub(super) fn opens(&self, folder: &Path, name: &OsStr) -> bool {
+    pub(crate) fn opens(&self, folder: &Path, name: &OsStr) -> bool {
         !self.open.is_empty() && self.open.contains(&folder.join(name))
     }
 }

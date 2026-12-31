@@ -364,7 +364,26 @@ fn archives_can_be_made(screen: &mut Screen, behind: &Path) {
         finished(screen);
         let letter = |folder: &str| text(behind.join(folder).join("letter.txt"));
         assert_eq!(letter("Documents"), letter("before"), "{name}");
-        run(&format!("cd {}; rm -r before {name}", behind.display()));
+        run(&format!("rm -r {}/Documents", behind.display()));
+        screen.key("f5");
+        listed(screen, &name);
+        screen.select(&[&name]);
+        screen.command(Command::ExtractAndTrash);
+        screen.wait("the work or a question", |app| {
+            app.jobs.is_empty() || !app.dialogs.is_empty()
+        });
+        if asks(screen) {
+            assert!(screen.shows_part("cannot be moved to the trash"));
+            assert!(behind.join(&name).exists());
+            screen.click("Delete permanently");
+        }
+        finished(screen);
+        assert!(!behind.join(&name).exists());
+        assert_eq!(letter("Documents"), letter("before"), "{name}");
+        run(&format!(
+            "cd {}; rm -rf before .Trash-1000",
+            behind.display()
+        ));
         screen.key("f5");
     }
 }

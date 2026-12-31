@@ -2,6 +2,7 @@ use crate::app::App;
 use crate::app::access::may_change;
 use crate::app::ids;
 use crate::app::pane::Pane;
+use crate::ui::compare;
 use crate::ui::files::fit::fit;
 use crate::ui::kit::{self, Element, SMALL, nothing};
 use crate::ui::style::Style;
@@ -10,6 +11,7 @@ use iced::border::{Border, Radius};
 use iced::widget::{Space, column, container, row, space};
 use iced::{Alignment, Color, Length, Padding};
 use std::path::Path;
+use zestfiles_core::compare::Mark;
 use zestfiles_core::nav::Location;
 use zestfiles_core::{Entry, Kind, vcs};
 
@@ -20,6 +22,7 @@ pub struct Marks {
     pub broken: bool,
     pub locked: bool,
     pub git: Option<vcs::Status>,
+    pub compared: Option<Mark>,
     pub tags: Vec<Color>,
 }
 
@@ -39,7 +42,11 @@ impl Marks {
             link: entry.is_symlink(),
             broken: entry.kind == Kind::BrokenLink,
             locked,
-            git: git.filter(|status| *status != vcs::Status::Ignored),
+            git: git.filter(|status| *status != vcs::Status::Ignored && pane.compared.is_none()),
+            compared: pane
+                .compared
+                .as_ref()
+                .and_then(|compared| compared.mark(&entry.path)),
             tags: pane
                 .tags
                 .get(&entry.path)
@@ -58,6 +65,30 @@ pub fn git_colour(style: Style, status: vcs::Status) -> Color {
         vcs::Status::Untracked | vcs::Status::Added => style.success,
         vcs::Status::Modified => style.warning,
         vcs::Status::Deleted | vcs::Status::Conflicted => style.danger,
+    }
+}
+
+struct Sign {
+    name: &'static str,
+    text: &'static str,
+    colour: Color,
+}
+
+impl Marks {
+    fn sign(&self, style: Style, git_too: bool) -> Option<Sign> {
+        if let Some(mark) = self.compared {
+            return Some(Sign {
+                name: "compared",
+                text: compare::sign(mark),
+                colour: compare::colour(style, mark),
+            });
+        }
+        let status = self.git.filter(|_| git_too)?;
+        Some(Sign {
+            name: "git",
+            text: git_letter(status),
+            colour: git_colour(style, status),
+        })
     }
 }
 
@@ -117,7 +148,8 @@ fn tag_dots<'a>(marks: &Marks, path: &Path, size: f32) -> Element<'a> {
 }
 
 pub fn corners<'a>(style: Style, marks: &Marks, path: &Path, icon: f32) -> Element<'a> {
-    if !marks.link && !marks.locked && marks.git.is_none() && marks.tags.is_empty() {
+    let sign = marks.sign(style, true);
+    if !marks.link && !marks.locked && sign.is_none() && marks.tags.is_empty() {
         return nothing();
     }
     let size = (icon * 0.3).clamp(12.0, 24.0).round();
@@ -127,17 +159,17 @@ pub fn corners<'a>(style: Style, marks: &Marks, path: &Path, icon: f32) -> Eleme
     } else {
         tag_dots(marks, path, (size * 0.5).round())
     };
-    let git = marks.git.map_or_else(nothing, |status| {
+    let sign = sign.map_or_else(nothing, |sign| {
         disc(
             style,
             size,
-            fit(style, git_letter(status))
+            fit(style, sign.text)
                 .size(size * 0.66)
                 .font(kit::strong(style))
-                .colour(git_colour(style, status))
+                .colour(sign.colour)
                 .into(),
         )
-        .id(ids::mark("git", path))
+        .id(ids::mark(sign.name, path))
         .into()
     });
     let lock = if marks.locked {
@@ -151,7 +183,7 @@ pub fn corners<'a>(style: Style, marks: &Marks, path: &Path, icon: f32) -> Eleme
         nothing()
     };
     column![
-        row![tags, fill(), git],
+        row![tags, fill(), sign],
         space().height(Length::Fill),
         row![lock, fill(), link]
     ]
@@ -178,8 +210,8 @@ pub fn trailing<'a>(
     muted: Color,
     git_too: bool,
 ) -> Element<'a> {
-    let git = marks.git.filter(|_| git_too);
-    if !marks.locked && git.is_none() && marks.tags.is_empty() {
+    let sign = marks.sign(style, git_too);
+    if !marks.locked && sign.is_none() && marks.tags.is_empty() {
         return nothing();
     }
     let part = |shown: bool, name: &str, content: &dyn Fn() -> Element<'a>| {
@@ -200,15 +232,19 @@ pub fn trailing<'a>(
         part(marks.locked, "lock", &|| {
             kit::symbol("lock", (style.size * 0.9).round(), muted)
         }),
-        part(git.is_some(), "git", &|| {
-            git.map_or_else(nothing, |status| {
-                fit(style, git_letter(status))
-                    .size(style.size * SMALL)
-                    .font(kit::strong(style))
-                    .colour(git_colour(style, status))
-                    .into()
-            })
-        }),
+        part(
+            sign.is_some(),
+            sign.as_ref().map_or("git", |sign| sign.name),
+            &|| {
+                sign.as_ref().map_or_else(nothing, |sign| {
+                    fit(style, sign.text)
+                        .size(style.size * SMALL)
+                        .font(kit::strong(style))
+                        .colour(sign.colour)
+                        .into()
+                })
+            }
+        ),
     ]
     .align_y(Alignment::Center)
     .into()

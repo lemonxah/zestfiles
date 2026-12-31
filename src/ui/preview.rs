@@ -4,12 +4,10 @@ use crate::ui::fresh::fresh;
 use crate::ui::kit::{self, Element, SMALL, filled, nothing};
 use crate::ui::style::Style;
 use crate::ui::tags::{colour, dot};
-use crate::ui::{shorten, statusbar};
+use crate::ui::{document, shorten, statusbar};
 use iced::widget::scrollable::{Direction, Scrollbar};
-use iced::widget::text::Wrapping;
 use iced::widget::{Id, Row, column, container, image, responsive, row, scrollable};
-use iced::{Alignment, Color, ContentFit, Font, Length, Padding, Size};
-use std::borrow::Cow;
+use iced::{Alignment, Color, ContentFit, Length, Padding, Size};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
@@ -17,14 +15,14 @@ use zestfiles_core::Entry;
 use zestfiles_core::entry::Kind;
 use zestfiles_core::format::{self, count};
 use zestfiles_core::nav::Location;
-use zestfiles_core::preview::{Content, Preview};
+use zestfiles_core::preview::markdown::Document;
+use zestfiles_core::preview::{Content, Preview, Text};
 use zestfiles_core::tags::label;
 use zestfiles_core::{mime, vcs};
 
 const PATIENCE: Duration = Duration::from_millis(300);
 const MARGIN: f32 = 12.0;
 const NAMES: usize = 200;
-const TAB: usize = 4;
 
 pub fn picture_id() -> Id {
     Id::new("preview:picture")
@@ -56,7 +54,8 @@ enum Value {
 }
 
 pub(super) enum Body<'a> {
-    Text { text: &'a str, truncated: bool },
+    Text(&'a Text),
+    Document(&'a Document),
     List { title: String, items: List<'a> },
     Note(&'static str),
 }
@@ -134,7 +133,7 @@ fn folder<'a>(app: &App, pane: &Pane) -> Subject<'a> {
                 )
             }
         }
-        Location::Largest(folder) => (
+        Location::Largest(folder) | Location::Duplicates(folder) => (
             app.folder_names(folder),
             "folder",
             folder.to_string_lossy().into_owned(),
@@ -306,7 +305,7 @@ fn file<'a>(app: &'a App, pane: &'a Pane, entry: &'a Entry, size: Size) -> Subje
     }
 
     let late = app.now.duration_since(app.preview_since) > PATIENCE;
-    let content = contents(preview, units, late);
+    let content = contents(app, preview, late);
     Subject {
         key: key(&entry.path),
         icons: if entry.is_dir() {
@@ -323,18 +322,25 @@ fn file<'a>(app: &'a App, pane: &'a Pane, entry: &'a Entry, size: Size) -> Subje
     }
 }
 
-pub(super) fn contents(
-    preview: Option<&Preview>,
-    units: format::Units,
+pub(super) fn contents<'a>(
+    app: &App,
+    preview: Option<&'a Preview>,
     late: bool,
-) -> Option<Body<'_>> {
+) -> Option<Body<'a>> {
+    let units = app.config.view.units;
     match preview.map(|preview| &preview.content) {
         None => late.then_some(Body::Note("Loading")),
-        Some(Content::Text { text, .. }) if text.is_empty() => Some(Body::Note("Empty file")),
-        Some(Content::Text { text, truncated }) => Some(Body::Text {
-            text,
-            truncated: *truncated,
-        }),
+        Some(Content::Text(text)) if text.text.is_empty() => Some(Body::Note("Empty file")),
+        Some(Content::Text(text)) => {
+            let document = text.document.as_ref();
+            let formatted = document
+                .filter(|document| app.config.view.format_markdown && !document.blocks.is_empty());
+            Some(formatted.map_or(Body::Text(text), Body::Document))
+        }
+        Some(Content::Document(document)) if document.blocks.is_empty() => {
+            Some(Body::Note("No text"))
+        }
+        Some(Content::Document(document)) => Some(Body::Document(document)),
         Some(Content::Folder { total: 0, .. }) => Some(Body::Note("Empty folder")),
         Some(Content::Folder { names, total }) => Some(Body::List {
             title: count(*total, "item", "items"),
@@ -382,7 +388,7 @@ fn picture<'a>(app: &App, entry: &Entry, size: Size) -> Option<Element<'a>> {
     let most = (size.width * 0.75).min(size.height * 0.5);
     let known = match app.preview.as_ref().map(|(_, preview)| &preview.content) {
         Some(Content::Image { width, height }) => Some((*width, *height)),
-        _ => png_size(handle),
+        _ => picture_size(handle),
     };
     let height = known.map_or(most, |(width, height)| {
         let (width, height) = (width as f32, height as f32);
@@ -403,9 +409,11 @@ fn picture<'a>(app: &App, entry: &Entry, size: Size) -> Option<Element<'a>> {
     )
 }
 
-fn png_size(handle: &image::Handle) -> Option<(u32, u32)> {
-    let image::Handle::Bytes(_, bytes) = handle else {
-        return None;
+fn picture_size(handle: &image::Handle) -> Option<(u32, u32)> {
+    let bytes = match handle {
+        image::Handle::Bytes(_, bytes) => bytes,
+        image::Handle::Rgba { width, height, .. } => return Some((*width, *height)),
+        image::Handle::Path(..) => return None,
     };
     let number = |at: usize| Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
     if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -547,18 +555,12 @@ pub(super) fn body<'a>(style: Style, content: Body<'a>, id: Id) -> Element<'a> {
     };
     let (title, area, more) = match content {
         Body::Note(text) => (nothing(), note(text.into()), nothing()),
-        Body::Text { text, truncated } => (
+        Body::Text(text) => (
             nothing(),
             container(
                 scrollable(
-                    container(
-                        iced::widget::text(untabbed(text))
-                            .size(small)
-                            .font(Font::MONOSPACE)
-                            .color(style.text)
-                            .wrapping(Wrapping::None),
-                    )
-                    .padding([8.0, MARGIN]),
+                    container(document::code(style, &text.text, &text.pieces, small))
+                        .padding([8.0, MARGIN]),
                 )
                 .id(id)
                 .direction(Direction::Both {
@@ -572,7 +574,24 @@ pub(super) fn body<'a>(style: Style, content: Body<'a>, id: Id) -> Element<'a> {
             .height(Length::Fill)
             .style(move |_| filled(style.background))
             .into(),
-            if truncated {
+            if text.truncated {
+                note("Only the beginning is shown".into())
+            } else {
+                nothing()
+            },
+        ),
+        Body::Document(document) => (
+            nothing(),
+            container(
+                kit::scroll(style, document::document(style, document, small, MARGIN))
+                    .id(id)
+                    .width(Length::Fill)
+                    .height(Length::Fill),
+            )
+            .height(Length::Fill)
+            .style(move |_| filled(style.background))
+            .into(),
+            if document.cut {
                 note("Only the beginning is shown".into())
             } else {
                 nothing()
@@ -619,32 +638,6 @@ pub(super) fn body<'a>(style: Style, content: Body<'a>, id: Id) -> Element<'a> {
     column![kit::line(style), title, area, more]
         .height(Length::Fill)
         .into()
-}
-
-fn untabbed(text: &str) -> Cow<'_, str> {
-    if !text.contains('\t') {
-        return Cow::Borrowed(text);
-    }
-    let mut spaced = String::with_capacity(text.len() * 2);
-    let mut column = 0;
-    for letter in text.chars() {
-        match letter {
-            '\t' => {
-                let width = TAB - column % TAB;
-                spaced.extend(std::iter::repeat_n(' ', width));
-                column += width;
-            }
-            '\n' => {
-                spaced.push(letter);
-                column = 0;
-            }
-            _ => {
-                spaced.push(letter);
-                column += 1;
-            }
-        }
-    }
-    Cow::Owned(spaced)
 }
 
 fn bar() -> Scrollbar {

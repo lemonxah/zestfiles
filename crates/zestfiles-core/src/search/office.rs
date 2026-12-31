@@ -16,7 +16,7 @@ const TEXT_BYTES: u64 = 64 * 1024 * 1024;
 const DEPTH: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Format {
+pub(crate) enum Format {
     Text,
     Sheet,
     Slides,
@@ -25,7 +25,7 @@ pub(super) enum Format {
 }
 
 impl Format {
-    pub(super) fn of(extension: &str) -> Option<Self> {
+    pub(crate) fn of(extension: &str) -> Option<Self> {
         Some(match extension {
             "docx" | "docm" | "dotx" | "dotm" => Self::Text,
             "xlsx" | "xlsm" | "xltx" | "xltm" => Self::Sheet,
@@ -55,9 +55,9 @@ impl Place {
 }
 
 #[derive(Clone)]
-pub(super) struct Guard {
-    pub(super) control: Control,
-    pub(super) until: Instant,
+pub(crate) struct Guard {
+    pub(crate) control: Control,
+    pub(crate) until: Instant,
 }
 
 impl Guard {
@@ -115,7 +115,7 @@ struct Member {
     offset: u64,
 }
 
-struct Package {
+pub(crate) struct Package {
     file: File,
     members: Vec<Member>,
     left: u64,
@@ -132,7 +132,7 @@ fn read_at(file: &mut File, offset: u64, length: u64) -> io::Result<Vec<u8>> {
 }
 
 impl Package {
-    fn open(mut file: File) -> io::Result<Self> {
+    pub(crate) fn open(mut file: File) -> io::Result<Self> {
         let length = file.metadata()?.len();
         let tail_length = length.min(TAIL);
         let tail = read_at(&mut file, length - tail_length, tail_length)?;
@@ -169,7 +169,7 @@ impl Package {
         })
     }
 
-    fn matching(&self, prefix: &str) -> Vec<String> {
+    pub(crate) fn matching(&self, prefix: &str) -> Vec<String> {
         let number = |name: &str| -> u32 {
             name.chars()
                 .filter(char::is_ascii_digit)
@@ -192,7 +192,7 @@ impl Package {
         names
     }
 
-    fn read<'a>(
+    pub(crate) fn read<'a>(
         &'a mut self,
         name: &str,
         guard: &'a Guard,
@@ -259,20 +259,23 @@ const OPEN: Grammar = Grammar {
 
 type Take<'a> = dyn FnMut(Place, &str) -> bool + 'a;
 
-fn attribute(tag: &BytesStart, name: &str) -> Option<String> {
+pub(crate) fn attribute(tag: &BytesStart, name: &str) -> Option<String> {
     tag.attributes()
         .flatten()
         .find(|attribute| attribute.key.as_ref() == name)
         .map(|attribute| attribute.value.into_owned())
 }
 
-fn xml<R: BufRead>(source: R) -> Reader<R> {
+pub(crate) fn xml<R: BufRead>(source: R) -> Reader<R> {
     let mut reader = Reader::from_reader(source);
     reader.config_mut().expand_empty_elements = true;
     reader
 }
 
-fn event<'b, R: BufRead>(reader: &mut Reader<R>, buffer: &'b mut Vec<u8>) -> io::Result<Event<'b>> {
+pub(crate) fn event<'b, R: BufRead>(
+    reader: &mut Reader<R>,
+    buffer: &'b mut Vec<u8>,
+) -> io::Result<Event<'b>> {
     buffer.clear();
     reader.read_event_into(buffer).map_err(|_| broken())
 }
@@ -367,9 +370,20 @@ fn lines(
     }
 }
 
-fn slides(package: &mut Package, guard: &Guard) -> io::Result<Vec<String>> {
+pub(crate) struct Part {
+    pub(crate) title: String,
+    pub(crate) file: String,
+}
+
+pub(crate) fn ordered(
+    package: &mut Package,
+    folder: &str,
+    index: &str,
+    element: &str,
+    guard: &Guard,
+) -> io::Result<Vec<Part>> {
     let mut targets = Vec::new();
-    if let Some(source) = package.read("ppt/_rels/presentation.xml.rels", guard)? {
+    if let Some(source) = package.read(&format!("{folder}/_rels/{index}.rels"), guard)? {
         let mut reader = xml(source);
         let mut buffer = Vec::new();
         loop {
@@ -380,7 +394,7 @@ fn slides(package: &mut Package, guard: &Guard) -> io::Result<Vec<String>> {
                     {
                         let target = match target.strip_prefix('/') {
                             Some(target) => target.to_string(),
-                            None => format!("ppt/{target}"),
+                            None => format!("{folder}/{target}"),
                         };
                         targets.push((id, target));
                     }
@@ -391,18 +405,21 @@ fn slides(package: &mut Package, guard: &Guard) -> io::Result<Vec<String>> {
         }
     }
     let mut order = Vec::new();
-    if let Some(source) = package.read("ppt/presentation.xml", guard)? {
+    if let Some(source) = package.read(&format!("{folder}/{index}"), guard)? {
         let mut reader = xml(source);
         let mut buffer = Vec::new();
         loop {
             match event(&mut reader, &mut buffer)? {
-                Event::Start(tag) if tag.local_name().as_ref() == "sldId" => {
+                Event::Start(tag) if tag.local_name().as_ref() == element => {
                     let id = attribute(&tag, "r:id");
                     order.extend(
                         targets
                             .iter()
                             .find(|(known, _)| Some(known) == id.as_ref())
-                            .map(|(_, target)| target.clone()),
+                            .map(|(_, target)| Part {
+                                title: attribute(&tag, "name").unwrap_or_default(),
+                                file: target.clone(),
+                            }),
                     );
                 }
                 Event::Eof => break,
@@ -411,6 +428,11 @@ fn slides(package: &mut Package, guard: &Guard) -> io::Result<Vec<String>> {
         }
     }
     Ok(order)
+}
+
+pub(crate) fn slides(package: &mut Package, guard: &Guard) -> io::Result<Vec<String>> {
+    let slides = ordered(package, "ppt", "presentation.xml", "sldId", guard)?;
+    Ok(slides.into_iter().map(|slide| slide.file).collect())
 }
 
 pub(super) fn read(file: File, format: Format, guard: &Guard, take: &mut Take) -> io::Result<bool> {
@@ -486,7 +508,7 @@ pub(super) fn read(file: File, format: Format, guard: &Guard, take: &mut Take) -
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use super::*;
     use flate2::Compression;
     use flate2::write::DeflateEncoder;

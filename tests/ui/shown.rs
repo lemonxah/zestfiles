@@ -9,6 +9,7 @@ use iced::{Background, Color, Rectangle, Size};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 use zestfiles::app::ToastKind;
 use zestfiles::app::dialog::{
     Confirm, Dialog, DialogMessage, FolderName, OpenHow, Opening as Many, PreferencesPage,
@@ -17,6 +18,7 @@ use zestfiles::app::dialog::{
 use zestfiles::app::message::Message;
 use zestfiles::app::pane;
 use zestfiles::app::tags::{TagDialog, TagMessage};
+use zestfiles::app::versions::VersionsMessage;
 use zestfiles::ui::kit::{self, Look};
 use zestfiles::ui::measure;
 use zestfiles::ui::style::Style;
@@ -27,6 +29,7 @@ use zestfiles_core::nav::Location;
 use zestfiles_core::network::Server;
 use zestfiles_core::tags::Tag;
 use zestfiles_core::theme::{self, Theme};
+use zestfiles_core::versions::{Found, Version};
 
 const WINDOWS: [(f32, f32); 2] = [(420.0, 300.0), (1200.0, 800.0)];
 
@@ -53,7 +56,39 @@ fn launcher(screen: &mut Screen, text: &str) {
     screen.key("enter");
 }
 
-const OTHERS: [Opening; 25] = [
+const OTHERS: [Opening; 27] = [
+    ("versions list", |screen| {
+        screen.select(&[LONG]);
+        screen.command(Command::OlderVersions);
+        let path = screen.path(LONG);
+        let version = Version {
+            path: path.clone(),
+            snapshot: screen.path(".snapshots/1234/snapshot"),
+            made: SystemTime::now(),
+            modified: SystemTime::now(),
+            size: 123_456_789,
+        };
+        let found = Ok(Found {
+            versions: vec![version; 12],
+            snapshots: 1234,
+            closed: 12,
+            supported: true,
+        });
+        let message = VersionsMessage::Found(path, found);
+        screen.send(Message::Dialog(DialogMessage::Versions(message)));
+    }),
+    ("versions", |screen| {
+        screen.select(&[LONG]);
+        screen.command(Command::OlderVersions);
+        let path = screen.path(LONG);
+        let found = Ok(Found {
+            closed: 12,
+            supported: true,
+            ..Found::default()
+        });
+        let message = VersionsMessage::Found(path, found);
+        screen.send(Message::Dialog(DialogMessage::Versions(message)));
+    }),
     ("empty trash", |screen| {
         show(screen, Dialog::Confirm(Confirm::EmptyTrash));
     }),
@@ -284,13 +319,14 @@ fn kind(dialog: &Dialog) -> &'static str {
         Dialog::SaveSearch(_) => "save search",
         Dialog::SearchName { .. } => "search name",
         Dialog::Properties(_) => "properties",
+        Dialog::Versions(_) => "versions",
         Dialog::Preferences(_) => "preferences",
         Dialog::Tag(_) => "tag",
         Dialog::About => "about",
     }
 }
 
-const KINDS: usize = 25;
+const KINDS: usize = 26;
 
 const MOUNT: &str = "Error mounting /dev/sdb1 at /run/media/me/x: wrong fs type, bad option, bad superblock on /dev/sdb1, missing codepage or helper program, or other error";
 const DENIED: &str = "You do not have permission to open this folder";
@@ -484,6 +520,14 @@ fn everything_that_can_be_clicked_in_a_dialog_takes_the_focus() {
             let first = chosen(&screen);
             screen.key("down");
             assert_ne!(chosen(&screen), first);
+            continue;
+        }
+        if *name == "versions list" {
+            screen.key("down");
+            let Some(Dialog::Versions(versions)) = screen.app.dialogs.last() else {
+                panic!("the dialog closed");
+            };
+            assert_eq!(versions.selected, 1);
             continue;
         }
         let area = written(&mut screen)

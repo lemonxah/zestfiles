@@ -82,6 +82,7 @@ pub enum SpaceMessage {
     Up,
     List(bool),
     Again,
+    Duplicates,
     Close,
 }
 
@@ -157,6 +158,7 @@ pub fn run(work: Work, env: &Env, emit: &Emit) {
                 trashed: Vec::new(),
                 usage: None,
                 writable: false,
+                snapshots: false,
             };
             emit(Message::Pane(
                 pane,
@@ -689,6 +691,10 @@ impl App {
                 map.again = true;
                 self.focus_pane(id);
                 self.load(id);
+            }
+            SpaceMessage::Duplicates => {
+                self.focus_pane(id);
+                self.show_duplicates();
             }
             SpaceMessage::Close => {
                 self.focus_pane(id);

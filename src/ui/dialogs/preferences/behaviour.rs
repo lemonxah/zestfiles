@@ -167,6 +167,15 @@ pub fn view<'a>(page: Page<'a>) -> Element<'a> {
                     behaviour.confirm_delete,
                     |config, on| config.behaviour.confirm_delete = on,
                 ),
+                page.toggle(
+                    text(
+                        "behaviour.trash-replaced",
+                        "Move replaced files to the trash",
+                        "Undo can then bring them back"
+                    ),
+                    behaviour.trash_replaced,
+                    |config, on| config.behaviour.trash_replaced = on,
+                ),
                 page.pick(
                     text(
                         "behaviour.trash-days",

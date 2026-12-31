@@ -281,6 +281,14 @@ const SYMBOLS: &[(&str, &[u8])] = &[
     ),
     ("tag", include_bytes!("../../assets/symbols/tag.svg")),
     (
+        "compare",
+        include_bytes!("../../assets/symbols/columns-2.svg"),
+    ),
+    (
+        "duplicates",
+        include_bytes!("../../assets/symbols/file-stack.svg"),
+    ),
+    (
         "templates",
         include_bytes!("../../assets/symbols/file-stack.svg"),
     ),

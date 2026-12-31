@@ -12,6 +12,7 @@ use crate::ui::kit::{self, Element, Look};
 use iced::Length;
 use iced::widget::{Column, row};
 use std::path::{Path, PathBuf};
+use zestfiles_core::archive::Format;
 use zestfiles_core::entry::display_name;
 use zestfiles_core::format;
 use zestfiles_core::nav::Location;
@@ -133,30 +134,44 @@ fn room<'a>(app: &'a App, asking: &Asking, folder: &Path, needed: u64, free: u64
         ) => "Move anyway",
         Some(JobSpec::Extract { .. } | JobSpec::Unpack { .. }) => "Extract anyway",
         Some(JobSpec::Download { .. }) => "Save anyway",
+        Some(JobSpec::Compress { .. }) => "Compress anyway",
         _ => "Copy anyway",
     };
+    let may_shrink = matches!(
+        job.map(|job| &job.spec),
+        Some(JobSpec::Compress { compression, .. }) if compression.format != Format::Tar
+    );
     let name = if folder == app.env.archives.folder() {
         brief(&short_path(folder, &app.env.home), title_letters(app))
     } else {
         folder_name(app, folder)
     };
-    frame(
-        format!("Not enough space in “{name}”"),
-        440.0 * unit(app.style),
-    )
-    .mark("warning", app.style.warning)
-    .part(kit::wrapped(
-        app.style,
-        format!(
-            "{} are needed and {} are free, {} are missing.",
-            size(needed),
-            size(free),
-            size(needed.saturating_sub(free))
-        ),
-    ))
-    .cancel(app)
-    .button(app, anyway, Look::Outlined, reply(Reply::Proceed))
-    .view(app)
+    let (title, text) = if may_shrink {
+        (
+            format!("“{name}” may not have enough space"),
+            format!(
+                "The files have {} and {} are free. The archive can be smaller than the files.",
+                size(needed),
+                size(free)
+            ),
+        )
+    } else {
+        (
+            format!("Not enough space in “{name}”"),
+            format!(
+                "{} are needed and {} are free, {} are missing.",
+                size(needed),
+                size(free),
+                size(needed.saturating_sub(free))
+            ),
+        )
+    };
+    frame(title, 440.0 * unit(app.style))
+        .mark("warning", app.style.warning)
+        .part(kit::wrapped(app.style, text))
+        .cancel(app)
+        .button(app, anyway, Look::Outlined, reply(Reply::Proceed))
+        .view(app)
 }
 
 fn too_large<'a>(

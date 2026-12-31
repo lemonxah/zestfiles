@@ -1,3 +1,4 @@
+use super::font::{self, Sample, is_font};
 use super::{
     Thumbnailer, built_in_format, file_uri, is_built_in, open_image, open_regular, quietly, shrink,
     upright,
@@ -55,6 +56,20 @@ impl Thumbnailer {
             ));
         }
         let file = open_regular(&path)?;
+        if is_font(&entry.mime) {
+            let pixels = bounds.0.min(bounds.1.saturating_mul(4) / 3);
+            let pixels = pixels.clamp(1, LARGEST_OF_PROGRAMS);
+            let image = font::draw(file, Sample::Page, pixels)
+                .ok_or_else(|| Error::Invalid("This font cannot be read.".into()))?;
+            control.check()?;
+            return Ok(Large {
+                width: image.width(),
+                height: image.height(),
+                opaque: true,
+                original: None,
+                pixels: image.into_rgba8().into_raw(),
+            });
+        }
         let folder = tempfile::tempdir().at(std::env::temp_dir())?;
         let known = is_built_in(&entry.mime)
             .then(|| {

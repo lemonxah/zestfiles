@@ -1,6 +1,7 @@
 use crate::app::message::{Message, PaneMessage};
 use crate::app::pane::{Pane, Status, ZOOM_STEPS};
 use crate::app::{App, pane_message, status_height};
+use crate::ui::compare;
 use crate::ui::files::folder_size;
 use crate::ui::keyed::press;
 use crate::ui::kit::{self, Element, Look, SMALL, filled, nothing};
@@ -115,7 +116,15 @@ fn summary(app: &App, pane: &Pane) -> (String, String) {
                 Kind::File => Some(format!(", {}", size(entry.size, units))),
                 _ => None,
             };
-            return (entry.name.clone(), tail.unwrap_or_default());
+            let mut tail = tail.unwrap_or_default();
+            let mark = pane
+                .compared
+                .as_ref()
+                .and_then(|compared| compared.mark(&entry.path));
+            if let Some(mark) = mark {
+                tail = format!("{tail}, {}", compare::words(mark));
+            }
+            return (entry.name.clone(), tail);
         }
         many => {
             let folders = many.iter().filter(|entry| entry.is_dir()).count();

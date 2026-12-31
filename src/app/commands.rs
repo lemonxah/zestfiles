@@ -2,6 +2,7 @@ use super::dialog::{
     ChooseFor, Confirm, Connect, Dialog, DialogMessage, NewKind, Preferences, PreferencesPage,
     Properties, PropertiesPage,
 };
+use super::duplicates::Keep;
 use super::effect::{Effect, JobSpec};
 use super::lookups::{Lookup, Purpose};
 use super::menu::{Menu, MenuKey, MenuMessage};
@@ -14,6 +15,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use zestfiles_core::archive::Destination;
+use zestfiles_core::compare::Side;
 use zestfiles_core::config::{Section, ViewMode};
 use zestfiles_core::keymap::Command;
 use zestfiles_core::nav::Location;
@@ -101,6 +103,9 @@ impl App {
             }
             Command::CloseWindow => self.handle(Message::CloseRequested),
             Command::SplitView => self.toggle_split(),
+            Command::CompareSides => self.toggle_comparison(),
+            Command::CopyMissingLeft => self.copy_missing(Side::Right),
+            Command::CopyMissingRight => self.copy_missing(Side::Left),
             Command::OtherPane => {
                 let tab = self.tab_mut();
                 if tab.panes.len() > 1 {
@@ -228,6 +233,12 @@ impl App {
                     self.choose_folder(ChooseFor::Extract(archives));
                 }
             }
+            Command::ExtractAndTrash => {
+                if *self.pane().location() != Location::Trash {
+                    let archives = self.selected_archives();
+                    self.extract_and_trash(archives);
+                }
+            }
             Command::Compress => self.open_compress(),
             Command::Properties => {
                 let entries: Vec<Entry> = self.pane().selected().into_iter().cloned().collect();
@@ -248,6 +259,10 @@ impl App {
             Command::DetailsView => self.set_mode(id, ViewMode::Details),
             Command::DiskUsage => self.toggle_map(),
             Command::LargestFiles => self.show_largest(),
+            Command::OlderVersions => self.show_versions(),
+            Command::FindDuplicates => self.show_duplicates(),
+            Command::SelectOlderCopies => self.select_copies(Keep::Newest),
+            Command::SelectNewerCopies => self.select_copies(Keep::Oldest),
             Command::ZoomIn => self.zoom(id, 1),
             Command::ZoomOut => self.zoom(id, -1),
             Command::ZoomReset => self.reset_zoom(id),

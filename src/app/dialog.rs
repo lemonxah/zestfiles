@@ -3,6 +3,7 @@ use crate::app::finder::SaveSearch;
 use crate::app::folder_icon::ChangeIcon;
 use crate::app::message::{DropAction, Failure, JobId, OpenIn, PaneId};
 use crate::app::tags::{TagDialog, TagMessage};
+use crate::app::versions::{Versions, VersionsMessage};
 use crate::app::web_drop::WebDrop;
 use iced::widget::Id;
 use std::collections::HashSet;
@@ -326,6 +327,7 @@ pub enum PasswordFor {
     Extract {
         archive: PathBuf,
         destination: Destination,
+        trash: bool,
     },
     Unlock(Box<Device>),
     Archive {
@@ -665,6 +667,7 @@ pub enum Dialog {
         name: String,
     },
     Properties(Box<Properties>),
+    Versions(Versions),
     Preferences(Preferences),
     Tag(TagDialog),
     About,
@@ -720,6 +723,7 @@ pub enum DialogMessage {
     Facts(PathBuf, Box<Facts>),
     OpensWith(String),
     ComputeChecksums,
+    Versions(VersionsMessage),
     ChecksumProgress(PathBuf, f32),
     Checksums(PathBuf, Result<Checksums, Failure>),
     Expected(String),

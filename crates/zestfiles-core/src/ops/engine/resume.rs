@@ -29,7 +29,7 @@ fn modified(metadata: &Metadata) -> i128 {
     i128::from(metadata.mtime()) * SECOND + i128::from(metadata.mtime_nsec())
 }
 
-fn is_alike(source: &Metadata, target: &Metadata, steps_of_two: bool) -> bool {
+pub(super) fn is_alike(source: &Metadata, target: &Metadata, steps_of_two: bool) -> bool {
     let grain = if steps_of_two {
         2 * SECOND
     } else if target.mtime_nsec() == 0 {

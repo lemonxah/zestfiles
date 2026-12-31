@@ -68,6 +68,7 @@ pub struct Conflict {
     pub target: Entry,
     pub suggested_name: String,
     pub own: bool,
+    pub kept: bool,
 }
 
 impl Conflict {
@@ -135,18 +136,29 @@ pub fn transfer(
     control: &Control,
     observer: &dyn Observer,
 ) -> Result<Outcome> {
-    transfer_on(&Drives::system(), kind, sources, folder, control, observer)
+    transfer_on(
+        &Drives::system(),
+        None,
+        kind,
+        sources,
+        folder,
+        control,
+        observer,
+    )
 }
 
 pub fn transfer_on(
     drives: &Drives,
+    replaced: Option<&Trash>,
     kind: Transfer,
     sources: &[PathBuf],
     folder: &Path,
     control: &Control,
     observer: &dyn Observer,
 ) -> Result<Outcome> {
-    let engine = Engine::new(kind, control, observer).on(drives);
+    let engine = Engine::new(kind, control, observer)
+        .on(drives)
+        .keeping(replaced);
     transfer_with(engine, kind, sources, folder)
 }
 
@@ -170,14 +182,39 @@ fn transfer_with(
 
 pub fn go_on(
     drives: &Drives,
+    replaced: Option<&Trash>,
     kind: Transfer,
     items: &[Again],
     folder: &Path,
     control: &Control,
     observer: &dyn Observer,
 ) -> Result<Outcome> {
-    let mut engine = Engine::new(kind, control, observer).on(drives);
+    let mut engine = Engine::new(kind, control, observer)
+        .on(drives)
+        .keeping(replaced);
     engine.go_on(items, &folder_at(folder)?)?;
+    Ok(engine.outcome)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Missing {
+    pub source: PathBuf,
+    pub folder: PathBuf,
+}
+
+pub fn fill_in(
+    drives: &Drives,
+    replaced: Option<&Trash>,
+    items: &[Missing],
+    root: &Path,
+    newer: bool,
+    control: &Control,
+    observer: &dyn Observer,
+) -> Result<Outcome> {
+    let mut engine = Engine::new(Transfer::Copy, control, observer)
+        .on(drives)
+        .keeping(replaced);
+    engine.fill_in(items, &folder_at(root)?, newer)?;
     Ok(engine.outcome)
 }
 

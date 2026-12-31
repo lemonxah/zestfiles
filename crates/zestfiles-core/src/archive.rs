@@ -20,6 +20,7 @@ pub use visits::{Visits, is_quick, sweep};
 use crate::drives::Drives;
 use crate::entry::display_name;
 use crate::ops::{Conflict, Decision, Observer, OnFailure, Resolution};
+use crate::trash::Trash;
 use crate::{Control, Error, Progress, Result};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -132,6 +133,10 @@ pub fn first_volume(path: &Path) -> PathBuf {
     names::first_volume(path)
 }
 
+pub fn volumes(first: &Path) -> Result<Vec<PathBuf>> {
+    names::volumes(first)
+}
+
 fn open(path: &Path, control: &Control) -> Result<(near::Opened, Format)> {
     let path = std::path::absolute(path).map_err(|source| Error::Io {
         path: path.to_path_buf(),
@@ -205,6 +210,7 @@ pub fn inspect(path: &Path, password: Option<&str>, control: &Control) -> Result
 #[derive(Clone, Copy)]
 pub struct Task<'a> {
     pub drives: &'a Drives,
+    pub replaced: Option<&'a Trash>,
     pub control: &'a Control,
     pub observer: &'a dyn Observer,
 }
@@ -328,4 +334,13 @@ pub fn create(
         control,
         progress,
     )
+}
+
+pub fn create_on(
+    task: &Task<'_>,
+    sources: &[PathBuf],
+    target: &Path,
+    compression: &Compression,
+) -> Result<PathBuf> {
+    create::create_on(task, sources, target, compression, &Tools::find())
 }

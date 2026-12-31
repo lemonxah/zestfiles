@@ -11,7 +11,10 @@ A file browser for Wayland, written in Rust with iced. The interface is small, s
 - Icon, compact and details views, with sorting, grouping, zoom and thumbnails. Every folder can keep its own view
 - Details view with folders that open in the list, sizes of folders, and columns for the details of pictures, audio and video
 - [Disk usage](#disk-usage): the sizes of folders and files as a ring chart next to the list, and a list of the largest files
-- Tabs, split view, folder tree and a preview panel for text, pictures, PDF files, archives and media details
+- [Duplicate files](#duplicate-files) in a folder and all folders inside it
+- [Comparing two folders](#comparing-two-folders) in the split view, and copying what is missing on one side
+- [Older versions](#older-versions) of files and folders from btrfs snapshots
+- Tabs, split view, folder tree and a preview panel for text, source code, Markdown, office files, pictures, fonts, PDF files, archives and media details
 - Large preview at the size of the window with zoom
 - Tabs that can move to a window of their own, and folders from other programs as tabs of the open window
 - Sidebar with places, bookmarks, devices, network and tags
@@ -47,6 +50,7 @@ Packages for 64-bit Intel and AMD are attached to each [release](https://github.
 | Arch | `zestfiles` in the AUR, or `makepkg -si` in `pkg/arch/zestfiles-git` for the latest code |
 | Debian 12, Ubuntu 22.04 and newer | `sudo apt install ./zestfiles_*-debian12_amd64.deb` |
 | Debian 13, Ubuntu 24.04 and newer | `sudo apt install ./zestfiles_*-debian13_amd64.deb` |
+| Ubuntu 24.04 and 26.04, with updates | `sudo add-apt-repository ppa:lemonxah/tools && sudo apt install zestfiles` |
 | Fedora | `sudo dnf install ./zestfiles-*.rpm` |
 | Nix | `nix profile install github:lemonxah/zestfiles` |
 | Other systems | The AppImage: make it executable and run it |
@@ -109,7 +113,7 @@ zestfiles starts other programs for some tasks. Without them only that task is m
 | `gsettings` | glib2 | libglib2.0-bin | Name of the system icon theme |
 | `xdg-open` | xdg-utils | xdg-utils | Web links when no default web browser is set |
 
-Thumbnails of PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, QOI, TGA and PNM pictures are built in. For other types, such as video, the `.thumbnailer` files of installed programs are used, for example those of ffmpegthumbnailer. A program that makes a thumbnail is stopped after 20 seconds, one that reads the details of a file after 10. Both get at most 4 GiB of memory. Thumbnails are stored in `~/.cache/thumbnails`, which other programs share.
+Thumbnails of PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, QOI, TGA and PNM pictures and of TTF, OTF and TTC fonts are built in. For other types, such as video, the `.thumbnailer` files of installed programs are used, for example those of ffmpegthumbnailer. A program that makes a thumbnail is stopped after 20 seconds, one that reads the details of a file after 10. Both get at most 4 GiB of memory. Thumbnails are stored in `~/.cache/thumbnails`, which other programs share.
 
 ## Use
 
@@ -118,8 +122,8 @@ Usage: zestfiles [OPTIONS] [LOCATION]...
 
 Opens a window with one tab for each location. A location is a folder, a file
 to show in its folder, a file:// address, a network address such as
-smb://server/share, or one of trash:, recent:, network:, tag:NAME and
-largest:/FOLDER.
+smb://server/share, or one of trash:, recent:, network:, tag:NAME,
+largest:/FOLDER and duplicates:/FOLDER.
 
 Options:
   -n, --new-window       Always open a window, without the last tabs
@@ -163,7 +167,7 @@ Dropping files moves them on the same disk and copies them to another disk or th
 
 Before anything is written, the target is checked:
 
-- When the free space is too small, a question shows how much is needed and how much is free. Moves on the same file system and copies on the same btrfs or XFS file system need no space. For extracting, the sizes in the list of the archive are added up
+- When the free space is too small, a question shows how much is needed and how much is free. Moves on the same file system and copies on the same btrfs or XFS file system need no space. For extracting, the sizes in the list of the archive are added up. For creating an archive, the sizes of the files are added up, although a compressed archive can be smaller
 - Files of 4 GiB and more are listed when the target is FAT32, and can be left out. An archive with such a file is not extracted there
 - Names that FAT, exFAT or NTFS do not allow can be changed one by one, or all at once with "Do this for all"
 
@@ -171,11 +175,11 @@ A question about a conflict, a failure, a program that is to be started, a file 
 
 Items on a drive without a trash can be deleted permanently instead. The question appears before the task starts and only its button confirms it, not `Enter` or a held `Delete` key. When the drive has a usable trash by then, the items go there.
 
-When a name is taken, a question offers to replace the existing item, to keep both, to skip the new one, and to merge two folders. Undo does not bring back what was replaced. Items that the same task has just put there are replaced only after a question of their own, also after "Do this for all". An item that another program put there while the new one was copied is not replaced, and the task reports it.
+When a name is taken, a question offers to replace the existing item, to keep both, to skip the new one, and to merge two folders. Replaced items go to the trash, and Undo brings them back. On a drive without a usable trash, such as a server, they are removed for good, and the question says which of the two happens. With `trash-replaced = false` they are always removed. Items that the same task has just put there are replaced only after a question of their own, also after "Do this for all". An item that another program put there while the new one was copied is not replaced, and the task reports it.
 
 Moving to another drive removes the original after its copy is complete and written to the drive.
 
-Tasks that write to the same hard disk or removable drive run one after another, see `one-at-a-time`. "Start now" in the task list starts a waiting task at once. A task that is paused or waits for an answer does not hold up the others.
+Tasks that write to the same hard disk or removable drive run one after another, also those of other windows, see `one-at-a-time`. "Start now" in the task list starts a waiting task at once. A task that is paused or waits for an answer does not hold up the others.
 
 At the end of copying, extracting or compressing to a removable or network drive the task shows "Writing to the drive" until all data is on the drive. Cancelling this leaves the files in place, but the drive has to be ejected before it is removed.
 
@@ -213,9 +217,19 @@ The "View" menu sets the view of the open folder, which is remembered for that f
 
 The message that appears after the last two has an "Undo" button.
 
+### Preview
+
+`F11` shows the preview panel next to the list, with a picture or the contents of the selected file and its details. `Shift+Space` shows the same file in the [large preview](#large-preview).
+
+- Source code has colours for comments, keywords, texts and names. The language comes from the name of the file or its first line
+- Markdown files are shown with headings, lists, tables and code blocks. Pictures appear as their description, and links cannot be clicked. `format-markdown = false` shows the source
+- Of docx, odt, xlsx, ods, pptx and odp files, the headings, text, lists and tables are shown, without pictures, colours and page layout. Each slide starts with its number, and speaker notes are left out. Sheets show the stored results of formulas
+- Fonts (ttf, otf, ttc) show a sample with their letters, and their family, style, version and designer
+- Text stops after 64 KiB, documents after 600 parts, and tables after 100 rows and 20 columns. "Only the beginning is shown" appears then
+
 ### Large preview
 
-`Shift+Space` shows the selected file at the size of the window: pictures, the first page of PDF files, stills of videos, text, media details, and lists of archives and folders. When several files are selected, it goes through those.
+`Shift+Space` shows the selected file at the size of the window: pictures, the first page of PDF files, stills of videos, font samples, text, documents, media details, and lists of archives and folders. When several files are selected, it goes through those.
 
 | Key or action | Result |
 | --- | --- |
@@ -227,7 +241,7 @@ The message that appears after the last two has an "Undo" button.
 | Drag, touchpad scrolling | Move a zoomed picture |
 | `PageUp`, `PageDown`, `Home`, `End` | Scroll text and lists |
 
-Pictures larger than 4096 pixels are scaled down, pages and stills larger than 3072 pixels too. Pictures of more than 512 MiB in memory cannot be shown. The programs are those for [thumbnails](#programs-it-uses). Text stops after 64 KiB, archives after 200 and folders after 100 items. Files on network folders are read also without `remote-thumbnails`. For files in an archive, the sizes under [Archives](#archives) apply.
+Pictures larger than 4096 pixels are scaled down, pages and stills larger than 3072 pixels too. Pictures of more than 512 MiB in memory cannot be shown. The programs are those for [thumbnails](#programs-it-uses). Text and documents stop at the limits of the [preview](#preview), archives after 200 and folders after 100 items. Files on network folders are read also without `remote-thumbnails`. For files in an archive, the sizes under [Archives](#archives) apply.
 
 ### Folders in the details view
 
@@ -274,6 +288,82 @@ Selecting, deleting, moving, dragging and all other commands work in both lists.
 - Hidden files are counted and listed, whatever `show-hidden` says
 - In a folder with more than 400,000 files, files below 1 MiB are counted but not listed one by one in the chart
 - Not available in archives, the trash, Recent, tag lists, search results and file dialogs
+
+### Duplicate files
+
+"Find duplicate files" lists the files that have the same contents, in the open folder and all folders inside it. The command is in the "View" menu, in the menus of folders, drives and bookmarks, and in the bar above the [disk usage](#disk-usage). `duplicates:/FOLDER` as an address opens the list too. `find-duplicates` can get a shortcut.
+
+The copies of a file are one group. Its header shows the size of one copy and the space that is free when only one of them is left. The files with the most space to free come first. Sorting by another column puts the groups into that order, and the filter keeps the whole group of a file that matches.
+
+| Button | Result |
+| --- | --- |
+| "Select older copies" | Select all but the newest file of each group |
+| "Select newer copies" | Select all but the oldest file of each group |
+| `F5` | Search again |
+
+Nothing is deleted by the search. The selected files are deleted, moved and tagged like in every other list. A text in the bar tells when every copy of a file is selected.
+
+- Files of the same size are compared by a checksum (BLAKE3) of their first 64 KiB, and then of their whole contents. Names and dates do not matter
+- Hidden files and folders are left out unless `show-hidden` is on. The trash is always left out
+- Empty files, links and further names of the same file (hard links) do not count as copies
+- Other drives, network folders and btrfs subvolumes that are not mounted are left out, like in the disk usage. Opening such a folder and searching there works
+- Copies that share their data on btrfs or XFS are listed, although deleting them frees no space
+- Files that cannot be read are left out, and their number is shown in the bar
+- After changes, the listed files are checked by their size and modification time, and those that are gone or different leave the list. New copies appear when the search runs again
+- Leaving the list stops a search that is not done. A list that is done is kept until the tab closes or shows the duplicates of another folder
+
+### Comparing two folders
+
+"Compare both sides" in the "View" menu compares the folders of the split view with all folders inside them. With two folders selected, "Compare the two folders" in their menu opens them side by side and compares them. `compare-sides` can get a shortcut, and ends the comparison when it is used again.
+
+| Mark | Meaning |
+| --- | --- |
+| `+` | Only on this side |
+| `N` | Newer than on the other side |
+| `O` | Older than on the other side |
+| `≠` | Different, and neither side is newer |
+| `…` | A folder with differences inside |
+
+The marks take the place of the git status. The status bar says the same in words for the selected item. The bar above both sides shows the number of differences in the open folder and has these controls:
+
+| Control | Result |
+| --- | --- |
+| "Only differences" | Hide the items that are the same on both sides |
+| "Replace older files" | The copy buttons also replace files that are older on the other side |
+| "Copy to left", "Copy to right" | Copy what is missing on that side, in the open folder and all folders inside it |
+| `F5` | Compare again |
+
+Opening a folder on one side opens the same folder on the other side, if it exists there. Leaving the compared folders or closing the split view ends the comparison.
+
+- Files of different sizes are different. Files of the same size and time are taken as the same, and times that differ by less than two seconds count as equal. Files of the same size with different times are compared by their contents
+- Links are compared by their target, not by the file behind it. Permissions, owners and tags are not compared
+- A folder that exists on one side only counts as one difference
+- Hidden files are left out unless `show-hidden` is on
+- Nothing is deleted. Replaced files go to the trash like in every other copy, and Undo brings them back
+- Files marked with `≠` are not copied by the buttons
+- Changes made by zestfiles in these folders are seen at once, those of other programs in the shown folders too. Changes of other programs in other folders are seen after `F5`
+- Folders inside each other, and folders in an archive or in the trash cannot be compared
+
+### Older versions
+
+"Older versions" in the menu of a file or folder lists its versions in the snapshots of the btrfs file system. In the menu of the background it lists those of the open folder. The entry is shown only for folders on btrfs. `older-versions` can get a shortcut.
+
+| Button | Result |
+| --- | --- |
+| "Open", double click | Open the old file, or show the old folder in the window |
+| "Show in folder" | Show the item in the snapshot |
+| "Restore", `Enter` | Copy the version to the original folder. When the item still exists, a question offers to replace it or to keep both |
+
+A replaced item goes to the trash, and Undo brings it back.
+
+- Snapshots are found by asking the file system, so their names and folders do not matter. Those of snapper, btrbk and `btrfs subvolume snapshot` are found
+- Only snapshots below a mounted subvolume are found. Timeshift mounts its snapshots only while it runs
+- Snapshots in folders that you may not read are not listed, and the dialog tells how many folders that are. snapper makes its folder readable with `ALLOW_USERS` and `SYNC_ACL`
+- A version of a file that is the same in several snapshots is listed once, with the newest of them. Versions are told apart by size and modification time. Folders are listed for every snapshot
+- A file that was deleted or renamed is found by opening an older version of its folder
+- A subvolume as a whole can be opened, but not restored
+
+zestfiles does not make or delete snapshots.
 
 ### Media columns
 
@@ -362,8 +452,18 @@ Opening an archive shows its contents in the same tab. `archives` in [`[behaviou
 | --- | --- |
 | Open a file | It is extracted to a private folder in `~/.cache/zestfiles/archives` and opened from there. The copy is read-only |
 | Extract here, Extract to | The selected items are extracted. Without a selection, everything is |
+| Extract all here and trash the archive | Everything is extracted next to the archive, then the archive is moved to the trash. Works without a selection |
 | Copy and paste, Copy to, drag | The selected items are extracted to the target. Undo moves them to the trash |
 | Search | Filters the names in the shown folder |
+
+"Extract here and trash the archive" in the context menu of one or more archives extracts like "Extract here" and then moves the archives to the trash. Each archive is moved when its own extraction has finished.
+
+- All parts of a split archive are moved: `.part1.rar`, `.7z.001`, `.zip` with `.z01`, `.rar` with `.r00`
+- An archive stays where it is when the extraction failed or was cancelled, when an item was left out, or when a removable or network drive has not written all data yet. A message names it
+- Undo restores the archive and moves the extracted items to the trash
+- On a drive without a trash folder a question comes before the archive is deleted permanently
+- The space is free again when the trash is emptied
+- It is not available as administrator, in read-only folders, and for archives in the trash or in another archive
 
 Limits:
 
@@ -446,6 +546,9 @@ The names in the first column are used in `[keys]`.
 | `move-tab-to-window` | Move tab to new window | |
 | `new-window` | New window | `Ctrl+N` |
 | `close-window` | Close window | `Ctrl+Q` |
+| `compare-sides` | Compare both sides | |
+| `copy-missing-left` | Copy missing files to the left | |
+| `copy-missing-right` | Copy missing files to the right | |
 | `split-view` | Split view | `F3` |
 | `other-pane` | Switch pane | `F6` |
 | `move-split-left` | Move the split left | `Ctrl+Alt+Left` |
@@ -485,9 +588,12 @@ The names in the first column are used in `[keys]`.
 | `select-none` | Select none | `Ctrl+Shift+A` |
 | `invert-selection` | Invert selection | `Ctrl+Shift+I` |
 | `select-pattern` | Select by pattern | `Ctrl+S` |
+| `select-older-copies` | Select older copies | |
+| `select-newer-copies` | Select newer copies | |
 | `extract-here` | Extract here | `Ctrl+E` |
 | `extract-to-folder` | Extract to own folder | |
 | `extract-to` | Extract to | |
+| `extract-and-trash` | Extract here and trash the archive | |
 | `compress` | Compress | `Ctrl+Shift+E` |
 | `properties` | Properties | `Alt+Enter` |
 | `icon-view` | Icon view | `Ctrl+1` |
@@ -495,6 +601,8 @@ The names in the first column are used in `[keys]`.
 | `details-view` | Details view | `Ctrl+3` |
 | `disk-usage` | Disk usage | `Ctrl+4` |
 | `largest-files` | Largest files | |
+| `older-versions` | Older versions | |
+| `find-duplicates` | Find duplicate files | |
 | `zoom-in` | Zoom in | `Ctrl+=`, `Ctrl++` |
 | `zoom-out` | Zoom out | `Ctrl+-` |
 | `zoom-reset` | Reset zoom | `Ctrl+0` |
@@ -619,6 +727,7 @@ uri = "smb://media/films"
 | `open-extracted` | `false` | Open the folder after extracting an archive |
 | `ask-on-drop` | `false` | Ask whether to move, copy or link on every drop without a key |
 | `trash-days` | `0` | Remove items from the trash this many days after they were deleted, from 0 to 3650. 0 turns it off. See [Trash](#trash) |
+| `trash-replaced` | `true` | Move files that are replaced to the trash instead of removing them |
 | `one-at-a-time` | `"auto"` | Whether tasks that write to the same disk wait for each other: `auto` for hard disks and removable drives, `always` or `never` |
 | `keep-awake` | `"computer"` | What stays awake while a task runs: `computer` prevents suspend, `screen` also prevents what happens when the user is idle, such as locking, `no` prevents nothing |
 | `notify-after-seconds` | `10` | Send a notification for tasks that took at least this long when the window has no focus. 0 turns it off |
@@ -642,6 +751,7 @@ These are the defaults for folders without a remembered view.
 | `remote-thumbnails` | `true` | Also read thumbnails, item counts, tags, media columns and the contents of a selected folder in network folders and automounts |
 | `thumbnail-limit-mb` | `200` | No thumbnails for files larger than this, in MiB |
 | `folder-previews` | `true` | Show up to four pictures of a folder on its icon in the icon view. Only on local disks, and not in folders below an automount |
+| `format-markdown` | `true` | Show Markdown files with formatting in the preview. `false` shows their source |
 | `git-status` | `true` | Show changes in git repositories |
 | `folder-sizes` | `"items"` | What the size column shows for folders: `items` for the number of items, `size` for the size of everything inside, or `off`. See [Folder sizes](#folder-sizes). `folder-counts = false` of older versions means `off` |
 | `date-style` | `"relative"` | `relative`, `iso`, `long` or `{ custom = "%Y-%m-%d" }` with [these codes](https://docs.rs/chrono/latest/chrono/format/strftime/) |
@@ -776,7 +886,7 @@ A click on a tag in the sidebar lists its files in the home folder, without thos
 - Tags of other programs, such as Dolphin, are shown in the menu and the preview panel of the files that have them, with a grey dot. The menu takes them off. They stay as they are when other tags of the file change
 - A name cannot contain a comma, because commas separate the tags of a file, and no line breaks. It can have 255 bytes, which is fewer letters in scripts that need several bytes for a letter
 - Upper and lower case are different. The seven standard tags are stored in lower case and shown with a capital
-- Changes to tags cannot be undone with `Ctrl+Z`
+- `Ctrl+Z` undoes changes to the tags of files. The list of tags in the settings stays as it is. A file whose tags were changed again since is left alone
 
 ## Themes
 
@@ -1112,6 +1222,8 @@ The scripts in `pkg` build the packages in containers and need podman or docker.
 | `pkg/try.sh debian:13 fedora:latest` | Install the built packages on clean systems and start the program |
 | `just release` | Set the version, tag it and push it. GitHub then tests it, builds the packages and publishes the release. After that the AUR is updated. `--alpha`, `--beta`, `--dry-run` and a version such as `0.2.0` can be added |
 | `just aur` | Update only the AUR, for a release that is already published |
+| `just ppa` | Sign the released version and upload it to the Ubuntu PPA `ppa:lemonxah/tools`, where Launchpad builds it for Ubuntu 24.04 and 26.04. `--rev 2` uploads the same version again, `--no-upload` only builds and signs |
+| `pkg/deb/test-source-build.sh ubuntu:24.04` | Try the build of the PPA on this computer |
 
 ## Limits
 
@@ -1119,14 +1231,14 @@ The scripts in `pkg` build the packages in containers and need podman or docker.
 - Interface in English only
 - AFP servers cannot be opened
 - Tags need a file system with extended attributes, which FAT and most network addresses do not have. A message says so
-- Undo knows the last 100 changes made in the window. It does not bring back files that were deleted permanently or replaced, also when an undo deleted them
+- Undo knows the last 100 changes made in the window. It does not bring back files that were deleted permanently, also when an undo deleted them, and files that were replaced on a drive without a trash
 - Recent lists the last 200 files
 - Characters in names that turn the direction of the text are shown as `�`
 - Tag lists follow changes of other programs in the folders of the files shown, up to 256 folders. A file that another program tags in another folder appears after a reload (`F5`)
 - Launchers show their name in the list, but sorting, search and renaming use the file name. The file name is shown when the name in the launcher looks like that of another type of file. On network folders the file name is always shown
 - An icon file named by a launcher is shown only when it belongs to an installed program
-- Tasks of different windows do not wait for each other
-- The free space is not checked for creating archives. For extracting tar files and other archives without a list of contents, it is checked only while a tab shows them
+- Tasks of different windows wait for each other only when `$XDG_RUNTIME_DIR` is set and the windows belong to the same user
+- For extracting tar files and other archives without a list of contents, the free space is checked only while a tab shows them
 - A cancelled move of one folder to another drive starts again from the beginning. The original stays until its copy is complete
 - Files are compared by size, modification time, and their first and last 64 KiB when a copy goes on
 - Leftovers on network drives and in read-only folders are not offered for removal
@@ -1134,6 +1246,8 @@ The scripts in `pkg` build the packages in containers and need podman or docker.
 - A window has at most 100 tabs
 - A search shows at most 100000 results
 - A search for contents reads the first 64 MiB of text of each file and stops after 20 seconds for a PDF or office file. doc, xls, ppt and files with a password are not read
+- The preview does not show the contents of doc, xls, ppt and rtf files, of office files with a password, and of woff and woff2 fonts
+- Colours in source code stop at a line longer than 16 KiB, and after 0.7 seconds of work. The rest of the text is shown in one colour
 - "Everywhere" leaves out network folders and file systems in memory
 - Results follow changes of other programs in the folders of the results, up to 256 folders. All results are checked when the window gets the focus. Other new files of other programs appear when the search runs again (`F5`)
 - Remembered views are stored when a view changes or a window closes. Of several open windows, the last one that stores them wins

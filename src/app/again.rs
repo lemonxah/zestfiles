@@ -24,6 +24,10 @@ impl JobSpec {
                 items.iter().map(|item| item.source.as_path()).collect(),
                 folder,
             )),
+            Self::FillIn { items, folder, .. } => Some((
+                items.iter().map(|item| item.source.as_path()).collect(),
+                folder,
+            )),
             _ => None,
         }
     }

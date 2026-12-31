@@ -188,6 +188,9 @@ fn blocked(command: Command) -> bool {
             | Command::OpenInNewWindow
             | Command::OpenInOtherPane
             | Command::SplitView
+            | Command::CompareSides
+            | Command::CopyMissingLeft
+            | Command::CopyMissingRight
             | Command::OtherPane
             | Command::MoveSplitLeft
             | Command::MoveSplitRight
@@ -201,6 +204,10 @@ fn blocked(command: Command) -> bool {
             | Command::Administrator
             | Command::DiskUsage
             | Command::LargestFiles
+            | Command::FindDuplicates
+            | Command::OlderVersions
+            | Command::SelectOlderCopies
+            | Command::SelectNewerCopies
     )
 }
 

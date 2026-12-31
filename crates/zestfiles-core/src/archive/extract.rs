@@ -301,6 +301,7 @@ pub(super) fn extract(
 ) -> Result<Report> {
     let task = Task {
         drives: &Drives::none(),
+        replaced: None,
         control,
         observer: &Reports(progress),
     };

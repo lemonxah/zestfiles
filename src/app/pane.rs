@@ -1,3 +1,5 @@
+use crate::app::compare::Compared;
+use crate::app::duplicates::Duplicates;
 use crate::app::hold::Hold;
 use crate::app::known::Known;
 use crate::app::layout::{Geometry, cell_size, with_details};
@@ -139,7 +141,10 @@ pub struct Pane {
     pub trashed: HashMap<PathBuf, TrashItem>,
     pub usage: Option<Usage>,
     pub map: Option<Box<Map>>,
+    pub duplicates: Option<Box<Duplicates>>,
+    pub compared: Option<Box<Compared>>,
     pub writable: bool,
+    pub snapshots: bool,
     pub administrator: bool,
     pub read_only: HashSet<PathBuf>,
     pub granted: HashSet<PathBuf>,
@@ -190,7 +195,10 @@ impl Pane {
             trashed: HashMap::new(),
             usage: None,
             map: None,
+            duplicates: None,
+            compared: None,
             writable: false,
+            snapshots: false,
             administrator: false,
             read_only: HashSet::new(),
             granted: HashSet::new(),
@@ -256,6 +264,7 @@ impl Pane {
                     | Location::Tag(_)
                     | Location::Search { .. }
                     | Location::Largest(_)
+                    | Location::Duplicates(_)
             )
     }
 
@@ -300,6 +309,7 @@ impl Pane {
             self.sort.folders_first = false;
         }
         self.view_for_map(config);
+        self.view_for_duplicates(config);
     }
 
     pub fn shows_hidden(&self, config: &Config) -> bool {
@@ -309,7 +319,7 @@ impl Pane {
 
     pub fn arrange(&mut self, config: &Config) {
         let filter = Filter {
-            show_hidden: self.shows_hidden(config),
+            show_hidden: self.shows_hidden(config) || self.is_duplicates(),
             pattern: self.filter.clone().unwrap_or_default(),
         };
         let now = SystemTime::now();
@@ -317,7 +327,15 @@ impl Pane {
         self.fill_map();
         let mapped = self.shows_map();
         let map = self.map.as_ref().filter(|_| mapped);
+        let listed = self.is_duplicates();
+        if let Some(state) = self.duplicates.as_mut().filter(|_| listed) {
+            state.count(&self.entries);
+        }
+        let duplicates = self.duplicates.as_ref().filter(|_| listed);
         let known = |entry: &Entry| match self.sort.key {
+            SortKey::Size if let Some(state) = duplicates => {
+                state.spare(entry).map(|bytes| Value::Number(bytes.into()))
+            }
             SortKey::Size if let Some(map) = map => map
                 .taken(&entry.path)
                 .map(|bytes| Value::Number(bytes.into())),
@@ -325,17 +343,35 @@ impl Pane {
             key => self.known.value(key, entry),
         };
         let wanted = self.wanted.as_ref();
-        let keep = |entries: &[Entry], mut arrangement: Arrangement| {
-            if let Some(wanted) = wanted {
-                wanted.keep(entries, &mut arrangement);
-            }
-            arrangement
-        };
-        self.arrangement = if self.open_folders().next().is_some() {
-            let every = Filter {
-                pattern: String::new(),
-                ..filter.clone()
+        let compared = self.compared.as_ref();
+        let keep = |entries: &[Entry], arrangement: Arrangement| {
+            let kept = match wanted {
+                Some(wanted) => wanted.keep(entries, arrangement),
+                None => arrangement,
             };
+            match compared {
+                Some(compared) => compared.keep(entries, kept),
+                None => kept,
+            }
+        };
+        let every = Filter {
+            pattern: String::new(),
+            ..filter.clone()
+        };
+        self.arrangement = if let Some(state) = duplicates {
+            let sorted = |filter| {
+                arrange(
+                    &self.entries,
+                    filter,
+                    &self.sort,
+                    GroupKey::None,
+                    now,
+                    &known,
+                )
+            };
+            let units = config.view.units;
+            state.arrange(&self.entries, &sorted(&every), &sorted(&filter), units)
+        } else if self.open_folders().next().is_some() {
             let whole = arrange(&self.entries, &every, &self.sort, self.group, now, &known);
             let whole = keep(&self.entries, whole);
             let order = |entries: &[Entry]| {

@@ -61,7 +61,11 @@ impl App {
         let mut stale = Vec::new();
         let mut looks = Vec::new();
         for pane in self.tabs.iter().flat_map(|tab| &tab.panes) {
-            if *pane.location() == Location::Recent && !pane.is_asking() {
+            if pane.is_duplicates() {
+                if pane.lists_under(&paths).next().is_some() {
+                    stale.push(pane.id);
+                }
+            } else if *pane.location() == Location::Recent && !pane.is_asking() {
                 if recent || pane.lists_under(&paths).next().is_some() {
                     stale.push(pane.id);
                 }
@@ -114,7 +118,10 @@ impl App {
             !pane.is_asking()
                 && matches!(
                     pane.location(),
-                    Location::Recent | Location::Tag(_) | Location::Largest(_)
+                    Location::Recent
+                        | Location::Tag(_)
+                        | Location::Largest(_)
+                        | Location::Duplicates(_)
                 )
         });
         if follows {
@@ -147,6 +154,7 @@ impl App {
             trashed: Vec::new(),
             usage: pane.usage,
             writable: pane.writable,
+            snapshots: pane.snapshots,
         };
         if self.is_held(id) {
             if let Some(pane) = self.find_pane_mut(id) {

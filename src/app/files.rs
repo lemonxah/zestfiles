@@ -448,6 +448,14 @@ impl App {
     }
 
     pub fn extract(&mut self, archives: Vec<PathBuf>, destination: &Destination) {
+        self.start_extracting(archives, destination, false);
+    }
+
+    pub(super) fn extract_and_trash(&mut self, archives: Vec<PathBuf>) {
+        self.start_extracting(archives, &Destination::Here, true);
+    }
+
+    fn start_extracting(&mut self, archives: Vec<PathBuf>, destination: &Destination, trash: bool) {
         let mut first: Vec<PathBuf> = Vec::new();
         for archive in archives {
             let archive = self.first_part(archive);
@@ -460,6 +468,7 @@ impl App {
                 password: self.env.archives.password(&archive),
                 archive,
                 destination: destination.clone(),
+                trash,
             });
         }
     }

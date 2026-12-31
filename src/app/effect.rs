@@ -4,8 +4,10 @@ use crate::app::administrator;
 use crate::app::archives::{self, Purpose};
 use crate::app::chooser::ChooserMessage;
 use crate::app::cleaning::OldTrash;
+use crate::app::compare;
 use crate::app::dialog::{DialogMessage, Facts, Folders, ModeChange};
 use crate::app::drives::{self, DriveMessage, DriveTask};
+use crate::app::duplicates;
 use crate::app::errands::{self, Errand};
 use crate::app::folder_icon;
 use crate::app::leftovers;
@@ -23,6 +25,7 @@ use crate::app::seeker::{self, Seek};
 use crate::app::signin::{self, SecretTask};
 use crate::app::space;
 use crate::app::turns::{self, Turn, Turns};
+use crate::app::versions;
 use crate::app::windows::WindowMessage;
 use crate::app::{defaults, media};
 use crate::bus::{self, Awake, Buses};
@@ -68,7 +71,7 @@ use zestfiles_core::watch::Watcher;
 use zestfiles_core::web;
 use zestfiles_core::{
     Control, Entry, Error, Kind, Progress, actions, apps, chooser, entry, icons, preview, process,
-    properties, tags, theme, vcs, wallpaper,
+    properties, queue, tags, theme, vcs, wallpaper,
 };
 
 #[derive(Clone, Debug)]
@@ -83,6 +86,11 @@ pub enum JobSpec {
         items: Vec<ops::Again>,
         folder: PathBuf,
     },
+    FillIn {
+        items: Vec<ops::Missing>,
+        folder: PathBuf,
+        newer: bool,
+    },
     Leftovers(Vec<PathBuf>),
     Duplicate(Vec<PathBuf>),
     Trash(Vec<PathBuf>),
@@ -94,6 +102,7 @@ pub enum JobSpec {
         archive: PathBuf,
         destination: Destination,
         password: Option<String>,
+        trash: bool,
     },
     Unpack {
         choice: Choice,
@@ -227,6 +236,9 @@ pub enum Effect {
     Recheck(Box<Recheck>),
     Relook(Box<Relook>),
     Space(Box<space::Work>),
+    Duplicates(Box<duplicates::Work>),
+    Compare(Box<compare::Work>),
+    Versions(PathBuf, Control),
     LoadSearches,
     ChangeSearches(SearchChange),
     Complete {
@@ -243,7 +255,9 @@ pub enum Effect {
         control: Control,
         answers: Answers,
         turns: OneAtATime,
+        trash_replaced: bool,
     },
+    RefreshTurns,
     NewFolder {
         pane: PaneId,
         parent: PathBuf,
@@ -387,6 +401,7 @@ pub struct Env {
     pub clipboard: Arc<Mutex<Option<Contents>>>,
     pub administrator: Option<Caller>,
     pub staging: PathBuf,
+    pub disk_queue: Option<PathBuf>,
 }
 
 impl Env {
@@ -420,6 +435,7 @@ impl Env {
             clipboard: Arc::default(),
             administrator: None,
             staging: places::cache_dir().join("zestfiles/administrator"),
+            disk_queue: queue::folder(),
             home,
         }
     }
@@ -693,6 +709,7 @@ impl Runtime {
                 emit(Message::Loaded(Loaded::Notice(error.to_string())));
             }
         }
+        let turns = Arc::new(Turns::shared(env.disk_queue.clone()));
         Self {
             save_delay: if env.system {
                 SAVE_DELAY
@@ -713,7 +730,7 @@ impl Runtime {
                 watcher: Mutex::new(watcher),
                 told: Mutex::default(),
             }),
-            turns: Arc::default(),
+            turns,
             awake: Arc::default(),
             last: Arc::default(),
             devices: Arc::default(),
@@ -828,6 +845,7 @@ impl Runtime {
                 control,
                 answers,
                 turns: mode,
+                trash_replaced,
             } => {
                 let (env, emit) = (self.env.clone(), self.emit.clone());
                 let turns = self.turns.clone();
@@ -840,9 +858,18 @@ impl Runtime {
                         || answers.hurried(),
                         |waits| emit(Message::Job(id, JobMessage::Queued(waits))),
                     );
-                    job(id, spec, &control, &answers, &turn, &env, &emit);
+                    let replaced = trash_replaced.then_some(&env.trash);
+                    let observer = JobObserver {
+                        id,
+                        emit: &emit,
+                        answers: &answers,
+                        turn: &turn,
+                        last: RefCell::default(),
+                    };
+                    job(spec, replaced, &control, &observer, &env);
                 });
             }
+            Effect::RefreshTurns => self.turns.refresh(),
             last @ (Effect::Notify { .. } | Effect::ClearClipboard) => {
                 *lock(&self.last.0) += 1;
                 let running = Pending(self.last.clone());
@@ -1185,24 +1212,57 @@ pub(super) fn kind(action: DropAction) -> Transfer {
     }
 }
 
-fn job(
-    id: JobId,
-    spec: JobSpec,
+fn trash_extracted(
+    archive: &Path,
+    done: &mut JobDone,
     control: &Control,
-    answers: &Answers,
-    turn: &Turn<'_>,
+    observer: &JobObserver<'_>,
     env: &Env,
-    emit: &Emit,
 ) {
-    let observer = JobObserver {
-        id,
-        emit,
-        answers,
-        turn,
-        last: RefCell::default(),
-    };
+    let kept = format!(
+        "“{}” was not moved to the trash",
+        entry::display_name(archive)
+    );
+    if done.changes.is_empty() || !done.failed.is_empty() || done.unwritten {
+        done.note = Some(kept);
+        return;
+    }
+    let trashed = archive::volumes(archive).and_then(|volumes| {
+        done.touched.extend(volumes.iter().cloned());
+        ops::trash_with(&env.trash, &volumes, control, observer)
+    });
+    match trashed {
+        Ok(outcome) => {
+            done.changes.extend(outcome.changes);
+            done.note = outcome.cancelled.then_some(kept);
+            done.failed.extend(
+                outcome
+                    .failed
+                    .into_iter()
+                    .map(|(path, error)| (path, error.to_string())),
+            );
+        }
+        Err(error) => done.failed.push((archive.to_path_buf(), error.to_string())),
+    }
+}
+
+fn job(
+    spec: JobSpec,
+    replaced: Option<&Trash>,
+    control: &Control,
+    observer: &JobObserver<'_>,
+    env: &Env,
+) {
     let progress = |progress: &Progress| observer.progress(progress);
     let packed = turns::packed(&spec).map(Path::to_path_buf);
+    let unwanted = match &spec {
+        JobSpec::Extract {
+            archive,
+            trash: true,
+            ..
+        } => Some(archive.clone()),
+        _ => None,
+    };
     let mut done = match spec {
         JobSpec::Transfer {
             action,
@@ -1210,11 +1270,25 @@ fn job(
             folder,
         } => finish(ops::transfer_on(
             &env.drives,
+            replaced,
             kind(action),
             &sources,
             &folder,
             control,
-            &observer,
+            observer,
+        )),
+        JobSpec::FillIn {
+            items,
+            folder,
+            newer,
+        } => finish(ops::fill_in(
+            &env.drives,
+            replaced,
+            &items,
+            &folder,
+            newer,
+            control,
+            observer,
         )),
         JobSpec::GoOn {
             action,
@@ -1222,18 +1296,19 @@ fn job(
             folder,
         } => finish(ops::go_on(
             &env.drives,
+            replaced,
             kind(action),
             &items,
             &folder,
             control,
-            &observer,
+            observer,
         )),
-        JobSpec::Leftovers(paths) => finish(ops::clear_leftovers(&paths, control, &observer)),
+        JobSpec::Leftovers(paths) => finish(ops::clear_leftovers(&paths, control, observer)),
         JobSpec::Duplicate(sources) => {
-            finish(ops::duplicate_on(&env.drives, &sources, control, &observer))
+            finish(ops::duplicate_on(&env.drives, &sources, control, observer))
         }
-        JobSpec::Trash(paths) => finish(ops::trash_with(&env.trash, &paths, control, &observer)),
-        JobSpec::Delete(paths) => finish(ops::delete(&paths, control, &observer)),
+        JobSpec::Trash(paths) => finish(ops::trash_with(&env.trash, &paths, control, observer)),
+        JobSpec::Delete(paths) => finish(ops::delete(&paths, control, observer)),
         JobSpec::EmptyTrash => {
             let mut gone = Vec::new();
             let done = match env.trash.empty_into(control, &mut gone) {
@@ -1245,9 +1320,7 @@ fn job(
                 ..done
             }
         }
-        JobSpec::Restore(items) => {
-            finish(ops::restore_with(&env.trash, &items, control, &observer))
-        }
+        JobSpec::Restore(items) => finish(ops::restore_with(&env.trash, &items, control, observer)),
         JobSpec::Erase(items) => {
             let mut done = empty_done();
             for item in items {
@@ -1266,11 +1339,13 @@ fn job(
             archive,
             destination,
             password,
+            ..
         } => match archive::extract_on(
             &archive::Task {
                 drives: &env.drives,
+                replaced,
                 control,
-                observer: &observer,
+                observer,
             },
             &archive,
             &destination,
@@ -1303,14 +1378,25 @@ fn job(
             password.as_deref(),
             &purpose,
             control,
-            &observer,
+            observer,
+            replaced,
             env,
         ),
         JobSpec::Compress {
             sources,
             target,
             compression,
-        } => match archive::create(&sources, &target, &compression, control, &progress) {
+        } => match archive::create_on(
+            &archive::Task {
+                drives: &env.drives,
+                replaced: None,
+                control,
+                observer,
+            },
+            &sources,
+            &target,
+            &compression,
+        ) {
             Ok(path) => JobDone {
                 targets: vec![path.clone()],
                 changes: vec![undo::Change::Created(path)],
@@ -1323,15 +1409,15 @@ fn job(
             name,
             sources,
         } => finish(ops::folder_from_selection(
-            &parent, &name, &sources, control, &observer,
+            &parent, &name, &sources, control, observer,
         )),
-        JobSpec::Administrator(task) => administrator::work(task, control, &observer, env),
+        JobSpec::Administrator(task) => administrator::work(task, control, observer, env),
         JobSpec::Mode(modes) => ownership::work(None, modes, control),
         JobSpec::Group(group, modes) => ownership::work(Some(group), modes, control),
         JobSpec::Retag { change, known } => {
             match tags::change_everywhere(&env.home, &known, &change, control, &progress) {
                 Ok(changed) => JobDone {
-                    touched: changed.paths,
+                    changes: changed.changes,
                     failed: changed
                         .failed
                         .into_iter()
@@ -1351,7 +1437,7 @@ fn job(
             let task = web::Task {
                 drives: &env.drives,
                 control,
-                observer: &observer,
+                observer,
             };
             let curl = process::find_program(&env.curl)
                 .ok_or_else(|| Error::MissingProgram(web::CURL.into()));
@@ -1369,17 +1455,41 @@ fn job(
                 Err(error) => failed(error),
             }
         }
-        JobSpec::Undo(record) => revert(undo::undo_on(&env.trash, *record, control, &observer)),
+        JobSpec::Undo(record) => revert(undo::undo_on(&env.trash, *record, control, observer)),
         JobSpec::Redo(record) => revert(undo::redo_with(&env.trash, *record, control)),
     };
     if let Some(folder) = packed.filter(|_| !done.changes.is_empty()) {
         let shown = observer.last.borrow().clone();
-        match ops::write_out(&env.drives, &folder, shown, control, &observer) {
+        match ops::write_out(&env.drives, &folder, shown, control, observer) {
             Ok(finished) => done.unwritten = !finished,
             Err(error) => done.failed.push((folder, error.to_string())),
         }
     }
-    emit(Message::Job(id, JobMessage::Done(Box::new(done))));
+    if let Some(archive) = unwanted.filter(|_| done.error.is_none() && !done.cancelled) {
+        trash_extracted(&archive, &mut done, control, observer, env);
+    }
+    (observer.emit)(Message::Job(observer.id, JobMessage::Done(Box::new(done))));
+}
+
+pub(super) fn panel_picture(
+    entry: &Entry,
+    size: thumbs::Size,
+    control: &Control,
+    thumbnailer: &Thumbnailer,
+) -> Option<iced::widget::image::Handle> {
+    if thumbs::font::is_font(&entry.mime) {
+        let side = size.pixels();
+        let large = thumbnailer.large(entry, (side, side), control).ok()?;
+        return Some(iced::widget::image::Handle::from_rgba(
+            large.width,
+            large.height,
+            large.pixels,
+        ));
+    }
+    let file = thumbnailer.create(entry, size, control).ok()?;
+    std::fs::read(file)
+        .ok()
+        .map(iced::widget::image::Handle::from_bytes)
 }
 
 fn granted(
@@ -1412,6 +1522,7 @@ fn list(location: &Location, control: &Control, env: &Env) -> Result<Listing, Er
         trashed: Vec::new(),
         usage: None,
         writable: false,
+        snapshots: false,
     };
     match location {
         Location::Path(path) => {
@@ -1422,6 +1533,7 @@ fn list(location: &Location, control: &Control, env: &Env) -> Result<Listing, Er
                 trashed: Vec::new(),
                 usage: network::usage(path),
                 writable: zestfiles_core::common::is_writable(path),
+                snapshots: zestfiles_core::versions::are_possible(path),
             })
         }
         Location::Trash => {
@@ -1441,7 +1553,7 @@ fn list(location: &Location, control: &Control, env: &Env) -> Result<Listing, Er
             tag,
             control,
         )?)),
-        Location::Network | Location::Largest(_) => Ok(plain(Vec::new())),
+        Location::Network | Location::Largest(_) | Location::Duplicates(_) => Ok(plain(Vec::new())),
         Location::Search { root, .. } => {
             env.outside.visit(root);
             Ok(plain(entry::list(root, control)?))
@@ -1517,6 +1629,7 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
         | Effect::Window { .. }
         | Effect::Exit
         | Effect::Job { .. }
+        | Effect::RefreshTurns
         | Effect::KeepAwake(_)
         | Effect::Attention(_)
         | Effect::ScrollBy(..)
@@ -1681,6 +1794,9 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
         Effect::Recheck(recheck) => seeker::recheck(&recheck, env, emit),
         Effect::Relook(wanted) => relook::run(*wanted, emit),
         Effect::Space(work) => space::run(*work, env, emit),
+        Effect::Duplicates(work) => duplicates::run(*work, env, emit),
+        Effect::Compare(work) => compare::run(*work, env, emit),
+        Effect::Versions(path, control) => versions::run(path, &control, emit),
         Effect::LoadSearches => seeker::load_searches(env, emit),
         Effect::ChangeSearches(change) => seeker::change_searches(&change, env, emit),
         Effect::Complete { pane, text, folder } => {
@@ -1715,16 +1831,12 @@ fn work(effect: Effect, env: &Env, emit: &Emit) {
                 return;
             }
             loaded(Loaded::Preview(entry.path.clone(), Box::new(preview)));
-            let picture = picture
-                .and_then(|size| env.thumbnailer.create(&entry, size, &control).ok())
-                .and_then(|file| std::fs::read(file).ok());
-            if let Some(bytes) = picture
+            let picture =
+                picture.and_then(|size| panel_picture(&entry, size, &control, &env.thumbnailer));
+            if let Some(picture) = picture
                 && !control.is_cancelled()
             {
-                loaded(Loaded::PreviewPicture(
-                    entry.path,
-                    iced::widget::image::Handle::from_bytes(bytes),
-                ));
+                loaded(Loaded::PreviewPicture(entry.path, picture));
             }
         }
         Effect::NewFolder { pane, parent, name } => {

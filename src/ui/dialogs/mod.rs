@@ -20,6 +20,7 @@ mod search;
 mod sheet;
 mod shorten;
 mod tag;
+mod versions;
 mod web_drop;
 
 use crate::app::App;
@@ -61,6 +62,7 @@ pub fn view<'a>(app: &'a App, dialog: &'a Dialog) -> Element<'a> {
         Dialog::SaveSearch(save) => search::save(app, save),
         Dialog::SearchName { from, name } => search::rename(app, from, name),
         Dialog::Properties(state) => properties::view(app, state),
+        Dialog::Versions(state) => versions::view(app, state),
         Dialog::Preferences(state) => preferences::view(app, state),
         Dialog::Tag(state) => tag::view(app, state),
         Dialog::About => about::view(app),

@@ -393,6 +393,31 @@ fn duplicates_and_archives_are_made_and_unpacked_in_the_folder() {
 }
 
 #[test]
+fn an_archive_is_not_moved_to_the_trash_as_administrator() {
+    let mut system = started();
+    system.screen.select(&["one.conf"]);
+    system.screen.command(Command::Compress);
+    system.screen.key("ctrl+a");
+    system.screen.write("single");
+    system.screen.key("enter");
+    system.finish();
+    let asked = system.asked();
+    system.screen.select(&["single.zip"]);
+    let entries = system.screen.app.context_menu();
+    let offers = |command: Command| {
+        entries.iter().any(|entry| {
+            matches!(entry, MenuEntry::Item { message: Message::Command(known), .. } if *known == command)
+        })
+    };
+    assert!(offers(Command::ExtractHere) && !offers(Command::ExtractAndTrash));
+    system.screen.command(Command::ExtractAndTrash);
+    system.finish();
+    assert!(system.exists("system/single.zip") && !system.exists("system/one (2).conf"));
+    assert_eq!(system.asked(), asked);
+    assert!(system.screen.toasts()[0].starts_with("This cannot be done as administrator"));
+}
+
+#[test]
 fn an_archive_with_one_item_gets_no_folder_of_its_own() {
     let mut system = started();
     system.screen.select(&["one.conf"]);

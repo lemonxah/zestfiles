@@ -256,6 +256,7 @@ pub fn take_out(
 ) -> Result<Unpacked> {
     let task = Task {
         drives: &Drives::system(),
+        replaced: None,
         control,
         observer,
     };
@@ -345,8 +346,15 @@ pub(super) fn take_out_with(
         root: &picked.root,
         shown: choice.archive.join(&choice.inside),
     };
-    let mut outcome =
-        ops::transfer_on(task.drives, Transfer::Move, &ready, folder, control, &relay)?;
+    let mut outcome = ops::transfer_on(
+        task.drives,
+        task.replaced,
+        Transfer::Move,
+        &ready,
+        folder,
+        control,
+        &relay,
+    )?;
     let moved: Vec<(PathBuf, PathBuf)> = outcome
         .changes
         .iter()
@@ -370,6 +378,7 @@ pub(super) fn take_out_with(
             Change::Moved { to, .. } | Change::Copied { to, .. } | Change::Created(to) => {
                 Some(Change::Created(to))
             }
+            Change::Trashed(item) => Some(Change::Trashed(item)),
             _ => None,
         })
         .collect();

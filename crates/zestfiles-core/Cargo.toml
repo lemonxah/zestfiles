@@ -20,17 +20,22 @@ md-5 = "0.11.0"
 notify = "9.0.1"
 percent-encoding = "2.3.2"
 png = "0.18.1"
+pulldown-cmark = { version = "0.13.6", default-features = false }
 quick-xml = "0.43.0"
 regex = "1.13.2"
-rustix = { version = "1.1.7", features = ["event", "fs", "process", "thread"] }
+resvg = { version = "0.45.1", default-features = false, features = ["raster-images", "text"] }
+rustix = { version = "1.1.7", features = ["event", "fs", "process", "thread", "time"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha1 = "0.11.0"
 sha2 = "0.11.3"
+syntect = { version = "5.3.0", default-features = false, features = ["parsing", "regex-fancy"] }
 tempfile = "3.27.0"
 thiserror = "2.0.24"
 toml = { version = "1.2.3", features = ["preserve_order"] }
 toml_edit = "0.25.22"
+ttf-parser = "0.25.1"
+two-face = { version = "0.5.3", default-features = false, features = ["syntect-fancy"] }
 unicode-normalization = "0.1.26"
 walkdir = "3.1.1"
 wl-clipboard-rs = "0.9.5"

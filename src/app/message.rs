@@ -1,8 +1,10 @@
 use crate::app::again::GoOn;
 use crate::app::bookmarks::Place;
 use crate::app::chooser::ChooserMessage;
+use crate::app::compare::CompareMessage;
 use crate::app::dialog::DialogMessage;
 use crate::app::drives::DriveMessage;
+use crate::app::duplicates::DuplicatesMessage;
 use crate::app::errands::Report;
 use crate::app::finder::FinderMessage;
 use crate::app::folder_icon::FolderIconMessage;
@@ -136,6 +138,8 @@ pub enum Message {
     WebDrop(WebDropMessage),
     Views(ViewsMessage),
     Space(PaneId, SpaceMessage),
+    Duplicates(PaneId, DuplicatesMessage),
+    Compare(u64, CompareMessage),
     MapFolder(PathBuf),
     Sidebar(SidebarMessage),
     Dialog(DialogMessage),
@@ -161,6 +165,7 @@ pub struct Listing {
     pub trashed: Vec<TrashItem>,
     pub usage: Option<Usage>,
     pub writable: bool,
+    pub snapshots: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -475,6 +480,8 @@ pub enum Loaded {
     Notice(String),
     NoDevices(String),
     Tagged {
+        title: String,
+        changes: Vec<Change>,
         files: Vec<(PathBuf, Vec<String>)>,
         problems: Vec<String>,
     },

@@ -407,6 +407,7 @@ fn only_the_chosen_names_are_asked_for() {
     fs::create_dir(&out).unwrap();
     let task = Task {
         drives: &Drives::none(),
+        replaced: None,
         control: &Control::default(),
         observer: &skip(),
     };
@@ -655,6 +656,7 @@ fn iso_images_are_browsed() {
         assert!(paths(&shown.items).contains(&"docs/read me.txt"));
         let task = Task {
             drives: &Drives::none(),
+            replaced: None,
             control: &Control::default(),
             observer: &skip(),
         };

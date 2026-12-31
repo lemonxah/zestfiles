@@ -25,8 +25,8 @@ Usage: zestfiles [OPTIONS] [LOCATION]...
 
 Opens a window with one tab for each location. A location is a folder, a file
 to show in its folder, a file:// address, a network address such as
-smb://server/share, or one of trash:, recent:, network:, tag:NAME and
-largest:/FOLDER.
+smb://server/share, or one of trash:, recent:, network:, tag:NAME,
+largest:/FOLDER and duplicates:/FOLDER.
 
 Options:
   -n, --new-window       Always open a window, without the last tabs

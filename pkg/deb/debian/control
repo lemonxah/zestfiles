@@ -1,0 +1,48 @@
+Source: zestfiles
+Section: utils
+Priority: optional
+Maintainer: lemonxah <1177450+lemonxah@users.noreply.github.com>
+Build-Depends:
+ debhelper-compat (= 13),
+ rustc (>= 1.97) | rustc-1.97,
+ cargo (>= 1.97) | cargo-1.97,
+ build-essential,
+Standards-Version: 4.7.0
+Homepage: https://github.com/lemonxah/zestfiles
+Rules-Requires-Root: no
+
+Package: zestfiles
+Architecture: amd64
+Depends:
+ ${shlibs:Depends},
+ ${misc:Depends},
+ hicolor-icon-theme,
+ libegl1,
+ libvulkan1,
+ libwayland-client0,
+ libwayland-egl1,
+ libxkbcommon0,
+ mesa-vulkan-drivers | libgl1-mesa-dri,
+Recommends:
+ 7zip | p7zip-full,
+ curl,
+ gvfs-backends,
+ gvfs-fuse,
+ libarchive-tools,
+ libglib2.0-bin,
+ librsvg2-bin,
+ pkexec | policykit-1,
+ poppler-utils,
+ udisks2,
+ xdg-utils,
+Suggests:
+ avahi-utils,
+ eject,
+ ffmpeg,
+ git,
+ plocate,
+ unrar,
+ xdg-desktop-portal,
+Description: File browser for Wayland desktops
+ Shows folders, archives, drives and network addresses in tabs and split
+ views. It can also show the file dialogs of other programs.

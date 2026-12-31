@@ -348,6 +348,7 @@ impl Visits {
     ) -> Result<(Vec<PathBuf>, Vec<Skipped>)> {
         let task = Task {
             drives: &Drives::none(),
+            replaced: None,
             control,
             observer,
         };

@@ -52,24 +52,9 @@ pub(super) fn is_only_read_in_order(path: &Path) -> bool {
     end > 0 && (fails(end.min(FORWARD)) || fails(0))
 }
 
-fn volumes(first: &Path) -> Result<Vec<PathBuf>> {
-    let split = names::by_name(first).is_some_and(|named| named.volume.is_some());
-    let Some(folder) = first.parent().filter(|_| split) else {
-        return Ok(vec![first.to_path_buf()]);
-    };
-    let mut found = Vec::new();
-    for entry in fs::read_dir(folder).at(folder)? {
-        let path = entry.at(folder)?.path();
-        if path == first || names::first_volume(&path) == first {
-            found.push(path);
-        }
-    }
-    Ok(found)
-}
-
 fn copied(first: &Path, cache: &Path, control: &Control) -> Result<Copied> {
     let stamp = Stamp::of(first)?;
-    let volumes = volumes(first)?;
+    let volumes = names::volumes(first)?;
     let run = start_run(cache)?;
     let mut needed = 0;
     for volume in &volumes {

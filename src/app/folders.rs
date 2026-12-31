@@ -398,6 +398,11 @@ impl App {
     pub(super) fn leave_removed(&mut self, spec: &JobSpec, moved: &[(PathBuf, PathBuf)]) {
         let removed: HashSet<PathBuf> = match spec.plain() {
             JobSpec::Delete(paths) | JobSpec::Trash(paths) => paths.iter().cloned().collect(),
+            JobSpec::Extract {
+                archive,
+                trash: true,
+                ..
+            } => HashSet::from([archive.clone()]),
             JobSpec::Undo(record) | JobSpec::Redo(record) => mentioned(&record.changes).0,
             JobSpec::Transfer {
                 action: DropAction::Move,
@@ -451,12 +456,23 @@ impl App {
     }
 
     pub(super) fn leave_trashed(&mut self, changes: &[Change]) {
+        let taken: HashSet<&PathBuf> = changes
+            .iter()
+            .filter_map(|change| match change {
+                Change::Created(path)
+                | Change::Copied { to: path, .. }
+                | Change::Moved { to: path, .. }
+                | Change::Linked { link: path, .. } => Some(path),
+                _ => None,
+            })
+            .collect();
         let trashed: Vec<&PathBuf> = changes
             .iter()
             .filter_map(|change| match change {
                 Change::Trashed(item) => Some(&item.original),
                 _ => None,
             })
+            .filter(|path| !taken.contains(path))
             .collect();
         for path in &trashed {
             let Some(parent) = path.parent() else {

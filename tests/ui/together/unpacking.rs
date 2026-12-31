@@ -60,6 +60,7 @@ fn extract(screen: &mut Screen, name: &str, folder: &str) -> u64 {
         archive: screen.path(name),
         destination: Destination::Folder(screen.path(folder)),
         password: None,
+        trash: false,
     });
     screen.app.jobs.last_mut().unwrap().started -= Duration::from_secs(1);
     screen.pump();
@@ -282,6 +283,7 @@ fn long_tasks_of_archives_and_tags_are_announced() {
         archive: screen.path("secret.zip"),
         destination: Destination::Here,
         password: None,
+        trash: false,
     };
     screen.app.start_job(locked);
     assert_eq!(

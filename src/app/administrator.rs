@@ -234,6 +234,7 @@ impl Task {
                     archive,
                     destination,
                     password,
+                    trash: false,
                 } => {
                     let place = stage.insert(Stage::new(&env.staging)?);
                     let own = place.0.join(archive::own_folder(&archive));
@@ -243,6 +244,7 @@ impl Task {
                     })?;
                     let task = archive::Task {
                         drives: &env.drives,
+                        replaced: None,
                         control,
                         observer,
                     };
@@ -424,7 +426,7 @@ impl App {
             | JobSpec::Duplicate(_)
             | JobSpec::Delete(_)
             | JobSpec::Gather { .. }
-            | JobSpec::Extract { .. }
+            | JobSpec::Extract { trash: false, .. }
             | JobSpec::Compress { .. } => Some(JobSpec::Administrator(Task::Usual(spec.into()))),
             _ => {
                 self.toast(

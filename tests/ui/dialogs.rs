@@ -123,7 +123,11 @@ fn paste(screen: &mut Screen, names: &[&str], keys: &str) {
 }
 
 fn clash() -> Screen {
-    let mut screen = Screen::with(plain(), |home| {
+    clash_with(plain())
+}
+
+fn clash_with(config: Config) -> Screen {
+    let mut screen = Screen::with(config, |home| {
         sample(home);
         write(home.join("Music/alpha.txt"), "a longer text than the other");
         write(home.join("Music/beta.txt"), "old");
@@ -293,13 +297,36 @@ fn replace_older_replaces_only_older_files() {
 }
 
 #[test]
-fn replacing_says_that_undo_does_not_bring_the_old_item_back() {
+fn replacing_says_whether_undo_brings_the_old_item_back() {
     let mut screen = clash();
-    assert!(screen.shows("Undo does not bring back what is replaced."));
+    assert!(screen.shows("Replace moves the existing item to the trash. Undo brings it back."));
     let mut screen = folder_clash();
     assert!(screen.shows(
-        "Merge adds to the existing folder. Replace removes it first, and Undo does not bring it back."
+        "Merge adds to the existing folder. Replace moves it to the trash, and Undo brings it back."
     ));
+    let mut config = plain();
+    config.behaviour.trash_replaced = false;
+    let mut screen = clash_with(config);
+    assert!(screen.shows("Undo does not bring back what is replaced."));
+    screen.click("Replace");
+    screen.click("Skip");
+    assert_eq!(read(&screen, "Music/alpha.txt"), "alpha\n");
+    screen.key("ctrl+z");
+    assert!(!exists(&screen, "Music/alpha.txt"));
+}
+
+#[test]
+fn undo_brings_a_replaced_file_back() {
+    let mut screen = clash();
+    let old = read(&screen, "Music/alpha.txt");
+    screen.click("Replace");
+    screen.click("Skip");
+    assert!(closed(&screen));
+    assert_eq!(read(&screen, "Music/alpha.txt"), "alpha\n");
+    screen.key("ctrl+z");
+    assert_eq!(read(&screen, "Music/alpha.txt"), old);
+    screen.key("ctrl+shift+z");
+    assert_eq!(read(&screen, "Music/alpha.txt"), "alpha\n");
 }
 
 #[test]
@@ -385,7 +412,7 @@ fn a_file_in_the_way_of_a_folder_cannot_be_merged() {
     screen.key("enter");
     assert!(exists(&screen, "Music/Documents (2)/notes.md"));
     assert!(screen.shows(
-        "Replace removes the existing folder and everything in it. Undo does not bring it back."
+        "Replace moves the existing folder and everything in it to the trash. Undo brings it back."
     ));
     assert!(!screen.shows("Merge"));
     screen.click("Replace");
@@ -1115,6 +1142,7 @@ fn an_archive_password_can_be_wrong_and_is_hidden() {
         purpose: PasswordFor::Extract {
             archive: screen.path("photos.zip"),
             destination: Destination::Here,
+            trash: false,
         },
         password: String::new(),
         shown: false,
@@ -1150,6 +1178,7 @@ fn asks_for_password(name: &str) -> Screen {
                 purpose: PasswordFor::Extract {
                     archive,
                     destination: Destination::Here,
+                    trash: false,
                 },
                 password: String::new(),
                 shown: false,

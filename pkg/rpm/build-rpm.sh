@@ -10,7 +10,7 @@ OUT="$PWD/target/packages"
 rm -rf "$TOP"
 mkdir -p "$TOP"/{BUILD,RPMS,SOURCES,SPECS,SRPMS} "$OUT"
 tar -czf "$TOP/SOURCES/zestfiles-$VERSION.tar.gz" \
-    --exclude-vcs --exclude=./target \
+    --exclude-vcs --exclude=./target --exclude=./pkg/deb/ppa \
     --transform "s,^\.,zestfiles-$VERSION," .
 cp pkg/rpm/zestfiles.spec "$TOP/SPECS/"
 rpmbuild --define "_topdir $TOP" --define "cargo_target $CARGO_TARGET_DIR" -bb "$TOP/SPECS/zestfiles.spec"

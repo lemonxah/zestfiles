@@ -208,7 +208,7 @@ fn contents<'a>(app: &'a App, look: &'a QuickLook, late: bool) -> Element<'a> {
     let content = match &look.preview {
         None if late => return waiting(style),
         None => return nothing(),
-        Some(Ok(read)) => preview::contents(Some(read), app.config.view.units, false),
+        Some(Ok(read)) => preview::contents(app, Some(read), false),
         Some(Err(_)) => None,
     };
     let large = Style {
@@ -218,7 +218,10 @@ fn contents<'a>(app: &'a App, look: &'a QuickLook, late: bool) -> Element<'a> {
     match content {
         Some(preview::Body::Note(text)) => plain(app, look, vec![text.to_string()]),
         Some(content) => {
-            let width = if matches!(content, preview::Body::List { .. }) {
+            let width = if matches!(
+                content,
+                preview::Body::List { .. } | preview::Body::Document(_)
+            ) {
                 WIDEST_LIST
             } else {
                 f32::INFINITY

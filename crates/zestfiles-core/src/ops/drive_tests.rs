@@ -220,12 +220,38 @@ fn clones_need_no_room_and_replaced_files_give_theirs_back() {
 }
 
 #[test]
+fn replaced_files_that_go_to_the_trash_give_no_room_back() {
+    let world = world();
+    world.file("d/a", &"x".repeat(5000));
+    fs::create_dir(world.to.join("d")).unwrap();
+    fs::write(world.to.join("d/a"), "z".repeat(4000)).unwrap();
+    let trash = Trash::with(world.to.join("Trash"), Vec::new());
+    let asked = Asked::one(Reply::Cancel);
+    let outcome = transfer_on(
+        &world.drives(with_room("ext4", 4999)),
+        Some(&trash),
+        Transfer::Copy,
+        &[world.from.join("d")],
+        &world.to,
+        &Control::new(),
+        &asked,
+    )
+    .unwrap();
+    assert!(outcome.cancelled);
+    assert!(matches!(
+        asked.questions()[..],
+        [Question::Room { needed: 5000, .. }]
+    ));
+}
+
+#[test]
 fn a_move_on_the_same_file_system_needs_no_room() {
     let world = world();
     let source = world.file("a", &"x".repeat(5000));
     let drives = world.drives(with_room("ext4", 1));
     let outcome = transfer_on(
         &drives,
+        None,
         Transfer::Move,
         std::slice::from_ref(&source),
         &world.to,
@@ -453,6 +479,7 @@ fn waiting_for_a_slow_drive_can_be_cancelled() {
     let started = Instant::now();
     let outcome = transfer_on(
         &drives,
+        None,
         Transfer::Copy,
         &[source],
         &world.to,

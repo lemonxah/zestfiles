@@ -1,4 +1,4 @@
-use super::{Engine, Metadata};
+use super::{Engine, Metadata, resume};
 use crate::drives::{Names, Place};
 use crate::ops::names::{self, Numbered, exists, name_of};
 use crate::ops::{Answered, Question, Reply, Transfer, windows};
@@ -137,6 +137,8 @@ impl Engine<'_> {
             };
             if let Ok(other) = super::lstat(&other)
                 && other.is_file()
+                && (self.trash.is_none()
+                    || resume::is_alike(metadata, &other, self.checks.has_coarse_times()))
             {
                 room = room.saturating_sub(other.len());
             }

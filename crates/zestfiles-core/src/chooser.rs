@@ -226,24 +226,8 @@ impl Wanted {
                     .is_none_or(|rules| rules.iter().any(|rule| rule.passes(entry))))
     }
 
-    pub fn keep(&self, entries: &[Entry], arrangement: &mut Arrangement) {
-        let wanted: Vec<bool> = arrangement
-            .order
-            .iter()
-            .map(|index| entries.get(*index).is_some_and(|entry| self.accepts(entry)))
-            .collect();
-        if wanted.iter().all(|wanted| *wanted) {
-            return;
-        }
-        let before = |end: usize| wanted[..end].iter().filter(|wanted| **wanted).count();
-        for group in &mut arrangement.groups {
-            group.range = before(group.range.start)..before(group.range.end);
-        }
-        arrangement.groups.retain(|group| !group.range.is_empty());
-        let mut place = wanted.iter();
-        arrangement
-            .order
-            .retain(|_| place.next().copied().unwrap_or_default());
+    pub fn keep(&self, entries: &[Entry], arrangement: Arrangement) -> Arrangement {
+        arrangement.keeping(|index| entries.get(index).is_some_and(|entry| self.accepts(entry)))
     }
 }
 
@@ -391,7 +375,7 @@ mod tests {
     #[test]
     fn groups_shrink_with_their_items() {
         let entries = entries(&["alpha.txt", "apple.png", "beta.png", "cherry.txt", "d.png"]);
-        let mut arrangement = arrange(
+        let arrangement = arrange(
             &entries,
             &crate::view::Filter {
                 show_hidden: true,
@@ -402,9 +386,9 @@ mod tests {
             SystemTime::now(),
             &|_| None,
         );
-        filter(&globs(&["*.png"]))
+        let arrangement = filter(&globs(&["*.png"]))
             .wanted(0)
-            .keep(&entries, &mut arrangement);
+            .keep(&entries, arrangement);
         let names: Vec<&str> = arrangement
             .order
             .iter()

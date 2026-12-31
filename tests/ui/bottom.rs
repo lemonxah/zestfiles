@@ -913,8 +913,8 @@ fn a_text_file_is_shown_line_by_line_without_wrapping() {
         .pop()
         .unwrap();
     assert_eq!(bounds.0, shown);
-    let lines = bounds.1.height / (two / 3.0);
-    assert!((lines - 6.0).abs() < 0.1, "{lines} lines");
+    let lines = bounds.1.height / (two / 2.0);
+    assert!((lines - 5.0).abs() < 0.1, "{lines} lines");
     let area = screen.bounds(preview::content_id());
     assert!(bounds.1.width > area.width * 3.0);
     let area = window(&screen);
@@ -978,7 +978,7 @@ fn a_changed_file_is_read_again() {
     write(screen.path("alpha.txt"), "something else\n");
     screen.wait("the new text", |app| {
         app.preview.as_ref().is_some_and(|(_, preview)| {
-            matches!(&preview.content, Content::Text { text, .. } if text == "something else\n")
+            matches!(&preview.content, Content::Text(text) if text.text == "something else\n")
         })
     });
     assert!(screen.shows("something else\n") && !screen.shows("alpha\n"));

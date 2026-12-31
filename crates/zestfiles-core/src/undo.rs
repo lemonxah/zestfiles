@@ -4,7 +4,7 @@ use crate::ops::{
 };
 use crate::ownership::put_back;
 use crate::trash::{Trash, TrashItem};
-use crate::{Control, Error, IoContext, Progress, Result};
+use crate::{Control, Error, IoContext, Progress, Result, tags};
 use std::collections::HashSet;
 use std::fs::{self, DirBuilder, OpenOptions, Permissions};
 use std::io;
@@ -40,6 +40,11 @@ pub enum Change {
         old: u32,
         new: u32,
     },
+    Tagged {
+        path: PathBuf,
+        old: Vec<u8>,
+        new: Vec<u8>,
+    },
     Made {
         path: PathBuf,
         folder: bool,
@@ -56,6 +61,7 @@ impl Change {
         match self {
             Self::Moved { from, to } => from == to,
             Self::Mode { old, new, .. } | Self::Group { old, new, .. } => old == new,
+            Self::Tagged { old, new, .. } => old == new,
             _ => false,
         }
     }
@@ -328,6 +334,7 @@ fn place_of(change: &Change, way: Way) -> PathBuf {
             Change::Created(path)
             | Change::Mode { path, .. }
             | Change::Group { path, .. }
+            | Change::Tagged { path, .. }
             | Change::Made { path, .. }
             | Change::Removed { path, .. },
             _,
@@ -490,6 +497,11 @@ fn undo_change(
             put_back(path, *new, *old)?;
             vec![path.clone()]
         }
+        Change::Tagged { path, old, new } => {
+            present(path)?;
+            tags::exchange(path, new, old)?;
+            vec![path.clone()]
+        }
         Change::Removed { path, mode } => {
             make_folder(path, *mode)?;
             vec![path.clone()]
@@ -577,6 +589,11 @@ fn redo_change(trash: &Trash, change: &Change, control: &Control) -> Result<Step
             put_back(path, *old, *new)?;
             vec![path.clone()]
         }
+        Change::Tagged { path, old, new } => {
+            present(path)?;
+            tags::exchange(path, old, new)?;
+            vec![path.clone()]
+        }
         Change::Removed { path, .. } => {
             present(path)?;
             fs::remove_dir(path).map_err(|error| match error.kind() {
@@ -615,6 +632,28 @@ mod tests {
 
         fn failure(&self, _: &Path, _: &Error) -> OnFailure {
             OnFailure::Skip
+        }
+    }
+
+    struct Merge;
+
+    impl Observer for Merge {
+        fn progress(&self, _: &Progress) {}
+
+        fn conflict(&self, conflict: &Conflict) -> Decision {
+            assert!(conflict.kept);
+            Decision {
+                resolution: if conflict.can_merge() {
+                    Resolution::Merge
+                } else {
+                    Resolution::Overwrite
+                },
+                for_all: false,
+            }
+        }
+
+        fn failure(&self, _: &Path, _: &Error) -> OnFailure {
+            OnFailure::Cancel
         }
     }
 
@@ -775,6 +814,109 @@ mod tests {
         assert_eq!(labels.len(), 100);
         assert_eq!(labels[0], "149");
         assert_eq!(labels[99], "50");
+    }
+
+    fn replace(place: &Place, kind: Transfer, name: &str, trash: Option<&Trash>) -> ops::Outcome {
+        let drives = crate::drives::Drives::none();
+        let sources = [place.base.join("from").join(name)];
+        let answer = Answer(Resolution::Overwrite);
+        let to = place.base.join("to");
+        let control = Control::new();
+        ops::transfer_on(&drives, trash, kind, &sources, &to, &control, &answer).unwrap()
+    }
+
+    #[test]
+    fn a_replaced_file_goes_to_the_trash_and_comes_back() {
+        for kind in [Transfer::Copy, Transfer::Move, Transfer::Link] {
+            let place = place();
+            place.file("from/a", "new");
+            place.file("to/a", "old");
+            let before = place.tree();
+            let outcome = replace(&place, kind, "a", Some(&place.trash));
+            assert!(outcome.failed.is_empty() && outcome.skipped.is_empty());
+            let trashed = place.trash.list().unwrap();
+            assert_eq!(trashed.len(), 1);
+            assert_eq!(trashed[0].item.original, place.base.join("to/a"));
+            assert_eq!(fs::read_to_string(&trashed[0].item.file).unwrap(), "old");
+            assert_eq!(fs::read_to_string(place.base.join("to/a")).unwrap(), "new");
+            let undone = place.undo(record(outcome.changes.clone()));
+            assert_eq!(undone.failed, Vec::<String>::new());
+            assert_eq!(place.tree(), before);
+            let redone = place.redo(undone.record);
+            assert_eq!(redone.failed, Vec::<String>::new());
+            cycle(&place, redone.record);
+        }
+    }
+
+    #[test]
+    fn a_replaced_folder_goes_to_the_trash_and_comes_back() {
+        for kind in [Transfer::Copy, Transfer::Move] {
+            let place = place();
+            place.file("from/d/new", "new");
+            place.file("to/d/old", "old");
+            place.file("to/d/deep/old", "old");
+            let outcome = replace(&place, kind, "d", Some(&place.trash));
+            assert!(outcome.failed.is_empty());
+            assert!(!there(&place.base.join("to/d/old")));
+            assert!(there(&place.base.join("to/d/new")));
+            assert_eq!(ops::names_in(&place.base.join("to")).unwrap(), ["d"]);
+            cycle(&place, record(outcome.changes));
+        }
+    }
+
+    #[test]
+    fn files_replaced_by_a_merge_come_back() {
+        for kind in [Transfer::Copy, Transfer::Move] {
+            let place = place();
+            place.file("from/d/same", "new");
+            place.file("from/d/other", "new");
+            place.file("to/d/same", "old");
+            place.file("to/d/kept", "old");
+            let answer = Merge;
+            let outcome = ops::transfer_on(
+                &crate::drives::Drives::none(),
+                Some(&place.trash),
+                kind,
+                &[place.base.join("from/d")],
+                &place.base.join("to"),
+                &Control::new(),
+                &answer,
+            )
+            .unwrap();
+            assert!(outcome.failed.is_empty());
+            assert_eq!(place.trash.list().unwrap().len(), 1);
+            let text = fs::read_to_string(place.base.join("to/d/same")).unwrap();
+            assert_eq!(text, "new");
+            cycle(&place, record(outcome.changes));
+        }
+    }
+
+    #[test]
+    fn a_replaced_file_is_removed_without_a_trash() {
+        let place = place();
+        let nowhere = Trash::with("/proc/none/Trash".into(), Vec::new());
+        for trash in [None, Some(&nowhere)] {
+            place.file("from/a", "new");
+            place.file("to/a", "old");
+            let outcome = replace(&place, Transfer::Copy, "a", trash);
+            assert!(outcome.failed.is_empty());
+            let to = place.base.join("to/a");
+            let from = place.base.join("from/a");
+            assert_eq!(outcome.changes, [Change::Copied { from, to }]);
+            assert_eq!(place.tree(), ["from/", "from/a=new", "to/", "to/a=new"]);
+        }
+        assert!(place.trash.is_empty());
+    }
+
+    #[test]
+    fn a_hard_link_that_is_replaced_by_itself_stays_out_of_the_trash() {
+        let place = place();
+        let source = place.file("from/a", "same");
+        fs::hard_link(&source, place.base.join("to/a")).unwrap();
+        let outcome = replace(&place, Transfer::Move, "a", Some(&place.trash));
+        assert!(outcome.failed.is_empty());
+        assert!(place.trash.is_empty());
+        assert_eq!(place.tree(), ["from/", "to/", "to/a=same"]);
     }
 
     #[test]

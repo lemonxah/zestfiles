@@ -9,10 +9,12 @@ pub mod cleaning;
 pub mod closing;
 pub mod columns;
 pub mod commands;
+pub mod compare;
 pub mod defaults;
 pub mod dialog;
 mod dialogs;
 pub mod drives;
+pub mod duplicates;
 pub mod effect;
 pub mod errands;
 pub mod files;
@@ -57,6 +59,7 @@ mod targets;
 pub mod toolbar;
 pub mod tree;
 mod turns;
+pub mod versions;
 pub mod views;
 mod visited;
 pub mod web_drop;
@@ -104,6 +107,7 @@ pub struct Tab {
     pub panes: Vec<Pane>,
     pub focused: usize,
     pub ratio: f32,
+    pub comparison: Option<Box<compare::Comparing>>,
 }
 
 impl Tab {
@@ -547,6 +551,7 @@ impl App {
             control: job.control.clone(),
             answers,
             turns: self.config.behaviour.one_at_a_time,
+            trash_replaced: self.config.behaviour.trash_replaced,
         });
         self.jobs.push(job);
         id
@@ -713,6 +718,8 @@ impl App {
             Message::WebDrop(message) => self.web_drop_message(message),
             Message::Views(message) => self.views_message(message),
             Message::Space(pane, message) => self.space_message(pane, message),
+            Message::Duplicates(pane, message) => self.duplicates_message(pane, message),
+            Message::Compare(tab, message) => self.compare_message(tab, message),
             Message::MapFolder(folder) => {
                 self.menu = None;
                 self.map_folder(folder);
@@ -969,6 +976,8 @@ impl App {
             self.trash_days_changed();
         }
         if hidden_changed {
+            self.hidden_duplicates();
+            self.renew_comparisons(true);
             let open: Vec<PathBuf> = self.sidebar.tree_open.iter().cloned().collect();
             for folder in open {
                 self.effects
