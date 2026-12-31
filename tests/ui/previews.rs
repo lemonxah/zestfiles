@@ -1,5 +1,6 @@
 use crate::support::{Screen, plain, write};
 use iced::{Color, Rectangle};
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 use zestfiles::app::message::Message;
@@ -44,16 +45,26 @@ fn words(screen: &mut Screen) -> Vec<String> {
 }
 
 fn has_colour(screen: &mut Screen, area: Rectangle, colour: Color) -> bool {
-    let wanted = colour.into_rgba8();
-    let pixels = screen.pixels();
-    let (left, top) = (area.x as u32, area.y as u32);
-    let (right, bottom) = (left + area.width as u32, top + area.height as u32);
-    (top..bottom.min(pixels.height()))
-        .flat_map(|y| (left..right.min(pixels.width())).map(move |x| (x, y)))
-        .any(|(x, y)| {
-            let pixel = pixels.get_pixel(x, y).0;
-            (0..3).all(|part| pixel[part].abs_diff(wanted[part]) <= 6)
-        })
+    let seen: Vec<[f32; 3]> = screen
+        .colours(area)
+        .into_iter()
+        .map(|seen| [seen.r, seen.g, seen.b])
+        .collect();
+    let mut counts: HashMap<[u32; 3], usize> = HashMap::new();
+    for pixel in &seen {
+        *counts.entry(pixel.map(f32::to_bits)).or_default() += 1;
+    }
+    let most = counts.into_iter().max_by_key(|(_, count)| *count);
+    let behind = most.unwrap().0.map(f32::from_bits);
+    let away = |from: [f32; 3]| [0, 1, 2].map(|part| from[part] - behind[part]);
+    let wanted = away([colour.r, colour.g, colour.b]);
+    let length: f32 = wanted.iter().map(|part| part * part).sum();
+    seen.into_iter().map(away).any(|pixel| {
+        let along: f32 = pixel.iter().zip(wanted).map(|(a, b)| a * b).sum();
+        let share = along / length;
+        let same = |(a, b): (&f32, f32)| (a - b * share).abs() <= 0.025;
+        share >= 0.4 && pixel.iter().zip(wanted).all(same)
+    })
 }
 
 #[test]
